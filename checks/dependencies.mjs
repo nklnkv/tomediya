@@ -1,0 +1,216 @@
+import {unzipSync,strFromU8} from 'fflate';
+import {launchRenderer} from '../publisher/html-posters.mjs';
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {once} from 'node:events';
+import {createHash} from 'node:crypto';
+import http from 'node:http';
+import {setTimeout as delay} from 'node:timers/promises';
+import {mkdtemp,mkdir,readdir,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import sharp from 'sharp';
+import {importSchedule} from '../publisher/schedule-db.mjs';
+
+const project=resolve(import.meta.dirname,'..');
+const headers=['Название','Дата','Начало','Схема','Первый ряд, ₽','Второй ряд, ₽','Бар, ₽','Место в зале, ₽','Описание','Афиша — ссылка','Площадка','Адрес','Страница продаж','Уточнения','Город','Возраст','Валюта','Получатель платежей','Передача по шлюзу','Количество билетов','Сервисный сбор','Шаблон афиши','Короткий текст для афиши','Ссылка Qtickets','ID мероприятия Qtickets','ID сеанса Qtickets',...Array.from({length:8},(_,i)=>'Участник '+(i+1))];
+const solo='сольный концерт',name='Тестовый артист';
+const show={id:202,event_id:101,is_active:1,start_date:'2099-01-02T18:00:00+07:00',prices:[]};
+const event={id:101,is_active:1,name,url:'https://example.org/tickets',currency_id:'RUB'};
+async function listen(server){
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  return 'http://127.0.0.1:'+server.address().port;
+}
+async function close(server){await new Promise(resolve=>server.close(resolve));}
+async function startService(script,cwd,env){
+  const reservation=http.createServer();
+  const origin=await listen(reservation);
+  await close(reservation);
+  const port=new URL(origin).port;
+  const child=spawn(process.execPath,['--import',new URL('./offline-services.mjs',import.meta.url).href,join(project,script)],{
+    cwd,windowsHide:true,env:{...env,PORT:port,PUBLISHER_PORT:port,PUBLISHER_ORIGIN:origin},stdio:['ignore','pipe','pipe']
+  });
+  let log='';
+  child.stderr.on('data',chunk=>{log+=chunk;});
+  child.stdout.on('data',chunk=>{log+=chunk;});
+  const exited=once(child,'exit');
+  async function stop(){if(child.exitCode===null&&child.signalCode===null)child.kill();await exited;}
+  try{
+    for(let i=0;i<200;i++){
+      if(child.exitCode!==null)throw Error(script+' exited: '+log);
+      if(await fetch(origin).then(()=>true,()=>false))return {origin,stop};
+      await delay(50);
+    }
+    throw Error('Startup timeout: '+script+' '+log);
+  }catch(error){await stop();throw error;}
+}
+async function request(origin,path,body){
+  const response=await fetch(origin+path,body===undefined?{}:{method:'POST',headers:{Origin:origin,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  if(!response.ok)throw Error(path+' returned '+response.status+' '+(await response.text()).slice(0,350));
+  return response;
+}
+async function json(origin,path,body){return (await request(origin,path,body)).json();}
+async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
+
+test('panel writes → preview, export and public website read the same data across working directories', {timeout:120_000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),'tomediya-dependencies-'));
+  const data=join(root,'shared'),panelCwd=join(root,'panel'),siteCwd=join(root,'site');
+  const services=[];
+  const portrait=await sharp({create:{width:64,height:64,channels:3,background:'#124488'}}).png().toBuffer();
+  const processed=await sharp({create:{width:2048,height:2048,channels:3,background:'#bc2348'}}).png().toBuffer();
+  let edits=0;
+  const uploaded=[];
+  const upstream=http.createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://fixture');
+    let result;
+    if(req.method==='GET'&&url.pathname.startsWith('/api/rest/v1/')){
+      const resource=url.pathname.split('/').pop();
+      const payload=JSON.parse(url.searchParams.get('payload'));
+      const data=payload.page!==1?[]:resource==='shows'?[show,{...show,id:204,event_id:103}]:resource==='events'?[event,{...event,id:103,name:'Другой артист'}]:[];
+      result={data,paging:{total:data.length}};
+    }else if(url.pathname==='/api/partners/v1/events/seatmap/101/202'){
+      result={seatmap:{id:202}};
+    }else if(url.pathname==='/api/partners/v1/events/offers/101/202'){
+      result={offers:[{id:7}],currency_id:'RUB'};
+    }else if(url.pathname==='/drive/v3/files'){
+      if(req.method==='GET')result={files:[]};
+      else if(req.method==='POST'){
+        const parts=[];for await(const chunk of req)parts.push(chunk);
+        result={id:JSON.parse(Buffer.concat(parts)).name==='qtickets.png'?'poster':'folder'};
+      }
+    }else if(req.method==='PATCH'&&url.pathname==='/upload/drive/v3/files/poster'){
+      const parts=[];for await(const chunk of req)parts.push(chunk);
+      const file=Buffer.concat(parts);uploaded.push(file);
+      result={md5Checksum:createHash('md5').update(file).digest('hex')};
+    }else if(req.method==='POST'&&url.pathname==='/v1/images/edits'){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
+      edits++;result={data:[{b64_json:processed.toString('base64')}]};
+    }else{res.writeHead(404);return res.end();}
+    res.setHeader('content-type','application/json');res.end(JSON.stringify(result));
+  });
+  try{
+    const fixture=await listen(upstream);
+    for(const dir of [panelCwd,siteCwd])await mkdir(dir);
+    // Whitelist the OS environment. Never inherit live API, OAuth or DB settings.
+    const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|programfiles(?:\(x86\))?|playwright_browsers_path|poster_chromium_path)$/i.test(k)));
+    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',OPENAI_API_KEY:'fixture'});
+    const values={'Название':name,'Дата':'02.01.2099','Начало':'18:00','Шаблон афиши':solo,'ID мероприятия Qtickets':'101','ID сеанса Qtickets':'202','Участник 1':name};
+    const second={...values,'Название':'Другой артист','ID мероприятия Qtickets':'103','ID сеанса Qtickets':'204'};
+    importSchedule([headers,...[values,second].map(row=>headers.map(k=>row[k]||''))],join(data,'.publisher','schedule.sqlite'));
+    const boot=async(script,cwd)=>{const service=await startService(script,cwd,env);services.push(service);return service.origin;};
+    const panel=await boot('publisher/server.mjs',panelCwd);
+    const site=await boot('server.mjs',siteCwd);
+    const preview=await json(panel,'/api/preview');
+    assert.equal(preview.qticketsError,undefined);
+    assert.ok(preview.groups.some(g=>g.eventId===event.id));
+    assert.ok((await json(panel,'/api/templates')).find(t=>t.key===solo)?.photoFormats.includes('post'));
+    assert.equal((await json(panel,'/api/drive-status')).connected,false);
+    const input={row:2,title:name,date:values['Дата'],time:values['Начало'],template:solo};
+    await json(panel,'/api/comedians',{name,bytes:portrait.toString('base64')});
+    assert.deepEqual(await json(panel,'/api/comedians'),[name]);
+    assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
+    const record=await json(panel,'/api/schedule-record?id=2');
+    await json(panel,'/api/schedule-save',{mode:'event',id:2,revision:record.revision,changes:{important:'1',caption:'Новая подпись'}});
+    const publicCard=async()=>{const {events}=await json(site,'/api/events');assert.equal(events.length,2);return events.find(e=>e.id==='101-202');};
+    const before=await publicCard();
+    assert.deepEqual([before.important,before.template,before.caption],[true,solo,'Новая подпись']);
+    const job=await json(panel,'/api/render-posters',{...input,scope:'session',refreshPhoto:true,photoOnly:true});
+    assert.equal((await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
+    const html=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
+    const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
+    assert.ok(image,'The rendered poster must reference a processed photo');
+    assert.deepEqual(await bytes(panel,image[0]),processed);
+    const after=await publicCard();
+    assert.notEqual(after.photo,before.photo);
+    const published=await sharp(await bytes(site,after.photo)).raw().toBuffer({resolveWithObject:true});
+    assert.deepEqual([published.info.width,published.info.height],[324,440]);
+    assert.ok(published.data[0]>published.data[2],'The public image must use the processed portrait');
+    const exported=await sharp(await bytes(panel,'/api/export-poster',{...input,format:'post'})).metadata();
+    assert.deepEqual([exported.width,exported.height],[1080,1350]);
+    assert.deepEqual(await json(site,'/api/seatmap/101-202'),{seatmap:{id:202},offers:[{id:7}],currency:'RUB'});
+    const state=join(data,'.publisher');
+    await writeFile(join(state,'drive-client.json'),JSON.stringify({web:{client_id:'fixture',client_secret:'fixture'}}));
+    await writeFile(join(state,'drive-token.json'),JSON.stringify({access_token:'fixture',refresh_token:'fixture',expiry_date:Date.now()+3600_000}));
+    assert.equal((await json(panel,'/api/drive-status')).connected,true);
+    await json(panel,'/api/render-posters',{...input,scope:'qtickets',exportOnly:true});
+    assert.equal(uploaded.length,1);
+    assert.equal((await sharp(uploaded[0]).metadata()).width,1080);
+    assert.equal((await json(panel,'/api/schedule-record?id=2')).record.poster,'https://drive.google.com/file/d/poster/view');
+    const browser=await launchRenderer();
+    let archive;
+    try{
+      const plugin=unzipSync(await bytes(panel,'/figma-template-plugin.zip'));
+      const page=await browser.newPage();
+      await page.setContent(strFromU8(plugin['ui.html']));
+      archive=await page.evaluate(async()=>{
+        const files=Object.entries({site:[375,210],important:[140,174],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
+          const [width,height]=format==='important'?[140,140]:size;
+          const fields=format==='important'?[]:[{field:'name',layer:'name',value:'Название',css:{color:'white'},rect:{x:4,y:4,w:100,h:20}}];
+          return {format,name:format,label:format,size,width,height,iconOnly:format==='important',fields,groups:[],
+            svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'"><rect width="100%" height="100%" fill="#123456"/><text id="name">Макет</text></svg>'};
+        });
+        window.onmessage({data:{pluginMessage:{files,title:'Сольный концерт'}}});
+        const link=document.querySelector('#downloads a');
+        if(!link)throw Error(document.querySelector('#status').textContent);
+        const blob=await (await fetch(link.href)).blob();
+        return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob);});
+      });
+    }finally{await browser.close();}
+    const bundle={key:solo,action:'bundle',archive};
+    const plan=await json(panel,'/api/template-manage',bundle);
+    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','post','qtickets','story']);
+    assert.deepEqual((await publicCard()).webLayouts,{});
+    await json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision});
+    for(const card of (await json(site,'/api/events')).events){
+      for(const format of ['site','important']){
+        const layout=await request(site,card.webLayouts[format]);
+        assert.match(layout.headers.get('content-security-policy'),/sandbox/);
+        const html=await layout.text();
+        assert.ok(html.includes('#123456'));
+        if(format==='site')assert.ok(html.includes('>'+card.title+'</div>'));
+      }
+    }
+    const viewer=await launchRenderer();
+    try{
+      const page=await viewer.newPage();
+      await page.goto(site);
+      for(const selector of ['.event-card .catalog-artwork','.story-art .catalog-artwork']){
+        const frame=page.locator(selector).first();
+        await frame.scrollIntoViewIfNeeded();
+        await frame.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
+        const image=await sharp(await frame.screenshot()).removeAlpha().raw().toBuffer({resolveWithObject:true});
+        const center=(Math.floor(image.info.height/2)*image.info.width+Math.floor(image.info.width/2))*image.info.channels;
+        assert.deepEqual([...image.data.subarray(center,center+3)],[18,52,86]);
+      }
+    }finally{await viewer.close();}
+    await assert.rejects(json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision}));
+    assert.ok((await json(panel,'/api/templates')).find(t=>t.key===solo).applications.some(f=>f.key==='post'));
+    await json(panel,'/api/template-manage',{action:'rename',key:solo,name:'Сольный тест'});
+    assert.equal((await json(panel,'/api/schedule-record?id=2')).record.template,'Сольный тест');
+    assert.equal((await publicCard()).template,solo);
+    assert.ok((await json(panel,'/api/templates')).find(t=>t.key==='Сольный тест')?.applications.length);
+    for(const [origin,path] of [[panel,'/'],[site,'/'],[site,'/events/101-202']]){
+      const page=await (await request(origin,path)).text();
+      const assets=[...page.matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css|svg))"/g)].map(m=>m[1]);
+      assert.ok(assets.length);for(const asset of assets)await request(origin,asset);
+    }
+    for(const origin of [panel,site])assert.ok((await bytes(origin,'/MartianGrotesk.ttf')).length>1000);
+    assert.equal(edits,1);
+    assert.deepEqual(await readdir(panelCwd),[]);
+    assert.deepEqual(await readdir(siteCwd),[]);
+    assert.ok((await readdir(join(data,'.publisher','backups'))).some(file=>file.endsWith('.sqlite')));
+    assert.equal(JSON.parse(await readFile(join(data,'.publisher','poster-jobs',job.id+'.json'))).phase,'done');
+    await services.shift().stop();
+    const restarted=await boot('publisher/server.mjs',siteCwd);
+    assert.equal((await json(restarted,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
+    assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Новая подпись');
+    assert.deepEqual(await bytes(restarted,image[0]),processed);
+  }finally{
+    await Promise.all(services.map(service=>service.stop()));
+    await close(upstream);
+    await rm(root,{recursive:true,force:true});
+  }
+});

@@ -1,0 +1,40 @@
+﻿import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {manageTemplate,listTemplatesWithPhotoFormats} from './template-library.mjs';
+import {renderVariant} from './render-posters.mjs';
+
+test('управление каталогом сохраняет форматы и согласует переименование с таблицей',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tomediya-templates-'));
+  const previous=process.env.POSTER_TEMPLATE_DIR;
+  process.env.POSTER_TEMPLATE_DIR=dir;
+  t.after(async()=>{
+    if(previous===undefined)delete process.env.POSTER_TEMPLATE_DIR;else process.env.POSTER_TEMPLATE_DIR=previous;
+    await rm(dir,{recursive:true,force:true});
+  });
+  const html='<main class="poster"><h1 data-field="name">Афиша</h1></main>';
+  const list=listTemplatesWithPhotoFormats;
+  const [builtin]=await list();
+  const rename={action:'rename',key:builtin.key,name:'Тестовый шаблон'};
+  await assert.rejects(manageTemplate(rename,async()=>{throw Error('offline');}),/offline/);
+  assert.ok((await list()).some(t=>t.key===builtin.key));
+  let synced;
+  await manageTemplate(rename,async(...args)=>{synced=args;});
+  assert.deepEqual(synced,[builtin.key,rename.name]);
+  assert.ok(!(await list()).some(t=>t.key===builtin.key));
+  await manageTemplate({action:'application',key:rename.name,format:'extra',label:'Баннер',size:[800,400],html});
+  const updated=(await list()).find(t=>t.key===rename.name);
+  assert.equal(updated.siteLayout,builtin.key);
+  assert.equal(updated.applications.length,4);
+  const event={name:'Пример',caption:'',date:'02.12.2026',time:'19:00'};
+  assert.match(await renderVariant(updated.key,updated.applications[3].key,event),/Пример/);
+  await manageTemplate({action:'delete',key:updated.key});
+  assert.ok(!(await list()).some(t=>[builtin.key,updated.key].includes(t.key)));
+  await manageTemplate({action:'create',name:builtin.key,format:'post',html});
+  assert.equal((await list()).find(t=>t.key===builtin.key).siteLayout,null);
+  assert.deepEqual((await list()).find(t=>t.key===builtin.key).applications.map(a=>a.key),['post']);
+  await manageTemplate({action:'application',key:builtin.key,format:'story',html});
+  assert.deepEqual((await list()).find(t=>t.key===builtin.key).applications.map(a=>a.key),['post','story']);
+});

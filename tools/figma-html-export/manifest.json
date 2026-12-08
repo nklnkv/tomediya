@@ -1,0 +1,10 @@
+{
+  "name": "Томедия · Экспорт в HTML",
+  "id": "1599039273046101258",
+  "api": "1.0.0",
+  "main": "plugin.js",
+  "ui": "ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": { "allowedDomains": ["none"] }
+}

@@ -1,3 +1,6 @@
 .env
 .git
 node_modules
+.publisher
+publisher/dist
+outputs

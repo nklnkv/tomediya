@@ -1,5 +1,5 @@
 // Filter on QTickets before pagination: never download the event archive.
-export async function loadCurrentEvents(api, now = Date.now()) {
+export async function loadCurrentEvents(api, now = Date.now(), editorial = false) {
   const active = [
     { column: 'is_active', value: 1 },
     { column: 'deleted_at', operator: 'null' }
@@ -19,7 +19,7 @@ export async function loadCurrentEvents(api, now = Date.now()) {
     throw new Error('Не удалось получить все актуальные записи');
   }
   const shows = await list('shows',
-    ['id', 'event_id', 'is_active', 'start_date', 'deleted_at', 'prices.default_price'],
+    ['id', 'event_id', 'is_active', 'start_date', 'deleted_at', 'prices.default_price',...(editorial?['open_date','finish_date','sale_finish_date','prices.id','scheme_properties']:[])],
     [...active, { column: 'start_date', operator: '>=', value: new Date(now).toISOString() }]);
   const byEvent = new Map();
   for (const show of shows) {
@@ -30,7 +30,7 @@ export async function loadCurrentEvents(api, now = Date.now()) {
   const events = [];
   for (let offset = 0; offset < ids.length; offset += 100) {
     const batch = await list('events',
-      ['id', 'is_active', 'deleted_at', 'name', 'currency_id', 'place_name', 'place_address', 'poster.url', 'url', 'site_url'],
+      ['id', 'is_active', 'deleted_at', 'name', 'description', 'currency_id', 'place_name', 'place_address', 'poster.url', 'url', 'site_url',...(editorial?['event_type_id','age','place_description','city.id','city.name','payments.id','payments.name']:[])],
       [...active, { column: 'id', operator: 'in', value: ids.slice(offset, offset + 100) }]);
     events.push(...batch.map(event => ({ ...event, shows: byEvent.get(event.id) || [] })));
   }

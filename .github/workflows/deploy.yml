@@ -1,0 +1,40 @@
+name: Ручной деплой
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Проверить сборку или применить её на VPS
+        type: choice
+        required: true
+        default: check
+        options:
+          - check
+          - deploy
+permissions: {}
+concurrency:
+  group: tomediya-production
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 45
+    steps:
+      - name: Запустить сценарий VPS
+        shell: bash
+        env:
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          HOST_KEY: ${{ vars.DEPLOY_KNOWN_HOSTS }}
+          TARGET: ${{ vars.DEPLOY_TARGET }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          set -eu
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$HOST_KEY" > "$dir/known_hosts"
+          ssh -p 2233 -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$dir/known_hosts" -i "$dir/key" -- "$TARGET" "$MODE $GITHUB_SHA"

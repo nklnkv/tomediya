@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ ! ${SSH_ORIGINAL_COMMAND:-} =~ ^(check|deploy)\ ([0-9a-f]{40})$ ]]; then
+  echo 'Expected check or deploy followed by a full commit SHA' >&2
+  exit 2
+fi
+mode=${BASH_REMATCH[1]}
+sha=${BASH_REMATCH[2]}
+# Administrator-owned settings for the existing production Compose project.
+source /etc/tomediya-release.conf
+cd "${APP_DIR:?}"
+: "${COMPOSE_PROJECT_NAME:?}" "${COMPOSE_FILE:?}" "${SOURCE_REPO:?}"
+export COMPOSE_PROJECT_NAME
+exec 9>"$SOURCE_REPO/release.lock"
+flock -n 9
+git --git-dir="$SOURCE_REPO" fetch --no-tags origin refs/heads/main
+[[ $(git --git-dir="$SOURCE_REPO" rev-parse FETCH_HEAD) == "$sha" ]] || {
+  echo 'Requested commit differs from origin/main' >&2
+  exit 1
+}
+test -f .env
+test -f .publisher/schedule.sqlite
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mkdir "$tmp/src"
+git --git-dir="$SOURCE_REPO" archive "$sha" | tar -x -C "$tmp/src"
+for service in website publisher; do
+  docker build --target "$service" -t "tomediya-$service:$sha" "$tmp/src"
+done
+cat > "$tmp/images.yaml" <<YAML
+services:
+  website:
+    image: tomediya-website:$sha
+  publisher:
+    image: tomediya-publisher:$sha
+YAML
+export COMPOSE_FILE="$COMPOSE_FILE:$tmp/images.yaml"
+compose=(docker compose --project-directory "$APP_DIR")
+"${compose[@]}" config --quiet
+if [[ $mode == deploy ]]; then
+  "${compose[@]}" up -d --no-deps --no-build --pull never --wait website publisher
+fi

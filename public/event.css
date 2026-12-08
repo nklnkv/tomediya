@@ -1,0 +1,17 @@
+﻿.detail-page { padding-bottom:0 }
+.detail-back { position:absolute; inset:var(--safe-top) auto 0 0; width:52px; display:grid; place-items:center }
+.detail-page main { width:min(100%,640px); padding:0; container-type:inline-size }
+#detail-status { margin:32px 16px }
+#detail-status a { color:var(--yellow) }
+#banner { display:block; width:100%; height:clamp(102px,32cqw,180px); object-fit:cover; object-position:center; border-radius:8px }
+.detail-copy { padding:32px 16px 36px; display:grid; gap:32px }
+.detail-copy h1 { margin:0; font-size:clamp(16px,4.267cqw,24px); font-weight:1000; line-height:1.05; font-variation-settings:"wdth" 200; text-transform:uppercase; overflow-wrap:anywhere; text-box:trim-both cap alphabetic }
+.detail-copy time { display:block; margin-top:16px; color:#27e9d2; font-size:12px; line-height:16px; font-variation-settings:"wdth" 200; text-transform:uppercase }
+.description { font-size:clamp(10px,2.667cqw,14px); line-height:1.5; margin:0; white-space:pre-line; overflow-wrap:anywhere }
+.description:empty { display:none }
+.buy-tickets { display:flex; align-items:center; justify-content:center; gap:10px; min-height:50px; border-radius:4px; font:1000 14px/1 var(--font); font-variation-settings:"wdth" 200; text-transform:uppercase }
+html:has(> .detail-page) { background:var(--bg) }
+.detail-page { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column; background:var(--bg) }
+.detail-page .page-content { display:flex; flex:1 0 auto; flex-direction:column; min-height:0 }
+.detail-page main { margin:0 auto; flex:1 }
+.detail-page footer { padding:0 16px calc(28px + env(safe-area-inset-bottom,0px)); margin:60px auto 0 }

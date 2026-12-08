@@ -1,0 +1,66 @@
+<!doctype html><html lang="ru"><meta charset="utf-8">
+<style>
+body{font:14px/1.45 Inter,Arial,sans-serif;margin:18px;color:#222}label{display:block;margin:12px 0}input:not([type=checkbox]),select,button{padding:7px;max-width:100%;box-sizing:border-box}button{cursor:pointer}#status{overflow-wrap:anywhere}fieldset{padding:0;border:0}p{margin:8px 0}
+</style>
+<form id="connect"><label>Код из панели мероприятий<br><input id="code" required maxlength="24" size="27" autocomplete="off"> <button>Получить данные</button></label></form>
+<fieldset hidden id="settings"><strong id="eventName"></strong><p id="details"></p>
+<label>Шаблон<br><select id="template" required></select></label>
+<label>Фотография участников, PNG 2048 × 2048<br><input type="file" id="photo" accept="image/png"></label>
+<label><input type="checkbox" id="edit"> Обработать фотографию через OpenAI за плату</label>
+<button id="make">Создать три афиши и сохранить</button></fieldset>
+<button hidden id="retry">Повторить сохранение</button><p role="status" id="status"></p>
+<script>
+const el=id=>document.getElementById(id);
+let job, token, images, names=[];
+function tell(value){el('status').textContent=value;}
+function lock(value){el('settings').disabled=value;el('connect').querySelector('button').disabled=value;el('code').disabled=value;}
+async function request(action,body){
+  const response=await fetch('http://127.0.0.1:3010/plugin/'+action,{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const data=await response.json();
+  if(!response.ok)throw Error(data.error||'Ошибка соединения с панелью');
+  return data;
+}
+function send(data){parent.postMessage({pluginMessage:data},'*');}
+el('connect').onsubmit=async e=>{
+  e.preventDefault();lock(true);el('settings').hidden=true;el('retry').hidden=true;
+  token=el('code').value.trim();images=null; job=null;
+  try{
+    job=await request('event',{});const event=job.event;
+    el('eventName').textContent=event.name;
+    el('details').textContent=[event.date,event.time,...(event.participants||[])].filter(Boolean).join(' · ');
+    el('template').value=names.find(name=>[event.template,event.caption,event.name].some(v=>String(v).toLowerCase()===name.toLowerCase()))||'';
+    el('settings').hidden=false;el('photo').value='';el('edit').checked=false;tell('');
+  }catch(error){tell(error.message);}finally{lock(false);}
+};
+async function save(){
+  el('retry').hidden=true;tell('Сохраняю PNG на Google Диск…');
+  try{const result=await request('save',{images});tell('Сохранено в '+result.folder);images=null;el('settings').hidden=true;}
+  catch(error){tell(error.message);el('retry').hidden=false;}
+  finally{lock(false);if(images)el('settings').disabled=true;}
+}
+el('retry').onclick=()=>{lock(true);save();};
+el('make').onclick=async()=>{
+  const template=el('template').value,file=el('photo').files[0];
+  if(!template)return tell('Выберите шаблон.');
+  if(!file && (el('edit').checked || template==='Сольный концерт'))return tell('Выберите фотографию участников.');
+  lock(true);
+  try{
+    let image='';
+    if(file){
+      const bitmap=await createImageBitmap(file);
+      const valid=file.type==='image/png'&&bitmap.width===2048&&bitmap.height===2048;bitmap.close();
+      if(!valid)throw Error('Нужен PNG размером 2048 × 2048.');
+      image=await new Promise((resolve,reject)=>{const r=new FileReader();r.onerror=reject;r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(file);});
+      if(el('edit').checked){tell('Обрабатываю фотографию…');image=(await request('photo',{approved:true,image})).image;}
+    }
+    tell('Создаю афиши в макете…');send({type:'render',template,image,...job});
+  }catch(error){tell(error.message);lock(false);}
+};
+onmessage=e=>{
+  const msg=e.data.pluginMessage;if(!msg)return;
+  if(msg.templates){names=msg.templates;el('template').add(new Option('Выберите шаблон',''));names.forEach(n=>el('template').add(new Option(n,n)));}
+  if(msg.error){tell(msg.error);lock(false);}
+  if(msg.images){images=msg.images;save();}
+};
+send({type:'ready'});
+</script></html>

@@ -1,70 +1,449 @@
-const list = document.querySelector('#events'), status = document.querySelector('#status'), retry = document.querySelector('#retry');
-let events = [];
-const dateFmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',day:'numeric',month:'long'});
-const timeFmt = new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',hour:'2-digit',minute:'2-digit'});
-function el(tag, cls, text){ const node = document.createElement(tag); if(cls) node.className=cls; if(text!==undefined) node.textContent=text; return node; }
-function render(){
-  const query = document.querySelector('#search').value.toLocaleLowerCase('ru-RU').trim();
-  const period = document.querySelector('#period').value;
-  const limit = period==='week'?7:period==='month'?30:Infinity;
-  const filtered = events.filter(e=>e.title.toLocaleLowerCase('ru-RU').includes(query)&&Date.parse(e.start)>=Date.now()&&Date.parse(e.start)<Date.now()+limit*86400000);
-  list.replaceChildren(); document.querySelector('#count').textContent=filtered.length;
-  for(const event of filtered){
-    const card=el('article','card'), poster=el('div','poster');
-    if(event.poster){const img=el('img'); img.src=event.poster;img.alt=`Афиша: ${event.title}`;img.loading='lazy';img.addEventListener('error',()=>poster.replaceChildren(el('span','placeholder','томедия✳')),{once:true});poster.append(img);} else poster.append(el('span','placeholder','томедия✳'));
-    const meta=el('div','meta');meta.append(el('span','',dateFmt.format(new Date(event.start))),el('span','',timeFmt.format(new Date(event.start))));
-    const bottom=el('div','card-bottom');
-    let price='Цена на QTickets';
-    if(event.price!==null){try{price='от '+new Intl.NumberFormat('ru-RU',{style:'currency',currency:event.currency,maximumFractionDigits:0}).format(event.price);}catch{price='Цена на QTickets';}}
-    bottom.append(el('span','',price));
-    const mapButton=el('button','map-button','Схема зала');mapButton.type='button';mapButton.addEventListener('click',()=>openSeatmap(event));bottom.append(mapButton);
-    if(event.url){const buy=el('a','buy','Билеты ↗');buy.href=event.url;buy.rel='qtickets';buy.dataset.showId=event.id.split('-')[1];buy.dataset.background='#FFFFFF';buy.dataset.baseColor='#22221E';bottom.append(buy);}else bottom.append(el('span','unavailable','Ссылка уточняется'));
-    card.append(poster,meta,el('h3','',event.title),el('p','place',[event.venue,event.address].filter(Boolean).join(' · ')),bottom);list.append(card);
-  }
-  window.qTickets?.init();
-  if(!filtered.length){status.hidden=false;status.textContent=events.length?'По этим условиям мероприятий нет. Попробуй другие даты или название.':'Ближайшие мероприятия пока не опубликованы.';}else if(!status.dataset.stale){status.hidden=true;}
+import {openBooking} from '/booking.js';
+import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
+const get = id => document.getElementById(id);
+const list = get('events'), status = get('status'), dates = get('dates');
+const shortcuts = document.querySelector('.shortcuts');
+const zone = 'Asia/Tomsk';
+const formatter = options => new Intl.DateTimeFormat('ru-RU', {timeZone: zone, ...options});
+const dayKey = new Intl.DateTimeFormat('sv-SE', {timeZone: zone});
+const dateFmt = formatter({day:'numeric', month:'long'});
+const fullWeekday = formatter({weekday:'long'});
+const timeFmt = formatter({hour:'2-digit', minute:'2-digit'});
+const weekday = formatter({weekday:'short'}), month = formatter({month:'long'});
+const today = dayKey.format(new Date());
+const dayMs = 86400000;
+function offset(key, days) {
+  return new Date(Date.parse(key + 'T12:00:00Z') + days * dayMs).toISOString().slice(0,10);
 }
-async function load(){status.hidden=false;status.textContent='Загружаем ближайшие мероприятия…';retry.hidden=true;delete status.dataset.stale;
-  try{const res=await fetch('/api/events');const data=await res.json();if(!res.ok)throw Error(data.error);events=data.events;
-    if(data.stale){status.dataset.stale='true';status.textContent='Показана сохранённая афиша. Актуальные цены и наличие билетов проверяй на QTickets.';} render();
-  }catch{status.hidden=false;status.textContent='Не удалось загрузить афишу. Попробуй ещё раз чуть позже.';retry.hidden=false;}
+const tomorrow = offset(today, 1);
+let events = [], selected;
+let groups = new Map(), days = [], rendered = 0;
+const batch = 3;
+const header = document.querySelector('header'), calendarBar = document.querySelector('nav');
+const storyRail = get('important-events');
+let visibilityFrame = 0;
+let manualScroll = false;
+let centeredRow;
+let measuredScrollY = window.scrollY;
+let lastRowTick = -Infinity;
+for (const type of ['touchmove','wheel','keydown']) {
+  window.addEventListener(type, event => {
+    if (type === 'keydown' && !['ArrowDown','ArrowUp','PageDown','PageUp','Home','End',' '].includes(event.key)) return;
+    manualScroll = true;
+  }, {passive:true});
 }
-let searchTimer;document.querySelector('#search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(render,200);});document.querySelector('#period').addEventListener('change',render);retry.addEventListener('click',load);load();
-
-const seatDialog=el('dialog','seat-dialog');document.body.append(seatDialog);
-let mapRequest;
-async function openSeatmap(event){
-  mapRequest?.abort();const controller=new AbortController();mapRequest=controller;
-  seatDialog.replaceChildren();
-  const close=el('button','seat-close','Закрыть ×');close.type='button';close.onclick=()=>seatDialog.close();
-  const title=el('h2','',event.title);title.id='seat-title';seatDialog.setAttribute('aria-labelledby','seat-title');
-  const content=el('div','seat-content','Загружаем схему…');
-  seatDialog.append(close,title,el('p','',dateFmt.format(new Date(event.start))+' · '+timeFmt.format(new Date(event.start))),content);
-  if(!seatDialog.open)seatDialog.showModal();
-  try{
-    const response=await fetch('/api/seatmap/'+encodeURIComponent(event.id),{signal:controller.signal});const data=await response.json();if(!response.ok)throw Error(data.error);
-    content.replaceChildren();const map=data.seatmap;
-    if(!map?.zones)throw Error('Для этого сеанса схема недоступна.');
-    content.append(el('p','seat-note','Жёлтые — доступны, серые — недоступны. Выбор здесь не бронирует место.'));
-    const selected=new Map(),summary=el('p','seat-summary','Выберите место на схеме');
-    const scroll=el('div','seat-scroll'),canvas=el('div','seat-canvas');
-    const width=Number(map.width)||1060,height=Number(map.height)||550;
-    canvas.style.width=width+'px';canvas.style.height=height+'px';scroll.append(canvas);content.append(scroll,summary);
-    let count=0;
-    for(const zone of Object.values(map.zones))for(const [id,seat] of Object.entries(zone.seats||{})){
-      if(!Array.isArray(seat.coords))continue;
-      const offers=Object.values(data.offers||{}).map(o=>o.seats?.[id]).filter(o=>o?.available===true&&Number.isFinite(Number(o.price)));
-      const price=offers.length?Math.min(...offers.map(o=>Number(o.price))):null;
-      const label=zone.name+' · ряд/стол '+seat.row+' · место '+seat.place;
-      const button=el('button','seat',String(seat.place));button.type='button';button.disabled=price===null;
-      button.style.left=Number(seat.coords[0])+'px';button.style.top=Number(seat.coords[1])+'px';
-      button.title=label+(price===null?' · недоступно':' · от '+price+' '+(data.currency||'RUB'));button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed','false');
-      button.onclick=()=>{if(selected.has(id))selected.delete(id);else selected.set(id,{label,price});button.setAttribute('aria-pressed',String(selected.has(id)));summary.textContent=selected.size?[...selected.values()].map(s=>s.label).join('; ')+' — от '+[...selected.values()].reduce((sum,s)=>sum+s.price,0)+' '+(data.currency||'RUB'):'Выберите место на схеме';};
-      canvas.append(button);count++;
+function queueVisibilityUpdate() {
+  if (visibilityFrame) return;
+  visibilityFrame = requestAnimationFrame(() => {
+    visibilityFrame = 0;
+    const top = header.getBoundingClientRect().bottom;
+    const bottom = calendarBar.getBoundingClientRect().top;
+    const midpoint = (top + bottom) / 2;
+    const gridBounds = list.getBoundingClientRect();
+    const centerX = gridBounds.left + gridBounds.width / 2;
+    const halfWindow = Math.max(1, (bottom - top) / 2);
+    const maxAngle = Math.PI / 10;
+    const wheelRadius = halfWindow / maxAngle;
+    let nearestRow, nearestDistance = Infinity;
+    // Measure before writing styles; cards in the same grid row share a top.
+    const cards = Array.from(list.children, item => ({item, bounds:item.getBoundingClientRect()}));
+    const railBounds = storyRail.getBoundingClientRect();
+    const stories = Array.from(storyRail.children, item => ({item, bounds:item.getBoundingClientRect(), story:true}));
+    let above = -Infinity, below = Infinity;
+    for (const {bounds} of cards) {
+      if (!bounds.height) continue;
+      if (bounds.bottom <= top) above = Math.max(above, bounds.top);
+      if (bounds.top >= bottom) below = Math.min(below, bounds.top);
     }
-    if(!count){scroll.remove();summary.textContent='Свободная рассадка — выбор конкретного кресла не требуется.';}
-    if(event.url){const buy=el('a','seat-buy','Купить через Qtickets ↗');buy.href=event.url;buy.target='_blank';buy.rel='noopener noreferrer';content.append(el('p','seat-note','При переходе в Qtickets места нужно выбрать заново. Доступность может измениться.'),buy);}
-    else content.append(el('p','seat-note','Ссылка на покупку уточняется.'));
-  }catch(error){if(error.name!=='AbortError')content.textContent=error.message||'Не удалось загрузить схему.';}
+    for (const {item, bounds, story} of [...cards,...stories]) {
+      if (!bounds.height) continue;
+      const visibleHeight = Math.max(0, Math.min(bounds.bottom, bottom) - Math.max(bounds.top, top));
+      const vertical = Math.min(1, visibleHeight / bounds.height);
+      const horizontal = story ? Math.max(0, Math.min(1,(Math.min(bounds.right,railBounds.right)-Math.max(bounds.left,railBounds.left))/bounds.width)) : 1;
+      const sideways = horizontal < vertical;
+      const visible = Math.min(vertical,horizontal);
+      const halfHeight = bounds.height / 2;
+      const distance = Math.abs(midpoint - bounds.top - halfHeight);
+      if (!story && visibleHeight > 0 && distance < nearestDistance) {
+        nearestDistance = distance;
+        nearestRow = item;
+      }
+      const nextToEnter = story || bounds.top === above || bounds.top === below;
+      if ((visible === 0 && !nextToEnter) || visible === 1) {
+        if (item.classList.contains('at-scroll-edge')) {
+          item.classList.remove('at-scroll-edge');
+          for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
+        }
+        continue;
+      }
+      item.classList.add('at-scroll-edge');
+      const eased = visible * visible * (3 - 2 * visible);
+      item.style.opacity = String(0.1 + 0.9 * eased);
+      const angle = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
+      const tilt = sideways ? Math.sign(bounds.left+bounds.width/2-centerX)*maxAngle*(1-eased) : angle;
+      // Recede along the drum and keep even the nearer edge behind its front plane.
+      const radius = sideways ? railBounds.width / (2*maxAngle) : wheelRadius;
+      const depth = Math.max(radius * (1 - Math.cos(tilt)), (sideways ? bounds.width/2 : halfHeight) * Math.abs(Math.sin(tilt)));
+      item.style.setProperty('--wheel-tilt', tilt + 'rad');
+      if (story) item.style.setProperty('--story-axis',sideways?'y':'x');
+      item.style.setProperty('--wheel-depth', -depth + 'px');
+      // All columns use the same vanishing point in viewport coordinates.
+      item.style.setProperty('--wheel-eye', (centerX - bounds.left) + 'px ' + (midpoint - bounds.top) + 'px');
+    }
+    if (manualScroll && window.scrollY !== measuredScrollY && centeredRow && nearestRow &&
+        nearestRow !== centeredRow && performance.now() - lastRowTick >= 80) {
+      navigator.vibrate?.(8);
+      lastRowTick = performance.now();
+    }
+    centeredRow = nearestRow;
+    measuredScrollY = window.scrollY;
+  });
 }
-seatDialog.addEventListener('close',()=>mapRequest?.abort());
+window.addEventListener('scroll',queueVisibilityUpdate,{passive:true});
+window.addEventListener('resize',queueVisibilityUpdate);
+storyRail.addEventListener('scroll',queueVisibilityUpdate,{passive:true});
+const layoutObserver = new ResizeObserver(queueVisibilityUpdate);
+for (const node of [header,calendarBar,list,storyRail]) layoutObserver.observe(node);
+function el(tag, cls, text) {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+function dateLabel(key) {
+  const date = new Date(key + 'T12:00:00Z');
+  const prefix = key === today ? 'Сегодня, ' : key === tomorrow ? 'Завтра, ' : '';
+  return prefix + dateFmt.format(date);
+}
+function eventDateHeading(start) {
+  const key = dayKey.format(start);
+  if (key === today) return el('h2','','Сегодня');
+  if (key === tomorrow) return el('h2','','Завтра');
+  const heading = el('h2','',dateFmt.format(start));
+  heading.append(el('span','event-weekday',', ' + fullWeekday.format(start)));
+  return heading;
+}
+function syncSelection() {
+  for (const button of dates.querySelectorAll('.date')) {
+    const active = button.dataset.date === selected;
+    button.setAttribute('aria-pressed',String(active));
+    if (active) dates.style.setProperty('--selection-x',button.offsetLeft+'px');
+  }
+  const previous = shortcuts.querySelector('[aria-pressed="true"]')?.id;
+  const next = selected === today ? 'today' : selected === tomorrow ? 'tomorrow' : undefined;
+  if (previous !== next) {
+    shortcuts.classList.toggle('slide-selection', Boolean(previous && next));
+    if (next) shortcuts.dataset.position = next;
+  }
+  for (const [id,key] of [['today',today],['tomorrow',tomorrow]]) {
+    get(id).disabled = !groups.has(key);
+    get(id).querySelector('small').hidden = !get(id).disabled;
+    get(id).setAttribute('aria-pressed',String(key === selected));
+  }
+}
+let dayScrollFrame = 0;
+function cancelDayScroll() {
+  cancelAnimationFrame(dayScrollFrame);
+  dayScrollFrame = 0;
+}
+for (const type of ['wheel','touchstart','pointerdown','keydown']) {
+  window.addEventListener(type,cancelDayScroll,{passive:true});
+}
+function scrollToDay(section) {
+  manualScroll = false;
+  cancelDayScroll();
+  const start = window.scrollY;
+  const margin = parseFloat(getComputedStyle(section).scrollMarginTop);
+  const target = Math.max(0,start + section.getBoundingClientRect().top - margin);
+  const root = document.scrollingElement;
+  while (rendered < days.length && root.scrollHeight - root.clientHeight < target) {
+    appendThrough(rendered + 1);
+  }
+  const missing = target - (root.scrollHeight - root.clientHeight);
+  if (missing > 0) {
+    const footer = document.querySelector('footer');
+    footer.style.paddingBottom = (parseFloat(getComputedStyle(footer).paddingBottom) + Math.ceil(missing))+'px';
+  }
+  const distance = Math.min(target,root.scrollHeight - root.clientHeight) - start;
+  const duration = Math.min(650,280 + Math.abs(distance) * 0.1);
+  let previousFrame, elapsed = 0;
+  function move(progress) {
+    window.scrollTo({top:start + distance * (1 - (1 - progress) ** 3),behavior:'instant'});
+    lastScroll = window.scrollY;
+  }
+  function frame(now) {
+    // A slow paint of newly added cards should not skip most of the transition.
+    elapsed += Math.min(32,now - (previousFrame ?? now));
+    previousFrame = now;
+    const progress = Math.min(1,elapsed / duration);
+    move(progress);
+    dayScrollFrame = progress < 1 ? requestAnimationFrame(frame) : 0;
+  }
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(distance) < 1) move(1);
+  else dayScrollFrame = requestAnimationFrame(frame);
+}
+function bindDay(button, key) {
+  button.onclick = () => selectDay(key);
+}
+function selectDay(key) {
+  const index = days.indexOf(key);
+  if (index < 0) return;
+  selected = key;
+  appendThrough(index + 1);
+  syncSelection();
+  const day = dates.querySelector('[aria-pressed="true"]');
+  dates.scrollLeft += day.getBoundingClientRect().left - dates.getBoundingClientRect().left
+    - (dates.clientWidth - day.offsetWidth) / 2;
+  scrollToDay(get('day-'+key));
+}
+function card(event) {
+  const price = event.price == null ? '' : 'от ' + new Intl.NumberFormat('ru-RU').format(event.price) + ' ' + (event.currency === 'RUB' ? '₽' : event.currency);
+  const start=new Date(event.start),day=groups.get(dayKey.format(start));
+  const times=event.template==='сольный концерт'&&day
+    ? [...new Set(day.filter(other=>other.id.split('-')[0]===event.id.split('-')[0]).map(other=>timeFmt.format(new Date(other.start))))].sort()
+    : [timeFmt.format(start)];
+  const article = eventCard({
+    template:event.template||'', title:event.title, time:times.join(' · '),
+    caption:event.caption||[event.venue,price].filter(Boolean).join(' · '),
+    webLayout:event.webLayouts?.site, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
+  });
+  const item = el('div','event-list-item');
+  posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[
+    (i===0||i===3?1:-1)*Math.abs(x), (i<2?1:-1)*Math.abs(y)
+  ]));
+  posterSizes.observe(article);
+  const face = el('div','event-face');
+  face.append(eventDateHeading(start),article);
+  item.append(face);
+  return item;
+}
+const posterOffsets = new WeakMap();
+const posterSizes = new ResizeObserver(entries=>{
+  for (const {target,contentRect:{width,height}} of entries) {
+    if (!width || !height) continue;
+    const offsets = posterOffsets.get(target);
+    const path = (inset,radius) => 'path("'+roundedShape(offsets,inset,radius,width,height)+'")';
+    target.style.clipPath = path(0,8);
+    if (target.dataset.layout==='night') {
+      const stroke = height*4/210;
+      target.style.setProperty('--night-inner-shape',path(stroke,Math.max(0,8-stroke)));
+    }
+  }
+});
+function renderImportantEvents(upcoming) {
+  const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
+  for (const event of upcoming) {
+    const id = event.id.split('-')[0];
+    if (!event.important || seen.has(id)) continue;
+    seen.add(id);
+    const start = new Date(event.start);
+    const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),
+      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
+    fragment.append(link);
+  }
+  storyObserver.disconnect();
+  rail.replaceChildren(fragment);
+  for (const link of rail.children) storyObserver.observe(link);
+  get('important-section').hidden = !seen.size;
+}
+const reducedStoryMotion = matchMedia('(prefers-reduced-motion: reduce)');
+function syncStoryMotion(link) {
+  const play = link.classList.contains('in-view') && !document.hidden && !reducedStoryMotion.matches;
+  for (const animation of link.querySelector('.story-icon').getAnimations({subtree:true})) {
+    if (play) animation.play(); else animation.pause();
+  }
+}
+const storyObserver = new IntersectionObserver(entries=>{
+  for (const {target,isIntersecting} of entries) {
+    target.classList.toggle('in-view',isIntersecting);
+    syncStoryMotion(target);
+  }
+});
+function syncVisibleStories() { for (const link of storyRail.children) syncStoryMotion(link); }
+reducedStoryMotion.addEventListener('change',syncVisibleStories);
+document.addEventListener('visibilitychange',syncVisibleStories);
+function render() {
+  groups = new Map();
+  for (const event of events) {
+    const start = new Date(event.start), key = dayKey.format(start);
+    if (start < Date.now()) continue;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(event);
+  }
+  days = [...groups.keys()].sort();
+  renderImportantEvents(days.flatMap(key => groups.get(key)));
+  selected = days[0];
+  rendered = 0;
+  posterSizes.disconnect();
+  list.replaceChildren();
+  appendThrough(batch);
+  calendar();
+  syncSelection();
+  status.hidden = days.length > 0;
+  status.textContent = status.hidden ? '' : 'Пока нет ближайших мероприятий.';
+}
+function appendThrough(count) {
+  const end = Math.min(days.length,count);
+  if (end > rendered) {
+    const fragment = document.createDocumentFragment();
+    while (rendered < end) {
+      const key = days[rendered++];
+      for (const [index,event] of groups.get(key).entries()) {
+        const item = card(event);
+        item.dataset.day = key;
+        if (index === 0) item.id = 'day-'+key;
+        fragment.append(item);
+      }
+    }
+    list.append(fragment);
+    queueVisibilityUpdate();
+
+  }
+  list.classList.toggle('has-more',rendered < days.length);
+}
+let lastScroll = window.scrollY;
+window.addEventListener('scroll', () => {
+  if (dayScrollFrame) return;
+  const movedDown = window.scrollY > lastScroll;
+  if (window.scrollY === lastScroll) return;
+  lastScroll = window.scrollY;
+  if (movedDown && rendered < days.length && list.getBoundingClientRect().bottom <= innerHeight + 96) {
+    appendThrough(rendered + batch);
+  }
+  const items = list.children;
+  if (!items.length) return;
+  const atBottom = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+  let index = items.length - 1;
+  if (!atBottom) {
+    const threshold = parseFloat(getComputedStyle(items[0]).scrollMarginTop) + 1;
+    while (index > 0 && items[index].getBoundingClientRect().top > threshold) index--;
+    // Dates can share a row. Keep the chosen date while that row is current.
+    const rowTop = items[index].getBoundingClientRect().top;
+    while (index > 0 && items[index].dataset.day !== selected &&
+           Math.abs(items[index-1].getBoundingClientRect().top - rowTop) < 1) index--;
+  }
+  const key = items[index].dataset.day;
+  if (selected !== key) {
+    selected = key;
+    syncSelection();
+    const button = dates.querySelector('[aria-pressed="true"]');
+    const box = button.getBoundingClientRect(), rail = dates.getBoundingClientRect();
+    if (box.left < rail.left + get('prev').offsetWidth || box.right > rail.right - get('next').offsetWidth) {
+      dates.scrollLeft += box.left - rail.left - (rail.width - box.width) / 2;
+    }
+  }
+}, {passive:true});
+function updateArrows() {
+  get('prev').hidden = dates.scrollLeft < 1;
+  get('next').hidden = dates.scrollLeft + dates.clientWidth >= dates.scrollWidth - 1;
+
+}
+function scrollWeek(direction, origin) {
+  const buttons = dates.querySelectorAll('.date');
+  if (!buttons.length) return;
+  const first = buttons[0].offsetLeft;
+  let index = 0;
+  while (index + 1 < buttons.length && buttons[index + 1].offsetLeft - first <= origin) index++;
+  const next = index + direction * 7;
+  let target = 0;
+  if (next >= buttons.length) target = dates.scrollWidth;
+  else if (next >= 0) target = origin + buttons[next].offsetLeft - buttons[index].offsetLeft;
+  dates.scrollTo({left:target});
+}
+function bindCalendarArrow(button, direction) {
+  let origin;
+  button.addEventListener('touchstart', event => {
+    if (event.touches.length !== 1) return;
+    if (!event.target.closest('.tap-switch')) event.preventDefault();
+    origin = dates.scrollLeft;
+    dates.classList.add('stop-momentum');
+    dates.getBoundingClientRect();
+    dates.scrollTo({left:origin,behavior:'instant'});
+  }, {passive:false});
+  button.addEventListener('touchend', event => {
+    if (origin === undefined) return;
+    if (event.target.closest('.tap-switch')) {
+      dates.classList.remove('stop-momentum');
+      return;
+    }
+    event.preventDefault();
+    dates.classList.remove('stop-momentum');
+    const touch = event.changedTouches[0];
+    if (button.contains(document.elementFromPoint(touch.clientX,touch.clientY))) {
+      navigator.vibrate?.(10);
+      scrollWeek(direction,origin);
+    }
+    origin = undefined;
+  }, {passive:false});
+  button.ontouchcancel = () => {
+    dates.classList.remove('stop-momentum');
+    origin = undefined;
+  };
+  button.onpointerdown = event => {
+    if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return;
+    origin = dates.scrollLeft;
+    dates.scrollTo({left:origin,behavior:'instant'});
+  };
+  button.onclick = event => {
+    dates.classList.remove('stop-momentum');
+    scrollWeek(direction,event.detail === 0 && !event.pointerType ? dates.scrollLeft : origin ?? dates.scrollLeft);
+    origin = undefined;
+  };
+}
+function calendar() {
+  dates.replaceChildren();
+  dates.scrollLeft = 0;
+  let previousMonth, row;
+  for (const key of days) {
+    const date = new Date(key+'T12:00:00Z'), button = el('button','date');
+    const monthKey = key.slice(0,7);
+    if (monthKey !== previousMonth) {
+      const group = el('div','calendar-month');
+      row = el('div','month-days');
+      group.append(el('span','month-name',month.format(date)),row);
+      dates.append(group);
+      previousMonth = monthKey;
+    }
+    button.dataset.date = key;
+    button.setAttribute('aria-label',dateLabel(key));
+    const name = weekday.format(date);
+    button.append(el('b','',String(Number(key.slice(-2)))),el('small',[6,0].includes(date.getUTCDay())?'weekend':'',name));
+    row.append(button);
+    bindDay(button,key);
+  }
+  updateArrows();
+}
+async function load() {
+  get('retry').hidden = true;
+  status.hidden = true;
+  get('events-loading').hidden = false;
+  try {
+    const response = await fetch('/api/events');
+    if (!response.ok) throw Error();
+    const data = await response.json();
+    events = data.events;
+
+    render();
+  } catch {
+    status.textContent = 'Не удалось загрузить афишу.';
+    status.hidden = false;
+    get('retry').hidden = false;
+  } finally {
+    get('events-loading').hidden = true;
+  }
+}
+get('year').textContent = today.slice(0,4);
+bindDay(get('today'),today);
+bindDay(get('tomorrow'),tomorrow);
+bindCalendarArrow(get('prev'),-1);
+bindCalendarArrow(get('next'),1);
+dates.onscroll = updateArrows;
+window.addEventListener('resize',() => { updateArrows(); syncSelection(); });
+list.addEventListener('click', event => {
+  const ticket = event.target.closest('.event-buy[data-show-id]');
+  if (!ticket || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  openBooking(ticket.dataset.showId);
+});
+get('retry').onclick = load;
+load();

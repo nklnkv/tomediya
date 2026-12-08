@@ -1,6 +1,31 @@
 <!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Томедия — афиша стендапа</title><meta name="description" content="Ближайшие мероприятия стендап-клуба Томедия. Выбирайте вечер и покупайте билеты."><link rel="stylesheet" href="/style.css"><script src="https://cdn.qtickets.tech/openapi.js" defer></script><script src="/app.js" defer></script></head>
-<body><header><a class="brand" href="/">томедия<span>✳</span></a><span>СТЕНДАП-КЛУБ / ТОМСК</span><a href="#afisha">Афиша ↗</a></header>
-<main><section class="hero"><p class="eyebrow">ЖИВОЙ СТЕНДАП. ЖИВЫЕ ЛЮДИ.</p><h1>Есть планы<br>на <em>посмеяться.</em></h1><div class="hero-bottom"><p>Выбирай свой вечер.<br>Остальное — со сцены.</p><a class="round" href="#afisha" aria-label="Перейти к афише">↓</a><span>18+</span></div></section>
-<section id="afisha"><div class="section-head"><h2>Афиша<span id="count"></span></h2><p>Время указано по Томску</p></div><div class="filters"><label>Найти концерт<input id="search" type="search" placeholder="Название мероприятия"></label><label>Когда<select id="period"><option value="all">Все даты</option><option value="week">Ближайшие 7 дней</option><option value="month">Ближайшие 30 дней</option></select></label></div><p id="status" role="status">Загружаем ближайшие мероприятия…</p><button id="retry" hidden>Попробовать снова</button><div id="events" class="grid"></div></section></main>
-<footer><a class="brand" href="/">томедия✳</a><p>Увидимся в зале.</p><span>Билеты — через QTickets</span></footer></body></html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#f0eee3">
+<title>Томедия — афиша стендапа</title>
+<meta name="description" content="Расписание стендап-клуба «Томедия» в Томске и билеты на ближайшие концерты.">
+<link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/event-cards/cards.css">
+<script src="/app.js" type="module"></script>
+</head>
+<body>
+<header><a href="/" aria-label="Томедия — на главную"><img src="/tomediya.svg" width="158" height="25" alt=""></a></header>
+<div class="page-content"><main>
+<h1 class="sr-only">Афиша стендап-клуба «Томедия»</h1>
+<section id="important-section" aria-labelledby="important-title" hidden>
+<h2 id="important-title">Не пропустите</h2>
+<div id="important-events"></div>
+</section>
+<div id="events-loading" role="status"><span class="sr-only">Загружаем ближайшие мероприятия…</span></div>
+<p id="status" role="status" hidden></p>
+<button id="retry" hidden>Попробовать снова</button>
+<div id="events"></div>
+</main>
+<footer>Стендап-клуб «Томедия». Как комедия, только на «Т». <span id="year"></span></footer>
+</div>
+<nav aria-label="Календарь мероприятий"><div class="calendar">
+<div class="rail"><div id="dates"></div><button id="prev" aria-label="Предыдущие даты" hidden><img src="/calendar-next.svg" alt=""></button><button id="next" aria-label="Следующие даты" hidden><img src="/calendar-next.svg" alt=""></button></div>
+<div class="shortcuts"><button id="today" disabled>Сегодня<small hidden>ничего нет :(</small></button><button id="tomorrow" disabled>Завтра<small hidden>ничего нет :(</small></button></div></div></nav>
+</body></html>

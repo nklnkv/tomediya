@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "gravity-ui": {
+      "source": "gravity-ui/skills",
+      "commit": "8df02e7a55e6e0441cbd758ca2b0c48541cb8f9c",
+      "sourceType": "github",
+      "skillPath": "skills/gravity-ui/SKILL.md",
+      "computedHash": "863b2889a97ab72b11db2df20da2ec215b0655bdbc72bba523d7d945fa5cdf82"
+    }
+  }
+}

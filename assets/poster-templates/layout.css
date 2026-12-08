@@ -1,0 +1,9 @@
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+.poster{position:relative;overflow:hidden;isolation:isolate;font-family:Martian, sans-serif}
+.poster>svg,.poster>.artwork{position:absolute;inset:0;width:100%;height:100%}
+.headline{position:absolute;display:flex;flex-direction:column}
+.schedule>[data-field="date"],.schedule>[data-field="time"]{min-width:max-content}
+.headline>[data-field],.label{text-box-trim:trim-both;text-box-edge:cap alphabetic;white-space:pre-wrap;overflow-wrap:anywhere}
+.headline>[data-field]:empty,.label:empty{display:none}
+.label{position:absolute}
