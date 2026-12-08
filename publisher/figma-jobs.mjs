@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import {openaiFetch} from './openai-transport.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFile,stat,mkdir,writeFile,rename,access} from 'node:fs/promises';
@@ -77,7 +78,7 @@ export async function editPortrait(source,onStart=()=>{},template){
   for(const [k,v] of Object.entries({model:'gpt-image-2',n:'1',quality:'medium',size:'2048x2048',prompt}))form.set(k,v);
   form.append('image[]',new Blob([source],{type:'image/png'}),'frame.png');
   await onStart();
-  const response=await fetch('https://api.openai.com/v1/images/edits',{method:'POST',headers:{Authorization:'Bearer '+key},body:form,signal:AbortSignal.timeout(420000)});
+  const response=await openaiFetch('/v1/images/edits',{method:'POST',headers:{Authorization:'Bearer '+key},body:form,signal:AbortSignal.timeout(420000)});
   const result=await response.json();
   if(!response.ok)throw Error('OpenAI: HTTP '+response.status+' '+(result.error?.code||''));
   const image=result.data?.[0]?.b64_json;
