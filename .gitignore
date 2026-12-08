@@ -3,3 +3,5 @@ node_modules/
 .publisher/
 /outputs/
 publisher/dist/
+/assets/comedians/
+/assets/custom-poster-templates/

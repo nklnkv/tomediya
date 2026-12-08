@@ -1,7 +1,8 @@
 import {useState} from 'react';
-import {Accordion,Button,Flex,Text} from '@gravity-ui/uikit';
+import {Accordion,Button,Flex,Icon,Text} from '@gravity-ui/uikit';
+import {StarFill} from '@gravity-ui/icons';
 
-type Entry={key:string;title:string;records:{date:string;time:string}[]};
+type Entry={key:string;title:string;local:Record<string,string>;records:{date:string;time:string}[]};
 const calendar=new Intl.DateTimeFormat('ru-RU',{timeZone:'UTC',day:'numeric',month:'long'});
 const dayMs=86400000;
 export function weekOf(date:string){
@@ -52,7 +53,10 @@ export function WeekList<T extends Entry>({events,selected,preferredWeek,disable
         {week.items.map(item=><Button key={item.key} className="event-list-item" size="l" width="max" view="flat"
           selected={item.key===selected&&week.id===initial?.id} aria-pressed={item.key===selected&&week.id===initial?.id}
           disabled={disabled} onClick={()=>onSelect(item,week.id)}>
-          <Text className="event-list-title" variant="body-2">{item.title}{item.key.startsWith('qtickets:')?' · ID '+item.key.slice(9):''}</Text>
+          <Text className="event-list-title" variant="body-2">
+            {item.local.important==='1'&&<span className="event-important-star" role="img" aria-label="Важное мероприятие" title="Важное мероприятие"><Icon data={StarFill} size={8}/></span>}
+            {item.title}{item.key.startsWith('qtickets:')?' · ID '+item.key.slice(9):''}
+          </Text>
         </Button>)}
       </Flex>
     </Accordion.Item>)}

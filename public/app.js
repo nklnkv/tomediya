@@ -1,5 +1,5 @@
 import {openBooking} from '/booking.js';
-import {eventCard, layouts} from '/event-cards/card.js';
+import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
 const shortcuts = document.querySelector('.shortcuts');
@@ -205,83 +205,46 @@ function card(event) {
   const article = eventCard({
     template:event.template||'', title:event.title, time:times.join(' · '),
     caption:event.caption||[event.venue,price].filter(Boolean).join(' · '),
-    photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
+    webLayout:event.webLayouts?.site, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
+  posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[
+    (i===0||i===3?1:-1)*Math.abs(x), (i<2?1:-1)*Math.abs(y)
+  ]));
+  posterSizes.observe(article);
   const face = el('div','event-face');
   face.append(eventDateHeading(start),article);
   item.append(face);
   return item;
 }
-function storyCornerOffsets() {
-  return Array.from({length:4}, () => {
-    const angle = Math.random() * 2 * Math.PI, radius = Math.sqrt(Math.random()) * 4;
-    return [radius * Math.cos(angle), radius * Math.sin(angle)];
-  });
-}
-function storyShape(offsets,inset,radius) {
-  const end = 140-inset;
-  const corners = [[inset,inset],[end,inset],[end,end],[inset,end]]
-    .map(([x,y],i) => [x+offsets[i][0],y+offsets[i][1]]);
-  let path = '';
-  corners.forEach(([x,y],i) => {
-    function direction(index) {
-      const dx = corners[index][0]-x, dy = corners[index][1]-y;
-      const length = Math.hypot(dx,dy);
-      return [dx/length,dy/length];
+const posterOffsets = new WeakMap();
+const posterSizes = new ResizeObserver(entries=>{
+  for (const {target,contentRect:{width,height}} of entries) {
+    if (!width || !height) continue;
+    const offsets = posterOffsets.get(target);
+    const path = (inset,radius) => 'path("'+roundedShape(offsets,inset,radius,width,height)+'")';
+    target.style.clipPath = path(0,8);
+    if (target.dataset.layout==='night') {
+      const stroke = height*4/210;
+      target.style.setProperty('--night-inner-shape',path(stroke,Math.max(0,8-stroke)));
     }
-    const incoming = direction((i+3)%4), outgoing = direction((i+1)%4);
-    const point = (a,b) => [x+radius*(a*incoming[0]+b*outgoing[0]),y+radius*(a*incoming[1]+b*outgoing[1])]
-      .map(n=>n.toFixed(2)).join(' ');
-    // Two tangent cubics create a continuous, superellipse-like corner.
-    path += (i?' L':'M') + point(2,0) +
-      ' C'+point(1.05719,0)+' '+point(.58579,0)+' '+point(.29289,.29289)+
-      ' S'+point(0,1.05719)+' '+point(0,2);
-  });
-  return path+' Z';
-}
+  }
+});
 function renderImportantEvents(upcoming) {
   const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
   for (const event of upcoming) {
     const id = event.id.split('-')[0];
     if (!event.important || seen.has(id)) continue;
     seen.add(id);
-    const link = el('a','story-link');
-    link.href = '/events/'+event.id;
-    link.setAttribute('aria-label',event.title);
-    const icon = el('span','story-icon');
-    const face = el('span','story-face');
-    const gap = el('span','story-gap');
-    const art = el('span','story-art');
-    // Shared poses keep the frame, gap and image moving together.
-    const poses = Array.from({length:5},storyCornerOffsets);
-    poses.push(poses[0]);
-    const duration = 14000 + Math.random()*6000;
-    for (const [layer,inset,radius] of [[icon,8,20],[gap,12,16],[art,14,14]]) {
-      const frames = poses.map(offsets=>({clipPath:'path("'+storyShape(offsets,inset,radius)+'")',easing:'ease-in-out'}));
-      layer.style.clipPath = frames[0].clipPath;
-      layer.animate(frames,{duration,iterations:Infinity}).pause();
-    }
-    const variant = layouts[(event.template || '').trim().toLocaleLowerCase('ru')] || 'basic';
-    art.dataset.layout = variant;
-    art.style.setProperty('--story-fallback',['#ff4980','#ffdd34','#27e9d2'][seen.size % 3]);
-    if (event.photo && ['best','solo','basic'].includes(variant)) {
-      const photo = el('img');
-      photo.src = event.photo;
-      photo.alt = '';
-      photo.loading = 'lazy';
-      photo.onerror = () => photo.remove();
-      art.append(photo);
-    }
-    icon.append(gap,art);
-    face.append(icon,el('span','story-title',event.title));
-    link.append(face);
+    const start = new Date(event.start);
+    const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),
+      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     fragment.append(link);
   }
   storyObserver.disconnect();
   rail.replaceChildren(fragment);
   for (const link of rail.children) storyObserver.observe(link);
-  rail.hidden = !seen.size;
+  get('important-section').hidden = !seen.size;
 }
 const reducedStoryMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function syncStoryMotion(link) {
@@ -311,6 +274,7 @@ function render() {
   renderImportantEvents(days.flatMap(key => groups.get(key)));
   selected = days[0];
   rendered = 0;
+  posterSizes.disconnect();
   list.replaceChildren();
   appendThrough(batch);
   calendar();

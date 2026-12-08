@@ -19,7 +19,17 @@ function element(tag, className, text) {
   return node;
 }
 
-export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, preview = false}) {
+function artworkFrame(url){
+  const frame=element('iframe','catalog-artwork');
+  frame.setAttribute('sandbox','');
+  frame.setAttribute('aria-hidden','true');
+  frame.tabIndex=-1;
+  frame.loading='lazy';
+  frame.src=url;
+  return frame;
+}
+
+export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
   card.dataset.layout = variant;
@@ -87,5 +97,73 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   }
   info.append(copy, buy);
   card.append(clock, info);
+  if(webLayout){
+    card.classList.add('imported-site-card');
+    card.append(artworkFrame(webLayout));
+  }
   return card;
+}
+
+export function cornerOffsets(maxRadius) {
+  return Array.from({length:4}, () => {
+    const angle = Math.random() * 2 * Math.PI, radius = Math.sqrt(Math.random()) * maxRadius;
+    return [radius * Math.cos(angle), radius * Math.sin(angle)];
+  });
+}
+export function roundedShape(offsets,inset,radius,width,height) {
+  const corners = [[inset,inset],[width-inset,inset],[width-inset,height-inset],[inset,height-inset]]
+    .map(([x,y],i) => [x+offsets[i][0],y+offsets[i][1]]);
+  let path = '';
+  corners.forEach(([x,y],i) => {
+    function direction(index) {
+      const dx = corners[index][0]-x, dy = corners[index][1]-y;
+      const length = Math.hypot(dx,dy);
+      return [dx/length,dy/length];
+    }
+    const incoming = direction((i+3)%4), outgoing = direction((i+1)%4);
+    const point = (a,b) => [x+radius*(a*incoming[0]+b*outgoing[0]),y+radius*(a*incoming[1]+b*outgoing[1])]
+      .map(n=>n.toFixed(2)).join(' ');
+    // Two tangent cubics create a continuous, superellipse-like corner.
+    path += (i?' L':'M') + point(2,0) +
+      ' C'+point(1.05719,0)+' '+point(.58579,0)+' '+point(.29289,.29289)+
+      ' S'+point(0,1.05719)+' '+point(0,2);
+  });
+  return path+' Z';
+}
+
+export function importantCard({template,title,dateLabel,dateKey,photoUrl,href,webLayout,colorIndex=1}) {
+  const link = element(href?'a':'div','story-link');
+  if (href) link.href = href;
+  const date = element('time','story-date',dateLabel);
+  date.dateTime = dateKey;
+  const icon = element('span','story-icon');
+  icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
+  const face = element('span','story-face');
+  const gap = element('span','story-gap');
+  const art = element('span','story-art');
+  // Shared poses keep the frame, gap and image moving together.
+  const poses = Array.from({length:5},()=>cornerOffsets(4));
+  poses.push(poses[0]);
+  const duration = 14000 + Math.random()*6000;
+  for (const [layer,inset,radius] of [[icon,10,18],[gap,12,16],[art,14,14]]) {
+    const frames = poses.map(offsets=>({clipPath:'path("'+roundedShape(offsets,inset,radius,140,140)+'")',easing:'ease-in-out'}));
+    layer.style.clipPath = frames[0].clipPath;
+    layer.animate(frames,{duration,iterations:Infinity}).pause();
+  }
+  const variant = layouts[(template || '').trim().toLocaleLowerCase('ru')] || 'basic';
+  art.dataset.layout = variant;
+  art.style.setProperty('--story-fallback',['#ff4980','#ffdd34','#27e9d2'][colorIndex % 3]);
+  if (photoUrl && ['best','solo','basic'].includes(variant)) {
+    const photo = document.createElement('img');
+    photo.src = photoUrl;
+    photo.alt = '';
+    photo.loading = 'lazy';
+    photo.onerror = () => photo.remove();
+    art.append(photo);
+  }
+  if(webLayout)art.replaceChildren(artworkFrame(webLayout));
+  icon.append(gap,art);
+  face.append(date,icon,element('span','story-title',title));
+  link.append(face);
+  return link;
 }

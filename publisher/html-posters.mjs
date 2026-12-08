@@ -6,13 +6,13 @@ const assets=new URL('../assets/poster-templates/',import.meta.url);
 const css=await readFile(new URL('layout.css',assets),'utf8');
 const font=(await readFile(new URL('MartianGrotesk.ttf',assets))).toString('base64');
 const fields=new Set(['name','description','date','time']);
-const elements=new Set(('main section header footer div p h1 h2 h3 span strong b em i small br img style svg g defs title desc path rect circle ellipse line polyline polygon text tspan use image clipPath mask pattern linearGradient radialGradient stop symbol filter feMorphology feComposite').split(' '));
+const elements=new Set(('main section header footer div p h1 h2 h3 span strong b em i small br img style svg g defs title desc path rect circle ellipse line polyline polygon text tspan use image clipPath mask pattern linearGradient radialGradient stop symbol filter feMorphology feComposite feGaussianBlur feFlood feColorMatrix feOffset feBlend feMerge feMergeNode').split(' '));
 const attribute=(node,name)=>node.attrs?.find(a=>a.name===name)?.value;
 function walk(node,fn){
   fn(node);
   for(const child of node.childNodes||[])walk(child,fn);
 }
-export function validateHtml(source){
+export function validateHtml(source,{requireName=true}={}){
   if(typeof source!=='string'||Buffer.byteLength(source)>2_000_000)throw Error('Нужен HTML до 2 МБ на формат.');
   const tree=parseFragment(source);
   let title=false;
@@ -31,7 +31,7 @@ export function validateHtml(source){
     const withoutEmbeddedFonts=styles.replace(/url\(data:font\/(?:ttf|woff2?);base64,[A-Za-z0-9+/=]+\)/gi,'');
     if(/@import|url\(\s*['"]?(?!#)[a-z]+:/i.test(withoutEmbeddedFonts))throw Error('Используйте локальные стили и встроенную графику.');
   });
-  if(!title)throw Error('Добавьте в заголовок data-field="name".');
+  if(requireName&&!title)throw Error('Добавьте в заголовок data-field="name".');
 }
 export function headline(source){
   const tree=parseFragment(source);let result;
@@ -40,21 +40,7 @@ export function headline(source){
   walk(tree,n=>{if(attribute(n,'id')==='title-outline')result+='<svg width="0" height="0"><defs>'+serialize({nodeName:'#document-fragment',childNodes:[n]})+'</defs></svg>';});
   return result;
 }
-export function bindHtml(source,values,inherited){
-  const tree=parseFragment(source);
-  walk(tree,n=>{
-    const field=attribute(n,'data-field');
-    if(!field)return;
-    const value=inherited&&['name','description'].includes(field)?'':String(values[field]??'');
-    n.childNodes=[{nodeName:'#text',value,parentNode:n}];
-  });
-  if(inherited){
-    const tree2=parseFragment(bindHtml(inherited,values));
-    const parent=tree.childNodes.find(n=>n.tagName==='main')||tree;
-    parent.childNodes.push(...tree2.childNodes);
-  }
-  return serialize(tree);
-}
+export {bindHtml} from '../web-template.mjs';
 export function documentHtml(body,width,height){
   return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: \'self\'; style-src \'unsafe-inline\'; font-src data:"><style>@font-face{font-family:Martian;src:url(data:font/ttf;base64,'+font+') format("truetype");font-weight:100 1000;font-stretch:75% 200%}'+css+'body{width:'+width+'px;height:'+height+'px;overflow:hidden}</style><body>'+body+'</body></html>';
 }

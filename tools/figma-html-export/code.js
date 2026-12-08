@@ -1,6 +1,10 @@
 // All reads happen in the selected document. The plugin never creates or edits nodes.
 const dynamicNames = ['name', 'description', 'date', 'time'];
-const formats = {'640x379':'qtickets', '640x355':'qtickets', '1080x1350':'post', '1080x1920':'story'};
+const purposes=['qtickets','post','story','site','important'];
+function purpose(frame){
+  const values=Object.values(frame.variantProperties||{}).concat(frame.name.split('=').pop());
+  return values.map(v=>String(v).trim().toLowerCase()).find(v=>purposes.includes(v));
+}
 const px = value => Math.round(value * 1000) / 1000 + 'px';
 function color(paint) {
   const c = paint.color;
@@ -71,7 +75,7 @@ async function exportFrame(frame) {
     }
   }
   const width=Math.round(frame.width),height=Math.round(frame.height);
-  const name=formats[width+'x'+height]||frame.name.replace(/[<>:"/\\|?*\x00-\x1f]/g,'_').trim()||'poster';
+  const name=frame.name.trim()||'poster';
   const svg=await frame.exportAsync({format:'SVG_STRING',svgIdAttribute:true,svgOutlineText:false,useAbsoluteBounds:true});
   return {name,width,height,fields,groups,svg};
 }
@@ -86,7 +90,16 @@ figma.ui.onmessage=async msg=>{
     }
     if(!frames.length||frames.some(n=>!['FRAME','COMPONENT','INSTANCE'].includes(n.type)))throw Error('Выберите фрейм, компонент или набор вариантов в Figma.');
     const files=[];
-    for(const frame of frames)files.push(await exportFrame(frame));
-    figma.ui.postMessage({files});
+    for(const frame of frames){
+      const format=purpose(frame);
+      const icon=format==='important'&&frame.findOne(n=>n.name.trim().toLowerCase()==='icon');
+      const file=await exportFrame(icon||frame);
+      Object.assign(file,{format,label:frame.name,size:[Math.round(frame.width),Math.round(frame.height)],iconOnly:!!icon});
+      files.push(file);
+    }
+    const selection=figma.currentPage.selection;
+    const set=frames[0].parent;
+    if(frames.some(f=>f.parent.type==='COMPONENT_SET'&&f.parent!==set))throw Error('Выберите варианты одного шаблона.');
+    figma.ui.postMessage({files,title:selection.length===1?selection[0].name:set.type==='COMPONENT_SET'?set.name:'Шаблоны афиш'});
   }catch(e){figma.ui.postMessage({error:String(e.message||e)});}
 };

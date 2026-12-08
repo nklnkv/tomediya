@@ -1,7 +1,8 @@
+import {webDocument,webPolicy} from '../web-template.mjs';
 import http from 'node:http';
 import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
-import {listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
+import {customSet,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
 import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
@@ -29,6 +30,12 @@ const port=Number(process.env.PUBLISHER_PORT||3010);
 const access=panelOrigin.startsWith('https://')?openAccess():null;
 const gate=access&&accountGate(access,panelOrigin);
 const origins=new Set(['http://127.0.0.1:'+port,'http://localhost:'+port]);
+let catalogWrites=Promise.resolve();
+function catalogWrite(action){
+  const next=catalogWrites.then(action);
+  catalogWrites=next.catch(()=>{});
+  return next;
+}
 const limit=15*1024*1024;
 let busy=false;
 const rendering=new Set();
@@ -63,6 +70,11 @@ http.createServer(async(req,res)=>{
     if((gate&&origin!==panelOrigin)||(!gate&&req.headers['x-forwarded-proto']==='https'))return json(403,{error:'Проверьте HTTPS-адрес панели.'});
     const member=gate?await gate(req,res,path):null;
     if(gate&&!member)return;
+    if(req.method==='GET'&&path==='/figma-template-plugin.zip'){
+      const bytes=await readFile(new URL('../tools/figma-html-export.zip',import.meta.url));
+      res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="tomediya-figma-plugin.zip"'});
+      return res.end(bytes);
+    }
     if(req.method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path)||path==='/MartianGrotesk.ttf')){
       const file=path==='/MartianGrotesk.ttf'?'../assets/poster-templates/MartianGrotesk.ttf':
         '../public'+(path==='/event-cards/'?path+'index.html':path);
@@ -74,6 +86,14 @@ http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/api/schedule-record')return json(200,editorData(Number(new URL(req.url,origin).searchParams.get('id'))));
     if(req.method==='GET'&&path==='/api/templates')return json(200,await listTemplatesWithPhotoFormats());
     if(req.method==='GET'&&path==='/api/poster-jobs')return json(200,posterQueue.statuses());
+    if(req.method==='GET'&&path==='/api/web-template'){
+      const params=new URL(req.url,origin).searchParams;
+      const key=params.get('key'),format=params.get('format');
+      const layout=['site','important'].includes(format)&&(await customSet(key))?.web?.[format];
+      if(!layout)return json(404,{error:'Макет отсутствует.'});
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
+      return res.end(webDocument(layout,{name:key,date:'25 ноября',time:'20:00',description:'Стендап в Томедии'},'/event-cards/comedian.png'));
+    }
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
       const template=(await listTemplatesWithPhotoFormats()).find(t=>t.key===params.get('key'));
@@ -144,7 +164,7 @@ http.createServer(async(req,res)=>{
     if(req.method==='POST'&&path.startsWith('/api/')){
       if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return json(403,{error:'Откройте приложение на этом компьютере.'});
       const render=path==='/api/render-posters';
-      const input=await jsonBody(req,render?32*1024*1024:limit);
+      const input=await jsonBody(req,(render||path==='/api/template-manage')?32*1024*1024:limit);
       if(access){
         const key=(req.headers.cookie||'').match(/(?:^|;\s*)__Host-publisher=([^;]+)/)?.[1];
         if(!access.identity(key))return json(401,{error:'Сеанс завершён.'});
@@ -229,8 +249,8 @@ http.createServer(async(req,res)=>{
           if(String(result.data?.id)!==String(group.eventId)||!result.data?.poster?.url)throw Error('Qtickets не подтвердил обновление афиши.');
           return json(200,{ok:true});
         }
-        if(path==='/api/template-manage')return json(200,await manageTemplate(input,renameTemplate));
-        if(path==='/api/templates')return json(201,await saveTemplate(input));
+        if(path==='/api/template-manage')return json(200,await catalogWrite(()=>manageTemplate(input,renameTemplate)));
+        if(path==='/api/templates')return json(201,await catalogWrite(()=>saveTemplate(input)));
         if(path==='/api/drive-connect'){
           if(origin!==panelOrigin)throw Error('Для подключения откройте '+panelOrigin);
           const flow=await connect();

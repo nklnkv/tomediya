@@ -1,3 +1,4 @@
+import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
 import {readFile,mkdir,writeFile,rename,rm} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -112,9 +113,10 @@ export async function manageTemplate(input,syncName){
   const entries=await listTemplates();
   const entry=entries.find(e=>e.key===input.key);
   const {action}=input;
-  if(!['create','rename','delete','application'].includes(action))throw Error('Неизвестная операция.');
-  if(action!=='create'&&!entry)throw Error('Шаблон изменился. Обновите список.');
-  const key=['create','rename'].includes(action)?String(input.name||'').trim():entry.key;
+  if(!['create','rename','delete','application','bundle'].includes(action))throw Error('Неизвестная операция.');
+  const creating=action==='create'||(action==='bundle'&&!input.key);
+  if(!creating&&!entry)throw Error('Шаблон изменился. Обновите список.');
+  const key=creating||action==='rename'?String(input.name||'').trim():entry.key;
   if(!key||key.length>100||/[\x00-\x1f]/.test(key))throw Error('Введите название до 100 символов.');
   if(entries.some(e=>e!==entry&&norm(e.key)===norm(key))||(action==='create'&&entries.some(e=>norm(e.key)===norm(key))))throw Error('Такое название уже используется.');
   const dir=root(),id=randomUUID(),index=await overrides();
@@ -141,8 +143,33 @@ export async function manageTemplate(input,syncName){
         set.htmlFormats=[...new Set([...(set.htmlFormats||[]),input.format])];
       }
     }
+    if(action==='bundle'){
+      const variants=await readBundle(input.archive);
+      const plan=planBundle(variants,set.extra||[],input.choices,set.web);
+      const revision=entry?.id|| (entry?'builtin':'new');
+      const report=plan.map(p=>({...p,replace:p.key==='site'?!!(entry?.siteLayout||set.web?.site):p.key==='important'?!!entry:!!(set[p.key]||set.extra?.some(a=>a.key===p.key))}));
+      if(!input.apply)return {key,revision,plan:report};
+      if(input.revision!==revision)throw Error('Шаблон изменился. Откройте ZIP ещё раз.');
+      for(const [i,p] of plan.entries()){
+        const v=variants[i];
+        if(!p.key)throw Error('Выберите назначение для '+p.label);
+        if(p.key==='site'||p.key==='important'){
+          set.web={...set.web,[p.key]:{html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly}};
+        }else if(p.key==='new'||set.extra?.some(a=>a.key===p.key)){
+          const existing=set.extra?.find(a=>a.key===p.key);
+          const label=existing?.label||p.label;
+          if(!existing&&set.extra?.some(a=>norm(a.label)===norm(label)))throw Error('Повторяется название формата: '+label);
+          const app={key:existing?.key||'extra-'+randomUUID(),label,size:v.canvas,html:v.html};
+          set.extra=[...(set.extra||[]).filter(a=>a.key!==app.key),app];
+        }else{
+          set[p.key]=v.html;
+          set.bundleFormats=[...new Set([...(set.bundleFormats||[]),p.key])];
+          set.htmlFormats=[...new Set([...(set.htmlFormats||[]),p.key])];
+        }
+      }
+    }
     await writeFile(join(dir,id+'.json'),JSON.stringify(set));
-    next.push({key,type:key,variant:'Основной',id,siteLayout:entry?.siteLayout||null});
+    next.push({key,type:key,variant:'Основной',id,webFormats:Object.keys(set.web||{}),siteLayout:entry?.siteLayout||null});
   }
   const temp=join(dir,id+'.tmp');
   try{

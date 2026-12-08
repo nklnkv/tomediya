@@ -39,7 +39,7 @@ export async function renderVariant(template,format,event,custom=undefined){
   let body;
   if(!custom)body=bindHtml(source,fields);
   else{
-    const inherited=custom.textLayout&&source?headline(source):null;
+    const inherited=!custom.bundleFormats?.includes(format)&&custom.textLayout&&source?headline(source):null;
     if(extra||custom.engine==='html'||custom.htmlFormats?.includes(format))body=bindHtml(extra?.html||custom[format],fields,inherited);
     else{
       const artwork=fillCustom(custom,format,inherited?{...fields,name:'',description:''}:fields);

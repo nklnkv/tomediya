@@ -1,3 +1,4 @@
+import {TemplateImport} from './TemplateImport';
 import {CountBadge} from './CountBadge';
 import {HtmlPoster} from './PosterGallery';
 import React,{useRef,useState} from 'react';
@@ -7,7 +8,7 @@ import {Choice} from './Choice';
 import {api} from './api';
 
 type Application={key:string;label:string;size:[number,number]};
-export type Template={key:string;applications:Application[];photoFormats?:string[];siteLayout?:string};
+export type Template={key:string;applications:Application[];photoFormats?:string[];siteLayout?:string;webFormats?:string[]};
 const formatSizes={qtickets:[640,379],post:[1080,1350],story:[1080,1920]};
 function downloadExample(format:keyof typeof formatSizes){
   const [w,h]=formatSizes[format];
@@ -21,6 +22,7 @@ const captions:Record<Action,string>={create:'Добавить шаблон',ren
 export function Templates({entries,refresh,onChange}:{
   entries:Template[];refresh:()=>Promise<void>;onChange:(oldName:string,newName?:string)=>void;
 }){
+  const [importEntry,setImportEntry]=useState<string|null>(null);
   const [dialog,setDialog]=useState<{action:Action;entry?:Template;replace?:Application}|null>(null);
   const [preview,setPreview]=useState<{entry:Template;app:Application}|null>(null);
   const [name,setName]=useState(''),[format,setFormat]=useState('post'),[label,setLabel]=useState('');
@@ -52,18 +54,20 @@ export function Templates({entries,refresh,onChange}:{
   function show(entry:Template,app:Application){setPreview({entry,app});}
   return <section className="library template-library">
     <div className="template-heading"><Text as="h2" variant="header-2">Шаблоны афиш <CountBadge count={entries.length}/></Text>
-      <Button view="action" onClick={()=>open('create')}>Добавить шаблон</Button></div>
+      <div className="tools"><Button onClick={()=>setImportEntry('')}>Импорт ZIP</Button><Button view="action" onClick={()=>open('create')}>Добавить шаблон</Button></div></div>
     {status&&<div role="status">{status}</div>}
     {!dialog&&error&&<Alert theme="danger" message={error}/>}
     {!entries.length&&<Text color="secondary">В каталоге пока нет шаблонов.</Text>}
     <ul className="template-list">{entries.map(entry=><li key={entry.key}>
       <div className="template-heading"><Text as="h3" variant="subheader-2">{entry.key}</Text>
-        <div className="tools"><Button view="flat" title="Переименовать шаблон" aria-label={'Переименовать шаблон «'+entry.key+'»'} onClick={()=>open('rename',entry)}><Icon data={Pencil}/></Button>
+        <div className="tools"><Button view="flat" onClick={()=>setImportEntry(entry.key)}>Обновить из ZIP</Button><Button view="flat" title="Переименовать шаблон" aria-label={'Переименовать шаблон «'+entry.key+'»'} onClick={()=>open('rename',entry)}><Icon data={Pencil}/></Button>
         <Button view="flat-danger" title="Удалить шаблон" aria-label={'Удалить шаблон «'+entry.key+'»'} onClick={()=>open('delete',entry)}><Icon data={TrashBin}/></Button></div></div>
       <div className="tools">{entry.applications.map(app=><Button key={app.key} onClick={()=>show(entry,app)}>{app.label}</Button>)}
-        {entry.siteLayout&&<Button onClick={()=>show(entry,{key:'site',label:'Блок сайта',size:[375,210]})}>Блок сайта</Button>}
+        {(entry.siteLayout||entry.webFormats?.includes('site'))&&<Button onClick={()=>show(entry,{key:'site',label:'Блок сайта',size:[375,210]})}>Блок сайта</Button>}
+        <Button onClick={()=>show(entry,{key:'important',label:'Важное мероприятие',size:[140,140]})}>Важное мероприятие</Button>
         <Button view="flat" title="Добавить вариант применения" aria-label={'Добавить вариант применения для «'+entry.key+'»'} onClick={()=>open('application',entry)}><Icon data={Plus}/></Button></div>
     </li>)}</ul>
+    {importEntry!==null&&<TemplateImport entry={importEntry} onClose={()=>setImportEntry(null)} onSaved={async()=>{await refresh();setStatus('Комплект сохранён.');}}/>}
     <Dialog open={!!dialog} onOpenChange={v=>{if(!v&&!busy)setDialog(null);}} aria-labelledby="template-action-title">
       {dialog&&<><Dialog.Header id="template-action-title" caption={dialog.replace?'Заменить макет':captions[dialog.action]}/>
       <Dialog.Body><div className="template-form">
@@ -92,11 +96,12 @@ export function Templates({entries,refresh,onChange}:{
     <Dialog open={!!preview} onOpenChange={v=>{if(!v)setPreview(null);}} aria-labelledby="application-preview-title">
       {preview&&<><Dialog.Header id="application-preview-title" caption={preview.entry.key+' · '+preview.app.label}/>
         <Dialog.Body><div className="template-form">
-          {preview.app.key==='site'?<div className="site-layout-frame"><iframe className="site-layout-preview" title={preview.entry.key+' · Блок сайта'}
-            src={'/event-cards/?'+new URLSearchParams({template:preview.entry.siteLayout!})}/></div>:<HtmlPoster expanded title={preview.entry.key+' · '+preview.app.label} size={preview.app.size}
+          {preview.app.key==='important'?<iframe className="important-layout-preview" title={preview.entry.key+' · Важное мероприятие'}
+            src={'/event-cards/?'+new URLSearchParams({format:'important',template:preview.entry.siteLayout||'basic',title:preview.entry.key,...(preview.entry.webFormats?.includes('important')?{imported:preview.entry.key}:{})})}/>:preview.app.key==='site'?<div className="site-layout-frame"><iframe className="site-layout-preview" title={preview.entry.key+' · Блок сайта'}
+            src={'/event-cards/?'+new URLSearchParams({template:preview.entry.siteLayout||'basic',...(preview.entry.webFormats?.includes('site')?{imported:preview.entry.key}:{})})}/></div>:<HtmlPoster expanded title={preview.entry.key+' · '+preview.app.label} size={preview.app.size}
               url={'/api/template-preview?'+new URLSearchParams({key:preview.entry.key,format:preview.app.key})}/>}
-          <Text color="secondary">{preview.app.size.join(' × ')} px</Text>
-          {preview.app.key!=='site'&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}
+          <Text color="secondary">{preview.app.key==='important'?'Иконка · ':''}{preview.app.size.join(' × ')} px</Text>
+          {!['site','important'].includes(preview.app.key)&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}
         </div></Dialog.Body></>}
     </Dialog>
   </section>;

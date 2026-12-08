@@ -14,8 +14,10 @@
 <header><a href="/" aria-label="Томедия — на главную"><img src="/tomediya.svg" width="158" height="25" alt=""></a></header>
 <div class="page-content"><main>
 <h1 class="sr-only">Афиша стендап-клуба «Томедия»</h1>
-<a class="returns" href="https://qtickets.ru/refund"><img src="/return-icon.svg" alt="">правила возврата билетов</a>
-<section id="important-events" aria-label="Важные мероприятия" hidden></section>
+<section id="important-section" aria-labelledby="important-title" hidden>
+<h2 id="important-title">Не пропустите</h2>
+<div id="important-events"></div>
+</section>
 <div id="events-loading" role="status"><span class="sr-only">Загружаем ближайшие мероприятия…</span></div>
 <p id="status" role="status" hidden></p>
 <button id="retry" hidden>Попробовать снова</button>

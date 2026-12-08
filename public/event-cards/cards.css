@@ -138,3 +138,31 @@ article.event-card { border-radius:8px }
   .ticket-button:focus-visible { outline-offset:-3px }
 }
 
+
+.story-link { flex:0 0 140px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; scroll-snap-align:start; color:var(--text); text-decoration:none }
+.story-face { width:100%; display:flex; flex-direction:column; align-items:center; gap:4px }
+.story-date { font-size:8px; line-height:12px; font-variation-settings:"wdth" 200; font-weight:900; text-transform:uppercase; text-box:trim-both cap alphabetic }
+.story-icon { position:relative; width:140px; height:140px; background:conic-gradient(from var(--story-gradient-angle,-34deg),#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
+.story-gap,.story-art { position:absolute; inset:0 }
+.story-gap { background:var(--bg) }
+.story-art { background:var(--story-color,var(--story-fallback)) var(--story-image,none) center / var(--story-size,auto) no-repeat }
+.story-art img { position:absolute; inset:8px; width:124px; height:124px; object-fit:cover }
+.story-art[data-layout=new] { --story-color:#27e9d2; --story-image:url(/event-cards/caterpillar.svg); --story-size:94px auto }
+.story-art[data-layout=friday] { --story-color:var(--text); --story-image:url(/event-cards/friday.svg); --story-size:96px auto }
+.story-art[data-layout=saturday] { --story-color:#ff4980; --story-image:url(/event-cards/champaigne.svg); --story-size:99px auto }
+.story-art[data-layout=night] { --story-color:var(--bg); --story-image:url(/event-cards/stars.svg); --story-size:95px auto }
+.story-art[data-layout=cats] { --story-color:#ff4980; --story-image:url(/event-cards/cats.svg); --story-size:89px auto }
+.story-art[data-layout=finger] { --story-color:#27e9d2; --story-image:url(/event-cards/finger.svg); --story-size:91px auto }
+.story-art[data-layout=mic] { --story-color:#27e9d2; --story-image:url(/event-cards/stool.svg); --story-size:154px auto; background-position:center -21px }
+.story-art[data-layout=beer] { background:linear-gradient(to bottom,var(--text) 46px,var(--yellow) 46px) }
+.story-art[data-layout=long] { background:var(--text) }
+.story-art[data-layout=long]::before { content:""; position:absolute; inset:0 0 auto; height:46px; background:var(--yellow) url(/event-cards/ruler.svg) 22px bottom / 57px 100px repeat-x }
+.story-title { text-align:center; font-size:10px; line-height:12px; text-box:trim-both cap alphabetic; overflow-wrap:anywhere }
+
+.card-preview.important-preview { --bg:#181819; --text:#f0eee3; --yellow:#ffdd34; background:var(--bg); color:var(--text); font:500 14px/1.35 Martian,Arial,sans-serif }
+.important-preview main { width:140px }
+
+.catalog-artwork {position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
+.imported-site-card::after,.imported-site-card::before,.imported-site-card>.event-photo,.imported-site-card>.event-clock {display:none}
+.imported-site-card .event-copy {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.imported-site-card .event-info {justify-content:flex-end}

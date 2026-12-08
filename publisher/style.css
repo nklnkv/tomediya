@@ -136,6 +136,7 @@ article { container-type: inline-size; display: grid; gap: var(--g-spacing-6); }
 .template-list li:last-child { padding-bottom: 0; }
 .template-form { display: grid; gap: var(--g-spacing-4); min-width: 0; }
 .site-layout-frame { container-type:inline-size; width:min(640px, calc(100vw - 80px)); max-width:100% }
+.important-layout-preview { width:140px; height:220px; border:0; align-self:center }
 .site-layout-preview { display:block; width:100%; height:min(56cqw, max(210px, 38.888889cqw)); border:0 }
 
 .qtickets-actions {
@@ -177,9 +178,11 @@ article { container-type: inline-size; display: grid; gap: var(--g-spacing-6); }
 .week-heading {flex:1;min-width:0;min-height:var(--g-spacing-6);text-align:start;font-variant-numeric:tabular-nums}
 .week-events {padding-inline-start:var(--g-spacing-2)}
 .event-list-item {--g-button-height:auto;justify-content:flex-start;text-align:start}
+.event-weeks .event-list-item .g-button__text {overflow:visible}
 .event-list-item[aria-pressed=true] {--g-button-background-color:var(--g-color-base-selection);--g-button-background-color-hover:var(--g-color-base-selection-hover)}
 .event-list-item[aria-pressed=true] .event-list-title {font-weight:600}
-.event-list-title {display:block;white-space:normal;overflow-wrap:anywhere;padding-block:var(--g-spacing-2)}
+.event-list-title {position:relative;display:block;white-space:normal;overflow-wrap:anywhere;padding-block:var(--g-spacing-2)}
+.event-important-star {position:absolute;inset-inline-end:calc(100% + 4px);top:calc(var(--g-spacing-2) + .5lh);transform:translateY(-50%);display:flex;color:var(--g-color-base-brand)}
 @media (pointer:coarse) {
   .week-heading {min-height:28px}
   .event-list-item {min-height:44px}

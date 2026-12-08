@@ -1,3 +1,4 @@
+import {webDocument,webPolicy} from './web-template.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import { readFile, stat } from 'node:fs/promises';
@@ -13,6 +14,7 @@ import {join} from 'node:path';
 const token = process.env.QTICKETS_TOKEN;
 const refreshInterval = 5 * 60_000;
 let cache = null, pending = null, refreshFailed = false;
+let webFiles=new Map();
 let cardLibrary, photoFiles = new Map();
 let sourceEvents, libraryVersion, localRefresh;
 async function readLibraryVersion() {
@@ -86,6 +88,7 @@ async function updateCards(events,version) {
   }
   await preparePhotos(decorated.cards,decorated.files);
   photoFiles=decorated.files;
+  webFiles=decorated.webFiles;
   sourceEvents=events;
   cache = { events: decorated.cards, updatedAt: new Date().toISOString() };
   return cache;
@@ -150,10 +153,20 @@ for (const [mime,names] of Object.entries(cardAssets)) {
 http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.qtickets.tech https://qtickets.ru https://qtickets.tech; connect-src 'self' https://qtickets.ru https://*.qtickets.ru https://qtickets.tech https://*.qtickets.tech; frame-src https://qtickets.ru https://*.qtickets.ru https://qtickets.events https://*.qtickets.events https://qtickets.tech https://*.qtickets.tech; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.qtickets.tech https://qtickets.ru https://qtickets.tech; connect-src 'self' https://qtickets.ru https://*.qtickets.ru https://qtickets.tech https://*.qtickets.tech; frame-src 'self' https://qtickets.ru https://*.qtickets.ru https://qtickets.events https://*.qtickets.events https://qtickets.tech https://*.qtickets.tech; base-uri 'none'; frame-ancestors 'none'");
   // HEAD обрабатывается как GET; Node сам не отправляет тело в ответ на HEAD.
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
   const path = new URL(req.url,'http://localhost').pathname;
+  if(path.startsWith('/event-layout/')){
+    const match=webFiles.get(path);
+    const event=match&&cache?.events.find(e=>e.id===match.eventId);
+    if(!event){res.writeHead(404);return res.end();}
+    const start=new Date(event.start),zone={timeZone:'Asia/Tomsk'};
+    const date=start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'});
+    const time=match.times?.join(' и ')||start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
+    res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
+    return res.end(webDocument(match.layout,{name:event.title,date,time,description:event.caption},event.photo));
+  }
   if(photoFiles.has(path)){
     const prepared = photoFiles.get(path);
     if (Buffer.isBuffer(prepared)) {

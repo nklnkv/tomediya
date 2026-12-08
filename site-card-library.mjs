@@ -18,16 +18,22 @@ export async function loadCardLibrary(){
     optional(readdir(portraitDirectory()),[]),optional(readdir(posterPhotoDirectory),[])
   ]);
   const templates=new Map(Object.keys(layouts).map(key=>[key,key]));
+  const webTemplates=new Map();
   for(const entry of JSON.parse(index)){
     const key=norm(entry.key);
+    if(!entry.deleted&&entry.webFormats?.length){
+      const set=JSON.parse(await readFile(join(local,entry.id+'.json'),'utf8'));
+      webTemplates.set(key,{id:entry.id,layouts:set.web});
+    }
     if(entry.deleted)templates.delete(key);
     else if(Object.hasOwn(entry,'siteLayout'))templates.set(key,entry.siteLayout);
   }
-  return {values,templates,portraits,photos};
+  return {values,templates,webTemplates,portraits,photos};
 }
 
 export function applyCardLibrary(events,library){
   const files=new Map(), rows=new Map(), byEvent=new Map(),schedule=[];
+  const webFiles=new Map(),eventTemplates=new Map();
   const importantIds=new Set(), importantNames=new Set(), linkedNames=new Set();
   const header=library?.values[0]||[];
   const idx=name=>header.indexOf(name);
@@ -38,7 +44,12 @@ export function applyCardLibrary(events,library){
     for(const row of library.values.slice(1)){
       const id=String(row[event]||'').trim();
       const template=library.templates.get(norm(row[layout]));
-      const session={separateKey:row[idx('Ключ карточки')]||'',row:schedule.length+2,template,caption:row[caption],participants:participantsFromRow(row,participants),
+      const templateKey=norm(row[layout]);
+      if(id&&templateKey){
+        if(!eventTemplates.has(id))eventTemplates.set(id,new Set());
+        eventTemplates.get(id).add(templateKey);
+      }
+      const session={templateKey,separateKey:row[idx('Ключ карточки')]||'',row:schedule.length+2,template,caption:row[caption],participants:participantsFromRow(row,participants),
         name:String(row[idx('Название')]||''),date:String(row[idx('Дата')]||''),time:String(row[idx('Начало')]||'')};
       schedule.push(session);
       if(id)linkedNames.add(norm(session.name));
@@ -62,8 +73,10 @@ export function applyCardLibrary(events,library){
     const options=byEvent.get(eventId);
     const template=row?.template||(options?.size===1?[...options][0]:null);
     const variant=layouts[template],names=posterParticipants(row?.participants||[],template);
+    const keys=eventTemplates.get(eventId);
+    const web=library?.webTemplates?.get(row?.templateKey||(keys?.size===1?[...keys][0]:''));
     let file;
-    if(variant==='best'||variant==='solo'){
+    if(variant==='best'||variant==='solo'||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
       const people=names.length?names:variant==='solo'?[event.title]:[];
       const lineupKey=people.map(n=>norm(n).replaceAll('ё','е')).join('|');
       const keys=row?posterPhotoKeys(row,lineupKey):[lineupKey];
@@ -76,7 +89,15 @@ export function applyCardLibrary(events,library){
     }
     const photo=file?'/event-photo/'+hash(file)+'.png':null;
     if(photo)files.set(photo,file);
-    return {...event,important,template:template||'',caption:row?.caption||names.join(', '),photo};
+    const webLayouts={};
+    for(const format of ['site','important']){
+      const layout=web?.layouts?.[format];
+      if(!layout)continue;
+      const path='/event-layout/'+event.id+'/'+web.id+'/'+format;
+      webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
+      webLayouts[format]=path;
+    }
+    return {...event,webLayouts,important,template:template||'',caption:row?.caption||names.join(', '),photo};
   });
-  return {cards,files};
+  return {cards,files,webFiles};
 }

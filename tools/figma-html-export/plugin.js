@@ -1,5 +1,9 @@
 const dynamicNames = ["name", "description", "date", "time"];
-const formats = { "640x379": "qtickets", "640x355": "qtickets", "1080x1350": "post", "1080x1920": "story" };
+const purposes = ["qtickets", "post", "story", "site", "important"];
+function purpose(frame) {
+  const values = Object.values(frame.variantProperties || {}).concat(frame.name.split("=").pop());
+  return values.map((v) => String(v).trim().toLowerCase()).find((v) => purposes.includes(v));
+}
 const px = (value) => Math.round(value * 1e3) / 1e3 + "px";
 function color(paint) {
   const c = paint.color;
@@ -10,7 +14,7 @@ function rect(node, frame) {
   return { x: n.x - f.x, y: n.y - f.y, w: n.width, h: n.height };
 }
 function textInfo(n, frame) {
-  if (n.fontName === figma.mixed || n.fontSize === figma.mixed) throw Error("Разделите стили в текстовом слое «" + n.name + "».");
+  if (n.fontName === figma.mixed || n.fontSize === figma.mixed) throw Error("\u0420\u0430\u0437\u0434\u0435\u043B\u0438\u0442\u0435 \u0441\u0442\u0438\u043B\u0438 \u0432 \u0442\u0435\u043A\u0441\u0442\u043E\u0432\u043E\u043C \u0441\u043B\u043E\u0435 \xAB" + n.name + "\xBB.");
   const r = rect(n, frame), font = n.fontName, line = n.lineHeight, size = n.fontSize;
   const axes = font.variationSettings || {};
   const weight = axes.wght || n.fontWeight || 400;
@@ -80,7 +84,7 @@ async function exportFrame(frame) {
   }
   collect(frame);
   const fields = nodes.map((n) => textInfo(n, frame));
-  if (new Set(fields.map((f) => f.field)).size !== fields.length) throw Error("Во фрейме «" + frame.name + "» повторяется имя текстового поля.");
+  if (new Set(fields.map((f) => f.field)).size !== fields.length) throw Error("\u0412\u043E \u0444\u0440\u0435\u0439\u043C\u0435 \xAB" + frame.name + "\xBB \u043F\u043E\u0432\u0442\u043E\u0440\u044F\u0435\u0442\u0441\u044F \u0438\u043C\u044F \u0442\u0435\u043A\u0441\u0442\u043E\u0432\u043E\u0433\u043E \u043F\u043E\u043B\u044F.");
   const groups = [];
   for (const p of new Set(nodes.map((n) => n.parent))) {
     const children = p.children.filter((n) => n.visible);
@@ -89,7 +93,7 @@ async function exportFrame(frame) {
     }
   }
   const width = Math.round(frame.width), height = Math.round(frame.height);
-  const name = formats[width + "x" + height] || frame.name.replace(/[<>:"/\\|?*\x00-\x1f]/g, "_").trim() || "poster";
+  const name = frame.name.trim() || "poster";
   const svg = await frame.exportAsync({ format: "SVG_STRING", svgIdAttribute: true, svgOutlineText: false, useAbsoluteBounds: true });
   return { name, width, height, fields, groups, svg };
 }
@@ -103,10 +107,19 @@ figma.ui.onmessage = async (msg) => {
       if (n.type === "COMPONENT_SET") frames.push(...n.children);
       else frames.push(n);
     }
-    if (!frames.length || frames.some((n) => !["FRAME", "COMPONENT", "INSTANCE"].includes(n.type))) throw Error("Выберите фрейм, компонент или набор вариантов в Figma.");
+    if (!frames.length || frames.some((n) => !["FRAME", "COMPONENT", "INSTANCE"].includes(n.type))) throw Error("\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0444\u0440\u0435\u0439\u043C, \u043A\u043E\u043C\u043F\u043E\u043D\u0435\u043D\u0442 \u0438\u043B\u0438 \u043D\u0430\u0431\u043E\u0440 \u0432\u0430\u0440\u0438\u0430\u043D\u0442\u043E\u0432 \u0432 Figma.");
     const files = [];
-    for (const frame of frames) files.push(await exportFrame(frame));
-    figma.ui.postMessage({ files });
+    for (const frame of frames) {
+      const format = purpose(frame);
+      const icon = format === "important" && frame.findOne((n) => n.name.trim().toLowerCase() === "icon");
+      const file = await exportFrame(icon || frame);
+      Object.assign(file, { format, label: frame.name, size: [Math.round(frame.width), Math.round(frame.height)], iconOnly: !!icon });
+      files.push(file);
+    }
+    const selection = figma.currentPage.selection;
+    const set = frames[0].parent;
+    if (frames.some((f) => f.parent.type === "COMPONENT_SET" && f.parent !== set)) throw Error("\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0432\u0430\u0440\u0438\u0430\u043D\u0442\u044B \u043E\u0434\u043D\u043E\u0433\u043E \u0448\u0430\u0431\u043B\u043E\u043D\u0430.");
+    figma.ui.postMessage({ files, title: selection.length === 1 ? selection[0].name : set.type === "COMPONENT_SET" ? set.name : "\u0428\u0430\u0431\u043B\u043E\u043D\u044B \u0430\u0444\u0438\u0448" });
   } catch (e) {
     figma.ui.postMessage({ error: String(e.message || e) });
   }
