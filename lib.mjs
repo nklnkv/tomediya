@@ -33,7 +33,7 @@ export function normalize(events, now = Date.now()) {
       const poster = typeof event.poster === 'string' ? event.poster : event.poster?.url || event.poster?.path;
       items.set(`${event.id}-${show.id}`, {
         id: `${event.id}-${show.id}`, title: String(event.name || 'Стендап'),
-        start: new Date(start).toISOString(), venue: String(event.place_name || 'Томедия'),
+        description: String(event.description || ''), start: new Date(start).toISOString(), venue: String(event.place_name || 'Томедия'),
         address: String(event.place_address || ''), poster: posterUrl(poster),
         price: prices.length ? Math.min(...prices) : null,
         currency: event.currency_id || 'RUB', url: safeUrl(event.url) || safeUrl(event.site_url)

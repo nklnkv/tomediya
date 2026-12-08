@@ -1,11 +1,55 @@
 import http from 'node:http';
 import https from 'node:https';
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import sharp from 'sharp';
 import { normalize, createCache } from './lib.mjs';
 import { loadCurrentEvents } from './qtickets.mjs';
+import {applyCardLibrary,loadCardLibrary} from './site-card-library.mjs';
+import {scheduleFile} from './publisher/schedule-db.mjs';
+import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
+import {join} from 'node:path';
 
 const token = process.env.QTICKETS_TOKEN;
-let cache = null, pending = null, retryAfter = 0;
+const refreshInterval = 5 * 60_000;
+let cache = null, pending = null, refreshFailed = false;
+let cardLibrary, photoFiles = new Map();
+let sourceEvents, libraryVersion, localRefresh;
+async function readLibraryVersion() {
+  const paths=[scheduleFile,scheduleFile+'-wal',join(templateDirectory(),'index.json'),portraitDirectory(),posterPhotoDirectory];
+  return (await Promise.all(paths.map(async path=>{
+    try {const s=await stat(path);return s.mtimeMs+':'+s.size;}
+    catch(error){if(error.code==='ENOENT')return '-';throw error;}
+  }))).join('|');
+}
+let preparedPhotos = new Map();
+async function preparePhotos(cards, files) {
+  const next = new Map();
+  for (const card of cards) {
+    const file = files.get(card.photo);
+    if (!file) continue;
+    const solo = card.template === 'сольный концерт';
+    const key = file + (solo ? ':portrait' : ':cover');
+    let photo = next.get(key);
+    if (!photo) {
+      try {
+        const {mtimeMs,size} = await stat(file);
+        photo = preparedPhotos.get(key);
+        if (!photo || photo.mtimeMs !== mtimeMs || photo.size !== size) {
+          const bytes = await sharp(file).autoOrient().resize(solo
+            ? {width:324, height:440, fit:'cover'}
+            : {width:1280, withoutEnlargement:true}).webp({quality:82}).toBuffer();
+          const url = '/event-photo/' + createHash('sha256').update(bytes).digest('hex') + '.webp';
+          photo = {url, bytes, mtimeMs, size};
+        }
+        next.set(key,photo);
+      } catch { continue; } // Keep the original URL if conversion fails.
+    }
+    files.set(photo.url,photo.bytes);
+    card.photo = photo.url;
+  }
+  preparedPhotos = next;
+}
 function api(path) {
   return new Promise((resolve, reject) => {
     const req = https.get(`https://qtickets.ru/api/rest/v1/${path}`, {
@@ -26,15 +70,49 @@ function api(path) {
 }
 async function sync() {
   if (!token) throw new Error('Не настроен токен QTickets');
-  const all = await loadCurrentEvents(api);
-  cache = { events: normalize(all), updatedAt: new Date().toISOString() };
+  const events=normalize(await loadCurrentEvents(api));
+  await localRefresh;
+  const version=await readLibraryVersion();
+  return updateCards(events,version);
+}
+async function updateCards(events,version) {
+  const library=await loadCardLibrary().catch(()=>null);
+  let decorated;
+  try {
+    decorated=applyCardLibrary(events,library||cardLibrary);
+    if(library){cardLibrary=library;libraryVersion=version;}
+  } catch {
+    decorated=applyCardLibrary(events,cardLibrary);
+  }
+  await preparePhotos(decorated.cards,decorated.files);
+  photoFiles=decorated.files;
+  sourceEvents=events;
+  cache = { events: decorated.cards, updatedAt: new Date().toISOString() };
   return cache;
 }
+async function refreshEvents() {
+  pending = sync();
+  try {
+    await pending;
+    refreshFailed = false;
+  } catch {
+    refreshFailed = true;
+    console.warn('Не удалось обновить афишу. Повтор через 30 секунд.');
+  } finally {
+    pending = null;
+    setTimeout(refreshEvents, refreshFailed ? 30_000 : refreshInterval).unref();
+  }
+}
 async function getEvents() {
-  if (cache && Date.now() - Date.parse(cache.updatedAt) < 300000) return cache;
-  if (Date.now() < retryAfter) { if (cache) return { ...cache, stale: true }; throw new Error('Повторная попытка позже'); }
-  if (!pending) pending = sync().catch(e => { retryAfter = Date.now() + 30000; throw e; }).finally(() => pending = null);
-  try { return await pending; } catch (e) { if (cache) return { ...cache, stale: true }; throw e; }
+  if(cache && !pending){
+    localRefresh ??= readLibraryVersion().then(version=>{
+      if(version!==libraryVersion)return updateCards(sourceEvents,version);
+    }).catch(()=>{}).finally(()=>{localRefresh=null;});
+    await localRefresh;
+  }
+  if (cache) return refreshFailed ? { ...cache, stale:true } : cache;
+  if (pending) return pending;
+  throw new Error('Афиша пока недоступна');
 }
 // Схема зала: не чаще 2 запросов к partners API на сеанс за 30 с (после ошибки — повтор через 10 с).
 const seatmapCache = createCache(30000, 10000);
@@ -53,6 +131,22 @@ function loadSeatmap(eventId, showId) {
   });
 }
 const files = { '/': ['index.html','text/html; charset=utf-8'], '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
+Object.assign(files,{'/booking.js':['booking.js','text/javascript; charset=utf-8'],'/event.js':['event.js','text/javascript; charset=utf-8'],'/event.css':['event.css','text/css; charset=utf-8'],'/event-best.png':['event-best.png','image/png'],'/event-back.svg':['event-back.svg','image/svg+xml']});
+files['/event-hall.webp'] = ['event-hall.webp','image/webp'];
+for (const name of ['tomediya', 'return-icon', 'calendar-next']) {
+  files['/' + name + '.svg'] = [name + '.svg', 'image/svg+xml'];
+}
+files['/MartianGrotesk.ttf'] = ['../assets/poster-templates/MartianGrotesk.ttf', 'font/ttf'];
+files['/event-cards/'] = ['event-cards/index.html','text/html; charset=utf-8'];
+const cardAssets = {
+  'text/javascript; charset=utf-8': ['card.js','preview.js'],
+  'text/css; charset=utf-8': ['cards.css'],
+  'image/svg+xml': ['caterpillar.svg','cats.svg','champaigne.svg','finger.svg','stars.svg','stool.svg','friday.svg','ruler.svg'],
+  'image/png': ['comedian.png','property1site.png']
+};
+for (const [mime,names] of Object.entries(cardAssets)) {
+  for (const name of names) files['/event-cards/'+name] = ['event-cards/'+name,mime];
+}
 http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
@@ -60,6 +154,19 @@ http.createServer(async (req,res) => {
   // HEAD обрабатывается как GET; Node сам не отправляет тело в ответ на HEAD.
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
   const path = new URL(req.url,'http://localhost').pathname;
+  if(photoFiles.has(path)){
+    const prepared = photoFiles.get(path);
+    if (Buffer.isBuffer(prepared)) {
+      res.setHeader('Content-Type','image/webp');
+      res.setHeader('Content-Length',prepared.length);
+      res.setHeader('Cache-Control','public, max-age=31536000, immutable');
+      res.end(prepared);
+      return;
+    }
+    try {const bytes=await readFile(photoFiles.get(path));res.setHeader('Content-Type','image/png');res.end(bytes);}
+    catch {res.writeHead(404);res.end();}
+    return;
+  }
   const mapMatch = path.match(/^\/api\/seatmap\/(\d+)-(\d+)$/);
   if (mapMatch) {
     res.setHeader('Content-Type','application/json; charset=utf-8');
@@ -74,12 +181,21 @@ http.createServer(async (req,res) => {
   if (path === '/api/events') {
     res.setHeader('Content-Type','application/json; charset=utf-8');
     res.setHeader('Cache-Control','no-store');
-    try { res.end(JSON.stringify(await getEvents())); }
+    try {
+      const current=await getEvents();
+      const tag='"'+current.updatedAt+(current.stale?'-stale':'')+'"';
+      res.setHeader('ETag',tag);
+      if(req.headers['if-none-match']===tag){res.writeHead(304);res.end();}
+      else res.end(JSON.stringify(current));
+    }
     catch { res.writeHead(503); res.end(JSON.stringify({error:'Не удалось загрузить афишу. Попробуйте чуть позже.'})); }
     return;
   }
-  const file = files[path];
+  const file = /^\/events\/\d+-\d+\/?$/.test(path) ? ['event.html','text/html; charset=utf-8'] : files[path];
   if (!file) { res.writeHead(404); return res.end('Не найдено'); }
   try { const data = await readFile(new URL(`./public/${file[0]}`,import.meta.url)); res.setHeader('Content-Type',file[1]); res.end(data); }
   catch { res.writeHead(500); res.end('Ошибка сервера'); }
-}).listen(Number(process.env.PORT || 3000),process.env.HOST || '127.0.0.1', () => console.log(`Афиша: http://localhost:${process.env.PORT || 3000}`));
+}).listen(Number(process.env.PORT || 3000),process.env.HOST || '127.0.0.1', () => {
+  console.log(`Афиша: http://localhost:${process.env.PORT || 3000}`);
+  void refreshEvents();
+});

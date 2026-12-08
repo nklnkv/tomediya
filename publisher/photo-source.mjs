@@ -1,0 +1,66 @@
+import sharp from 'sharp';
+import {capture,launchRenderer} from './html-posters.mjs';
+import {createHash} from 'node:crypto';
+import catalogHashes from './figma-portrait-hashes.json' with {type:'json'};
+import {listComedians,readComedian} from './comedians.mjs';
+import {loadSheet} from './sources.mjs';
+import {posterParticipants,soloPosterRow} from '../sheet-values.mjs';
+
+// Figma frames 4536:3486 and 4536:3396, in back-to-front order.
+const layouts={
+  1:[[-177,594,2403,2340]],
+  3:[[-412,668,2084,2030],[-18,668,2084,2030],[376,668,2084,2030]]
+};
+const normalize=name=>name.normalize('NFC').trim().replace(/\s+/g,' ').toLocaleLowerCase('ru').replaceAll('ё','е');
+// The component exports include the catalog's #1e1e1e canvas. Remove only
+// matching background connected to the outside of a known original export.
+async function clearCatalogCanvas(bytes){
+  const {data,info}=await sharp(bytes).ensureAlpha().raw().toBuffer({resolveWithObject:true});
+  const {width,height}=info, count=width*height, queue=new Uint32Array(count);
+  let head=0,tail=0;
+  function visit(i){
+    const k=i*4;
+    if(data[k+3]&&data[k]===30&&data[k+1]===30&&data[k+2]===30){
+      data[k+3]=0;queue[tail++]=i;
+    }
+  }
+  for(let x=0;x<width;x++){visit(x);visit(count-width+x);}
+  for(let y=0;y<height;y++){visit(y*width);visit(y*width+width-1);}
+  while(head<tail){
+    const i=queue[head++],x=i%width;
+    if(x)visit(i-1);if(x+1<width)visit(i+1);
+    if(i>=width)visit(i-width);if(i+width<count)visit(i+width);
+  }
+  return sharp(data,{raw:{width,height,channels:4}}).png().toBuffer();
+}
+export async function renderSource(participants){
+  const people=participants.filter(Boolean);
+  const slots=layouts[people.length];
+  if(!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
+  const library=await listComedians();
+  const layers=[];
+  for(const [index,person] of people.entries()){
+    const matches=library.filter(n=>normalize(n)===normalize(person));
+    const name=library.includes(person)?person:matches.length===1?matches[0]:null;
+    if(!name)throw Error('Проверьте имя и портрет в разделе «Комики»: '+person);
+    let bytes=await readComedian(name);
+    const original=catalogHashes[name]===createHash('sha256').update(bytes).digest('hex');
+    if(original)bytes=await clearCatalogCanvas(bytes);
+    const meta=await sharp(bytes).metadata();
+    const [x,y,w,h]=slots[index],width=h*meta.width/meta.height;
+    // The asymmetric Medvedev component has a fixed -40 px center constraint.
+    const offset=original&&name==='Вася Медведев'?40*(h/1200-1):0;
+    layers.push('<div style="position:absolute;overflow:hidden;left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><img style="position:absolute;left:'+((w-width)/2+offset)+'px;width:'+width+'px;height:'+h+'px" src="data:image/png;base64,'+bytes.toString('base64')+'"></div>');
+  }
+  const html='<!doctype html><body style="margin:0;background:#181819;overflow:hidden">'+layers.join('')+'</body>';
+  const browser=await launchRenderer();
+  try{return await capture(browser,html,[2048,2048],1);}finally{await browser.close();}
+}
+export async function prepareSource(input){
+  const {rows}=await loadSheet();
+  const row=rows.find(r=>r.row===input.row&&r.name===input.title&&r.date===input.date&&r.time===input.time);
+  if(!row)throw Error('Сеанс изменился. Обновите панель.');
+  const participants=posterParticipants(soloPosterRow(row,rows).participants,row.template);
+  const bytes=await renderSource(participants);
+  return {url:'data:image/png;base64,'+bytes.toString('base64'),participants};
+}

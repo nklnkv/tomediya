@@ -1,10 +1,44 @@
 services:
   website:
-    build: .
+    build:
+      context: .
+      target: website
     restart: unless-stopped
-    env_file: .env
     environment:
       HOST: 0.0.0.0
       PORT: 3000
+      SCHEDULE_DB: /app/.publisher/schedule.sqlite
+      COMEDIANS_DIR: /app/assets/comedians
+      POSTER_TEMPLATE_DIR: /app/assets/custom-poster-templates
+      QTICKETS_TOKEN: ${QTICKETS_TOKEN}
+      QTICKETS_PARTNERS_TOKEN: ${QTICKETS_PARTNERS_TOKEN}
     ports:
       - "127.0.0.1:3000:3000"
+    volumes:
+      - ./.publisher/schedule.sqlite:/app/.publisher/schedule.sqlite:ro
+      - ./assets/comedians:/app/assets/comedians:ro
+      - ./assets/custom-poster-templates:/app/assets/custom-poster-templates:ro
+      - ./outputs/poster-photos:/app/outputs/poster-photos:ro
+  publisher:
+    build:
+      context: .
+      target: publisher
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PUBLISHER_HOST: 0.0.0.0
+      TOMEDIYA_DATA_DIR: /app
+      PUBLISHER_STATE_DIR: /app/.publisher
+      POSTER_OUTPUT_DIR: /app/outputs/posters
+      SCHEDULE_DB: /app/.publisher/schedule.sqlite
+      COMEDIANS_DIR: /app/assets/comedians
+      POSTER_TEMPLATE_DIR: /app/assets/custom-poster-templates
+      PUBLISHER_PORT: 3010
+      PUBLISHER_ORIGIN: ${PUBLISHER_ORIGIN:-http://127.0.0.1:${PUBLISHER_LOCAL_PORT:-3010}}
+    ports:
+      - "127.0.0.1:${PUBLISHER_LOCAL_PORT:-3010}:3010"
+    volumes:
+      - ./.publisher:/app/.publisher
+      - ./assets/comedians:/app/assets/comedians
+      - ./assets/custom-poster-templates:/app/assets/custom-poster-templates
+      - ./outputs:/app/outputs

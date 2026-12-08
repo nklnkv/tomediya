@@ -1,0 +1,27 @@
+.account-shell { min-height:100dvh; }
+.account-shell header { border-bottom:1px solid var(--g-color-line-generic); }
+.auth-form,.team { margin:clamp(2rem,7vh,5rem) auto; }
+.access-card { border:1px solid var(--g-color-line-generic); border-radius:var(--g-border-radius-xl); padding:clamp(1rem,3vw,2rem); }
+.auth-form { max-width:27rem; display:grid; gap:var(--g-spacing-6); }
+.auth-form.enrollment { max-width:48rem; }
+.enrollment .auth-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--g-spacing-8); }
+.auth-fields,.auth-factor,.account-field { display:grid; align-content:start; gap:var(--g-spacing-4); min-width:0; }
+.account-field { gap:var(--g-spacing-2); }
+.auth-factor { justify-items:start; }
+.auth-factor code { word-break:break-all; }
+.account-qr { width:min(100%,14rem); height:auto; image-rendering:pixelated; }
+.team { max-width:48rem; }
+.team-heading,.member-name,.copy-link { display:flex; align-items:center; gap:var(--g-spacing-3); }
+.team-heading { justify-content:space-between; gap:var(--g-spacing-4); flex-wrap:wrap; margin-bottom:var(--g-spacing-5); }
+.team-heading h1 { margin-bottom:var(--g-spacing-2); }
+.member-list h2 { margin-bottom:var(--g-spacing-3); }
+.member-row { display:grid; grid-template-columns:minmax(0,1fr) auto 7rem; align-items:center; gap:var(--g-spacing-3); padding-block:var(--g-spacing-3); border-top:1px solid var(--g-color-line-generic); }
+.member-name { overflow-wrap:anywhere; flex-wrap:wrap; }
+.member-action { justify-self:end; }
+.logout { margin-top:var(--g-spacing-4); }
+@media(max-width:38rem){
+  .enrollment .auth-columns { grid-template-columns:1fr; }
+  .member-row { grid-template-columns:minmax(0,1fr) auto; }
+  .member-action:not(:empty) { grid-column:1/-1; justify-self:start; }
+  .member-action:empty { display:none; }
+}
