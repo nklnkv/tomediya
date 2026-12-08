@@ -19,7 +19,9 @@ jobs:
   release:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    environment: production
+    environment:
+      name: production
+      url: https://77.91.112.144:9444/
     timeout-minutes: 45
     steps:
       - name: Запустить сценарий VPS
@@ -38,3 +40,8 @@ jobs:
           printf '%s\n' "$HOST_KEY" > "$dir/known_hosts"
           ssh -p 2233 -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
             -o UserKnownHostsFile="$dir/known_hosts" -i "$dir/key" -- "$TARGET" "$MODE $GITHUB_SHA"
+      - name: Адреса рабочего сервера
+        if: always()
+        shell: bash
+        run: |
+          printf '%s\n' '[Сайт](https://77.91.112.144:9444/) · [Панель](https://77.91.112.144:9443/)' >> "$GITHUB_STEP_SUMMARY"
