@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+# Run once on the VPS with the production app directory as the sole argument.
+set -euo pipefail
+umask 077
+source_dir=$(realpath -- "${1:?Specify the production application directory}")
+root=/srv/tomediya-staging
+install -d -m 0750 "$root"
+exec 9>"$root/seed.lock"
+flock -x 9
+[[ ! -e "$root/data" && -f "$source_dir/.publisher/schedule.sqlite" ]]
+snapshot=$(mktemp -d "$root/.seed.XXXXXX")
+trap 'rm -rf -- "$snapshot"' EXIT
+mkdir -p "$snapshot"/{schedule,accounts,comedians,templates,outputs/poster-photos}
+python3 - "$source_dir/.publisher/schedule.sqlite" "$snapshot/schedule/schedule.sqlite" <<'PY'
+import sqlite3
+import sys
+from pathlib import Path
+src = sqlite3.connect(Path(sys.argv[1]).as_uri() + '?mode=ro', uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+assert dst.execute("PRAGMA quick_check").fetchall() == [('ok',)]
+dst.execute("SELECT id FROM sessions LIMIT 1")
+dst.close()
+src.close()
+PY
+copy_assets() {
+  if [[ -d "$source_dir/$1" ]]; then
+    cp -a -- "$source_dir/$1/." "$snapshot/$2/"
+  fi
+}
+copy_assets assets/comedians comedians
+copy_assets assets/custom-poster-templates templates
+copy_assets outputs/poster-photos outputs/poster-photos
+chown -hR 1000:1000 "$snapshot"
+mv -T -- "$snapshot" "$root/data"

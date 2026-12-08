@@ -7,7 +7,8 @@ import sharp from 'sharp';
 import { normalize, createCache } from './lib.mjs';
 import { loadCurrentEvents } from './qtickets.mjs';
 import {applyCardLibrary,loadCardLibrary} from './site-card-library.mjs';
-import {scheduleFile} from './publisher/schedule-db.mjs';
+import {startAt} from './publisher/model.mjs';
+import {readSchedule,scheduleFile} from './publisher/schedule-db.mjs';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 import {join} from 'node:path';
 
@@ -70,7 +71,21 @@ function api(path) {
     req.on('error', reject);
   });
 }
+const previewSchedule = process.env.STAGING_SCHEDULE_PREVIEW === '1';
+function stagingEvents() {
+  const events = [];
+  for (const row of readSchedule().rows) {
+    let start;
+    try { start = startAt(row); } catch { continue; }
+    if (start < Date.now()) continue;
+    events.push({ id: (row.eventId || row.row) + '-' + (row.showId || row.row),
+      title: row.name, description: row.description, start: new Date(start).toISOString(),
+      venue: row.venue, address: row.address, poster: null, price: null, currency: 'RUB', url: null });
+  }
+  return events.sort((left, right) => left.start.localeCompare(right.start));
+}
 async function sync() {
+  if (previewSchedule) return updateCards(stagingEvents(), await readLibraryVersion());
   if (!token) throw new Error('Не настроен токен QTickets');
   const events=normalize(await loadCurrentEvents(api));
   await localRefresh;
@@ -109,7 +124,7 @@ async function refreshEvents() {
 async function getEvents() {
   if(cache && !pending){
     localRefresh ??= readLibraryVersion().then(version=>{
-      if(version!==libraryVersion)return updateCards(sourceEvents,version);
+      if(version!==libraryVersion)return updateCards(previewSchedule ? stagingEvents() : sourceEvents,version);
     }).catch(()=>{}).finally(()=>{localRefresh=null;});
     await localRefresh;
   }

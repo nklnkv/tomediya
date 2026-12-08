@@ -1,0 +1,46 @@
+name: tomediya-staging
+services:
+  website:
+    build: {context: ../.., target: website}
+    restart: unless-stopped
+    environment:
+      HOST: 0.0.0.0
+      STAGING_SCHEDULE_PREVIEW: "1"
+    networks: [isolated]
+    volumes:
+      - ./booking.js:/app/public/booking.js:ro
+      - /srv/tomediya-staging/data/schedule:/app/.publisher:ro
+      - /srv/tomediya-staging/data/comedians:/app/assets/comedians:ro
+      - /srv/tomediya-staging/data/templates:/app/assets/custom-poster-templates:ro
+      - /srv/tomediya-staging/data/outputs:/app/outputs:ro
+  publisher:
+    build: {context: ../.., target: publisher}
+    restart: unless-stopped
+    environment:
+      PUBLISHER_HOST: 0.0.0.0
+      PUBLISHER_ORIGIN: https://${STAGING_HOST:?}:9543
+      SCHEDULE_DB: /app/schedule/schedule.sqlite
+    networks: [isolated]
+    volumes:
+      - /srv/tomediya-staging/data/schedule:/app/schedule
+      - /srv/tomediya-staging/data/accounts:/app/.publisher
+      - /srv/tomediya-staging/data/comedians:/app/assets/comedians
+      - /srv/tomediya-staging/data/templates:/app/assets/custom-poster-templates
+      - /srv/tomediya-staging/data/outputs:/app/outputs
+  gateway:
+    image: nginx:stable-alpine
+    restart: unless-stopped
+    depends_on: [website, publisher]
+    networks: [isolated, ingress]
+    environment:
+      STAGING_HOST: ${STAGING_HOST:?}
+    ports:
+      - "9543:9543"
+      - "9544:9544"
+    volumes:
+      - ./gateway.conf.template:/etc/nginx/templates/default.conf.template:ro
+      - /etc/tomediya-staging/tls:/etc/staging-tls:ro
+networks:
+  isolated:
+    internal: true
+  ingress: {}
