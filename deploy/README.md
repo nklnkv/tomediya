@@ -20,6 +20,6 @@
    restrict,command="/usr/local/sbin/tomediya-release" ssh-ed25519 <открытый-ключ-из-tomediya-actions.pub> tomediya-actions
    ```
 
-4. В GitHub Environment **production** разрешите выкладку только из main. В secret DEPLOY_SSH_KEY сохраните закрытую часть этой пары. В variable DEPLOY_TARGET задайте user@hostname (порт 22). В DEPLOY_KNOWN_HOSTS поместите строку «hostname ssh-ed25519 ключ_хоста», сверив ключ через доверенную консоль VPS с /etc/ssh/ssh_host_ed25519_key.pub. Это отдельный ключ, которым сервер подтверждает свою подлинность.
+4. В GitHub Environment **production** разрешите выкладку только из main. В secret DEPLOY_SSH_KEY сохраните закрытую часть этой пары. В variable DEPLOY_TARGET задайте user@hostname (порт 2233). В DEPLOY_KNOWN_HOSTS поместите строку «[hostname]:2233 ssh-ed25519 ключ_хоста», сверив ключ через доверенную консоль VPS с /etc/ssh/ssh_host_ed25519_key.pub. Это отдельный ключ, которым сервер подтверждает свою подлинность.
 
 Первый запуск после объединения PR выполните в режиме check. Для переключения контейнеров потребуется отдельный ручной запуск deploy.

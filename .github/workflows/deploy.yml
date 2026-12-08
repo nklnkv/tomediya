@@ -36,5 +36,5 @@ jobs:
           trap 'rm -rf "$dir"' EXIT
           printf '%s\n' "$SSH_KEY" > "$dir/key"
           printf '%s\n' "$HOST_KEY" > "$dir/known_hosts"
-          ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+          ssh -p 2233 -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
             -o UserKnownHostsFile="$dir/known_hosts" -i "$dir/key" -- "$TARGET" "$MODE $GITHUB_SHA"
