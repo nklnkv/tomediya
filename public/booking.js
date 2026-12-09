@@ -51,7 +51,7 @@ function loadWidget() {
 }
 
 let active;
-function createBooking(showId,event) {
+function createBooking(showId,event,prepareOnly) {
   const template = document.createElement('template');
   template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus><span class="booking-generic">Покупка билетов</span><span class="booking-name"></span></h2><time class="booking-date"></time><button type="button" aria-label="Закрыть окно покупки">×</button></div>
 <img class="booking-cover" alt="" hidden><div class="booking-body"><div id="ticket-widget"></div>
@@ -80,8 +80,12 @@ function createBooking(showId,event) {
   for (const link of fallback.querySelectorAll('a')) link.href = 'https://qtickets.ru/show/' + showId;
   dialog.querySelector('button').onclick = () => dialog.close();
   dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+  if (prepareOnly) {
+    dialog.classList.add('booking-preparing');
+    dialog.inert = true;
+  }
   document.body.append(dialog);
-  dialog.showModal();
+  if (!prepareOnly) dialog.showModal();
   const timer = setTimeout(() => {
     note.textContent = 'Загрузка занимает больше времени. Можно продолжить в Qtickets.';
   },12000);
@@ -120,11 +124,35 @@ function createBooking(showId,event) {
   }};
 }
 
+// Keep at most one speculative widget. A clicked widget belongs to the customer
+// and must never be replaced by hovering over another ticket button.
+const warmLifetime = 30_000;
+let expiryTimer;
+let preparedAt;
+export function prepareBooking(showId,event) {
+  if (!showId || !event || document.hidden || navigator.connection?.saveData) return;
+  if (active && (preparedAt === undefined || active.showId === showId)) return;
+  clearTimeout(expiryTimer);
+  active?.dispose();
+  active = createBooking(showId,event,true);
+  preparedAt = performance.now();
+  expiryTimer = setTimeout(() => {
+    active.dispose();
+    active = undefined;
+    preparedAt = undefined;
+  }, warmLifetime);
+}
+
 export function openBooking(showId,event) {
-  if (active?.showId === showId && !active.failed) {
+  clearTimeout(expiryTimer);
+  const expired = preparedAt !== undefined && performance.now() - preparedAt >= warmLifetime;
+  preparedAt = undefined;
+  if (active?.showId === showId && !active.failed && !expired) {
+    active.dialog.classList.remove('booking-preparing');
+    active.dialog.inert = false;
     active.dialog.showModal();
     return;
   }
   active?.dispose();
-  active = createBooking(showId,event);
+  active = createBooking(showId,event,false);
 }

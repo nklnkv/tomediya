@@ -158,7 +158,8 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
 }
 body:has(#booking[open]) { overflow:hidden }
 #booking { position:fixed; inset:0; margin:0; width:100%; height:100vh; height:100dvh; max-width:none; max-height:none; padding:0; border:0; border-radius:0; background:var(--text); color:var(--bg) }
-#booking[open] { display:flex; flex-direction:column }
+#booking.booking-preparing { visibility:hidden; pointer-events:none }
+#booking[open],#booking.booking-preparing { display:flex; flex-direction:column }
 #booking::backdrop { background:rgb(0 0 0 / 70%) }
 .booking-bar { display:flex; align-items:center; justify-content:space-between; padding-left:16px; font-weight:700 }
 .booking-bar button { width:48px; height:44px; background:transparent; color:inherit; font-size:26px }

@@ -1,4 +1,4 @@
-import {openBooking} from '/booking.js';
+import * as booking from '/booking.js';
 import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
@@ -485,11 +485,33 @@ bindCalendarArrow(get('prev'),-1);
 bindCalendarArrow(get('next'),1);
 dates.onscroll = updateArrows;
 window.addEventListener('resize',() => { updateArrows(); syncSelection(); });
+const ticketSelector = '.event-buy[data-show-id]';
+let hoverTimer;
+function bookingEvent(ticket) {
+  return events.find(item => item.id.split('-')[1] === ticket.dataset.showId);
+}
+function prepareTicket(ticket) {
+  booking.prepareBooking?.(ticket.dataset.showId,bookingEvent(ticket));
+}
+list.addEventListener('pointerover', e => {
+  const ticket = e.target.closest(ticketSelector);
+  if (e.pointerType !== 'mouse' || !ticket || ticket.contains(e.relatedTarget)) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => prepareTicket(ticket),250);
+});
+list.addEventListener('pointerout', e => {
+  const ticket = e.target.closest(ticketSelector);
+  if (ticket && !ticket.contains(e.relatedTarget)) clearTimeout(hoverTimer);
+});
+list.addEventListener('focusin', e => {
+  const ticket = e.target.closest(ticketSelector);
+  if (ticket) prepareTicket(ticket);
+});
 list.addEventListener('click', event => {
   const ticket = event.target.closest('.event-buy[data-show-id]');
   if (!ticket || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  openBooking(ticket.dataset.showId, events.find(item => item.id.split('-')[1] === ticket.dataset.showId));
+  booking.openBooking(ticket.dataset.showId,bookingEvent(ticket));
 });
 get('retry').onclick = load;
 load();

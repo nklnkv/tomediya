@@ -1,4 +1,4 @@
-import {openBooking} from '/booking.js';
+import * as booking from '/booking.js';
 ﻿const id=location.pathname.split('/')[2];
 const select=s=>document.querySelector(s);
 const status=select('#detail-status');
@@ -24,6 +24,12 @@ try{
     select('time').textContent=date+' в '+time;select('time').dateTime=event.start;
     select('.description').textContent=event.description||event.caption||'';
     status.hidden=true;select('#detail').hidden=false;
-    select('.buy-tickets').onclick=()=>openBooking(event.id.split('-')[1],event);
+    const showId=event.id.split('-')[1];
+    const buy=select('.buy-tickets');
+    const prepare=()=>booking.prepareBooking?.(showId,event);
+    buy.addEventListener('pointerenter',prepare);
+    buy.addEventListener('focus',prepare);
+    buy.onclick=()=>booking.openBooking(showId,event);
+    prepare();
   }
 }catch{status.textContent='Не удалось загрузить мероприятие. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}
