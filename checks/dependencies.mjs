@@ -380,11 +380,9 @@ test('panel writes → preview, export and public website read the same data acr
     for(const url of Object.values(groupCard.webLayouts)){
       const html=await (await request(site,url)).text();
       assert.ok(html.includes('data-photo-composition="group-four"'));
-      if(url===groupCard.webLayouts.important){
-        const embedded=html.match(/<img[^>]+src="data:image\/webp;base64,([^"]+)"/);
-        assert.ok(embedded);
-        assert.deepEqual(Buffer.from(embedded[1],'base64'),await bytes(site,groupCard.photo));
-      }else assert.ok(html.includes(groupCard.photo));
+      assert.match(url,/\?v=[a-f0-9]{64}$/);
+      assert.ok(html.includes(groupCard.photo));
+      assert.match((await request(site,url)).headers.get('cache-control'),/immutable/);
     }
     const battleBrowser=await launchRenderer();
     try{
@@ -422,7 +420,12 @@ test('panel writes → preview, export and public website read the same data acr
       assert.deepEqual(await bytes(panel,image[0]),processed);
     }
     await select('session',{participants:[...lineup].reverse()});
-    assert.equal((await publicCard()).photo,null);
+    const changed=await publicCard();
+    assert.equal(changed.photo,null);
+    assert.notEqual(changed.webLayouts.important,groupCard.webLayouts.important);
+    const outdated=await fetch(site+groupCard.webLayouts.important,{redirect:'manual'});
+    assert.equal(outdated.status,302);
+    assert.equal(outdated.headers.get('location'),changed.webLayouts.important);
     assert.deepEqual(await readdir(panelCwd),[]);
     assert.deepEqual(await readdir(siteCwd),[]);
     assert.ok((await readdir(join(data,'.publisher','backups'))).some(file=>file.endsWith('.sqlite')));
