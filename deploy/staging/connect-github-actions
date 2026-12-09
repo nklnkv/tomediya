@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Run on a computer with gh authenticated and working root SSH access to the VPS.
+set -euo pipefail
+repo=nklnkv/tomediya
+target=root@77.91.112.144
+port=2233
+admin=(ssh -p "$port" "$@" "$target")
+gh api "repos/$repo/environments/staging/secrets/public-key" --silent
+umask 077
+keydir="$HOME/.ssh"
+mkdir -p "$keydir"
+key="$keydir/tomediya-staging-actions"
+if [[ ! -e $key && ! -e $key.pub ]]; then
+  ssh-keygen -q -t ed25519 -N '' -C tomediya-staging-actions -f "$key"
+fi
+pub=$(ssh-keygen -y -f "$key")
+# The dedicated key always runs the staging release, regardless of the SSH command.
+printf '%s\n' "$pub" | "${admin[@]}" 'set -eu
+read -r pub
+test -x /usr/local/sbin/tomediya-staging-release
+test -r /etc/tomediya-staging/release.conf
+install -d -m 700 ~/.ssh
+touch ~/.ssh/authorized_keys
+chmod 600 ~/.ssh/authorized_keys
+line="restrict,command=\"case \$SSH_ORIGINAL_COMMAND in staging-vps) true;; *) exit 2;; esac && exec /usr/local/sbin/tomediya-staging-release staging-vps\" $pub"
+grep -Fxq -- "$line" ~/.ssh/authorized_keys || printf "%s\n" "$line" >> ~/.ssh/authorized_keys'
+hostkey=$("${admin[@]}" 'cut -d " " -f1,2 /etc/ssh/ssh_host_ed25519_key.pub')
+gh variable set STAGING_TARGET --repo "$repo" --env staging --body "$target"
+gh variable set STAGING_KNOWN_HOSTS --repo "$repo" --env staging --body "[77.91.112.144]:$port $hostkey"
+gh secret set STAGING_SSH_KEY --repo "$repo" --env staging < "$key"
+echo 'Подключение настроено. Следующий push в staging-vps запустит выкладку.'
