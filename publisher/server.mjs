@@ -45,6 +45,7 @@ const rendering=new Set();
 initializeSchedule();
 await installBundledTemplates();
 if(panelOrigin==='https://panel.stage.tomediya.ru'){
+  await installBundledTemplates({restoreFourComedians:true});
   const {importPodkaty}=await import('./staging/import-podkaty.mjs');
   await importPodkaty();
 }

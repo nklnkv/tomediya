@@ -4,8 +4,9 @@ import {templateDirectory} from '../../card-data-paths.mjs';
 import {listTemplates,manageTemplate} from '../template-library.mjs';
 
 // Install once per data volume. Later uploads, renames and deletions belong to the editor.
-export async function installBundledTemplates(){
-  const directory=templateDirectory(),marker=join(directory,'.installed-four-comedians-v1');
+export async function installBundledTemplates({restoreFourComedians=false}={}){
+  const directory=templateDirectory();
+  const marker=join(directory,restoreFourComedians?'.restored-four-comedians-stage-20261209':'.installed-four-comedians-v1');
   if(await access(marker).then(()=>true,error=>{if(error.code!=='ENOENT')throw error;return false;}))return;
   const name='пьяные комики';
   if(!(await listTemplates()).some(entry=>entry.key.trim().toLowerCase()===name)){
