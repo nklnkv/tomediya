@@ -1,4 +1,5 @@
 import {readFile} from 'node:fs/promises';
+import {revision} from './release-revision.mjs';
 import QRCode from 'qrcode';
 import {lifetime,newSeed} from './access.mjs';
 
@@ -47,7 +48,10 @@ export function accountGate(store,origin){
           res.setHeader('Content-Type',type);
           res.end(await readFile(new URL(file,import.meta.url)));return;
         }
-        if(path==='/account/login')return html('login');
+        if(path==='/account/login'){
+          if (/^[0-9a-f]{40}$/.test(revision)) res.setHeader('X-Release-Revision',revision);
+          return html('login');
+        }
         if(path==='/account/join'||path==='/account/setup')return html('setup');
         if(!who)return redirect('/account/login');
         if(path==='/account')return html('team',{name:actor,members:store.members(),inviteUntil:who.inviteUntil});
