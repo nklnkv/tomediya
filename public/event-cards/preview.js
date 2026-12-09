@@ -16,7 +16,7 @@ if (webLayout) {
     if (!response.ok) throw Error(String(response.status));
     const markup = await response.text();
     const doc = new DOMParser().parseFromString(markup, 'text/html');
-    if (!doc.querySelector('svg#card-art')) throw Error('Нет оформления');
+    if (!doc.querySelector('#card-art')) throw Error('Нет оформления');
     flowRoot=doc.querySelector('main[data-site-flow="1"]');
     fieldColors = {};
     for (const field of doc.querySelectorAll('[data-field]')) {

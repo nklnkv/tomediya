@@ -101,7 +101,7 @@ http.createServer(async(req,res)=>{
       const layout=['site','important'].includes(format)&&(await customSet(key))?.web?.[format];
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
-      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,null,usesFourPortraits(layout.html)?await templateFourPhoto(key,layout.html):'/event-cards/comedian.png'));
+      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,null,usesFourPortraits(layout.html)?await templateFourPhoto(key,layout.html):'/event-cards/comedian.png',format));
     }
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
