@@ -167,3 +167,5 @@ article.event-card { border-radius:8px }
 .event-card.imported-site-card,
 .story-art:has(> .catalog-artwork) { background:transparent }
 .story-art:has(> .catalog-artwork)::before { display:none }
+
+.site-flow .event-buy:focus-visible { outline:3px solid currentColor !important; outline-offset:2px }

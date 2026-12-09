@@ -38,6 +38,7 @@ test('Приглашения, обязательный TOTP, права, отз�
   assert.equal((await request('/api/preview','')).status,401);
   assert.equal((await request('/api/web-template','')).status,401);
   assert.equal((await request('/api/web-template',adminSession)).status,200);
+  assert.equal((await request('/figma-template-plugin.zip',adminSession)).status,200);
   const invited=await request('/account/invite',adminSession,{name:'editor'});
   assert.equal(invited.status,201);
   const key=new URL((await invited.json()).link).hash.slice(1);

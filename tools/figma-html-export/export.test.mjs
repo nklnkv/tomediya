@@ -1,0 +1,37 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFile} from 'node:fs/promises';
+
+test('installed Figma plugin keeps nested flow, dynamic title and ticket component',async()=>{
+  const text=(name,characters,width)=>({
+    type:'TEXT',name,characters,width,height:20,visible:true,fontName:{family:'Martian Grotesk'},
+    fontSize:14,lineHeight:{unit:'PIXELS',value:16},textAlignHorizontal:'LEFT',
+    layoutSizingHorizontal:'FILL',layoutSizingVertical:'HUG',absoluteBoundingBox:{x:0,y:0,width,height:20}
+  });
+  const group=(name,mode,children,width,height)=>({
+    type:'FRAME',name,width,height,visible:true,layoutMode:mode,children,
+    paddingTop:4,paddingRight:8,paddingBottom:4,paddingLeft:8,itemSpacing:6,
+    primaryAxisAlignItems:'MIN',counterAxisAlignItems:'CENTER',absoluteBoundingBox:{x:0,y:0,width,height},
+    async getCSSAsync(){return {background:'#123456'};},
+    async exportAsync(){return '<svg xmlns="http://www.w3.org/2000/svg"/>';},
+    findAll(fn){return children.flatMap(c=>[...(fn(c)?[c]:[]),...(c.findAll?.(fn)||[])]);}
+  });
+  const button=group('button','HORIZONTAL',[text('label','Купить',62)],80,28);
+  button.layoutSizingHorizontal='HUG';
+  const frame=group('site','HORIZONTAL',[text('name','Название',200),button],375,210);
+  function parents(n){for(const c of n.children||[]){c.parent=n;parents(c);}}
+  parents(frame);frame.parent={type:'PAGE'};
+  let result;
+  const figma={mixed:Symbol(),currentPage:{selection:[frame]},showUI(){},ui:{postMessage(msg){result=msg;}}};
+  vm.runInNewContext(await readFile(new URL('plugin.js',import.meta.url),'utf8'),{figma,__html__:''});
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const [title,buy]=result.files[0].flow.children;
+  assert.equal(title.role,'name');
+  assert.equal(title.css.flex,'1 1 0%');
+  assert.equal(buy.role,'button');
+  assert.equal(buy.css.width,'fit-content');
+  assert.equal(buy.css.padding,'4px 8px 4px 8px');
+  assert.equal(buy.children[0].text,'Купить');
+});

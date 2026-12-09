@@ -8,6 +8,7 @@ const imported=params.get('imported');
 const webLayout=imported?'/api/web-template?'+new URLSearchParams({key:imported,format:params.get('format')==='important'?'important':'site'}):undefined;
 // Fetch inside the signed-in panel before displaying the isolated artwork.
 let artworkHtml;
+let flowRoot;
 let fieldColors;
 if (webLayout) {
   try {
@@ -16,10 +17,11 @@ if (webLayout) {
     const markup = await response.text();
     const doc = new DOMParser().parseFromString(markup, 'text/html');
     if (!doc.querySelector('svg#card-art')) throw Error('Нет оформления');
+    flowRoot=doc.querySelector('main[data-site-flow="1"]');
     fieldColors = {};
     for (const field of doc.querySelectorAll('[data-field]')) {
       fieldColors[field.dataset.field] = field.style.color;
-      if (params.get('format') !== 'important') field.style.visibility = 'hidden';
+      if (!flowRoot && params.get('format') !== 'important') field.style.visibility = 'hidden';
     }
     const policy = doc.createElement('meta');
     policy.httpEquiv = 'Content-Security-Policy';
@@ -50,7 +52,7 @@ if (params.get('format')==='important') {
 } else for (const [template,variant] of Object.entries(selected ? {[selected]: layouts[selected] || 'basic'} : layouts)) {
   if (selected && template !== selected) continue;
   gallery.append(eventCard({
-    template,webLayout,artworkHtml,fieldColors,
+    template,webLayout,artworkHtml,fieldColors,flowRoot,
     title: imported || params.get('title') || (variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template),
     caption: 'Три опытных комика\nс лучшим материалом',
     time: '20:00',

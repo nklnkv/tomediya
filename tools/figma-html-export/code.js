@@ -55,6 +55,94 @@ function groupInfo(parent,frame,nodes) {
   if(parent.layoutSizingVertical==='FIXED')css.height=px(r.h);
   return {css,fields:parent.children.filter(c=>nodes.includes(c)).map(c=>c.name.trim().toLowerCase())};
 }
+// The site card uses the same component at every viewport. Export its children
+// in layout order so that FILL, HUG and constraints survive a content change.
+async function exportFlow(frame,site) {
+  const align = {MIN:'flex-start',MAX:'flex-end',CENTER:'center',SPACE_BETWEEN:'space-between',BASELINE:'baseline'};
+  const visible = n => (n.children || []).filter(c => c.visible !== false);
+  const name = n => n.name.trim().toLowerCase();
+  const isButton = n => ['button','кнопка'].includes(name(n));
+  const isField = n => n.type === 'TEXT' && dynamicNames.includes(name(n));
+  const photoLayer = n => ['photo','people','comedian','rectangle 30','inner'].includes(name(n)) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
+  function dynamic(n) { return isButton(n) || isField(n) || photoLayer(n) || visible(n).some(dynamic); }
+  const buttons = frame.findAll(n => isButton(n) && n.visible !== false);
+  if (site && (buttons.length !== 1 || !('children' in buttons[0]))) throw Error('В site нужен один видимый фрейм кнопки с именем button.');
+  async function visit(n,parent,inButton) {
+    const css = {'box-sizing':'border-box','min-width':'0','min-height':'0'};
+    const role = site && isButton(n) ? 'button' : isField(n) ? name(n) : 'group';
+    const flex = ['HORIZONTAL','VERTICAL'].includes(n.layoutMode);
+    const parentFlex = parent && ['HORIZONTAL','VERTICAL'].includes(parent.layoutMode);
+    const absolute = parent && (!parentFlex || n.layoutPositioning === 'ABSOLUTE');
+    css.position = absolute ? 'absolute' : 'relative';
+    if(parentFlex && !absolute)css['flex-shrink']='0';
+    for (const [axis,dim,start,end] of [['Horizontal','width','left','right'],['Vertical','height','top','bottom']]) {
+      const mode = n['layoutSizing'+axis];
+      css[dim] = parent ? px(n[dim]) : '100%';
+      if (absolute) {
+        const pos = n.absoluteBoundingBox[axis==='Horizontal'?'x':'y'] - parent.absoluteBoundingBox[axis==='Horizontal'?'x':'y'];
+        const constraint = n.constraints?.[axis.toLowerCase()] || 'MIN';
+        const far = parent[dim]-pos-n[dim];
+        if (constraint==='MAX') css[end]=px(far);
+        else if (constraint==='CENTER') css[start]='calc(50% + '+px(pos-parent[dim]/2)+')';
+        else if (constraint==='SCALE') {
+          css[start]=(100*pos/parent[dim])+'%';
+          css[dim]=(100*n[dim]/parent[dim])+'%';
+        } else {
+          css[start]=px(pos);
+          if (constraint==='STRETCH') { css[end]=px(far); css[dim]='auto'; }
+        }
+      } else if (parent) {
+        if (mode==='FILL') {
+          const mainAxis = (axis==='Horizontal') === (parent.layoutMode==='HORIZONTAL');
+          if (mainAxis) { css.flex='1 1 0%'; css[dim]='0px'; }
+          else { css['align-self']='stretch'; css[dim]='auto'; }
+        }
+      }
+      if (parent && mode==='HUG') css[dim] = dim==='height'?'auto':'fit-content';
+      for(const bound of ['min','max']){
+        const value=n[bound+(dim==='width'?'Width':'Height')];
+        if(Number.isFinite(value))css[bound+'-'+dim]=px(value);
+      }
+    }
+    if (n.type==='TEXT') {
+      const text=textInfo(n,frame);
+      Object.assign(css,text.css);
+      return {role:role==='group'?'text':role,css,text:n.characters,outline:text.outline};
+    }
+    if (parent && (photoLayer(n) || (!dynamic(n) && !inButton))) {
+      const photo=photoLayer(n);
+      const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
+      return {role:'image',css,src:'data:image/png;base64,'+figma.base64Encode(bytes),photo};
+    }
+    if (!parent || flex || 'children' in n) {
+      if(n.layoutMode==='GRID')throw Error('Для «'+n.name+'» используйте горизонтальный или вертикальный Auto Layout.');
+      if (flex) Object.assign(css,{display:'flex','flex-direction':n.layoutMode==='HORIZONTAL'?'row':'column',
+        'justify-content':align[n.primaryAxisAlignItems],'align-items':align[n.counterAxisAlignItems],
+        'flex-wrap':n.layoutWrap==='WRAP'?'wrap':'nowrap',gap:px(n.itemSpacing||0),
+        padding:[n.paddingTop,n.paddingRight,n.paddingBottom,n.paddingLeft].map(px).join(' ')});
+      if(flex && n.itemSpacing<0) css.gap='0px';
+      if(n.layoutWrap==='WRAP' && Number.isFinite(n.counterAxisSpacing))css['row-gap']=px(n.counterAxisSpacing);
+      const styles=await n.getCSSAsync();
+      for(const key of ['background','background-color','border','border-radius','box-shadow','opacity']){
+        if(styles[key] && !/var\(|url\(/.test(styles[key]))css[key]=styles[key];
+      }
+      const paints=Array.isArray(n.fills)?n.fills.filter(p=>p.visible!==false):[];
+      if(paints.length===1 && paints[0].type==='SOLID')css.background=color(paints[0]);
+      else if(paints.length && !css.background)throw Error('Вынесите заливку «'+n.name+'» в отдельный декоративный слой.');
+      if(n.clipsContent)css.overflow='hidden';
+      const children=await Promise.all(visible(n).map(c=>visit(c,n,inButton||isButton(n))));
+      if(flex && n.itemSpacing<0) {
+        const flow=children.filter(c=>c.css.position!=='absolute');
+        for(const child of flow.slice(1)) child.css[n.layoutMode==='HORIZONTAL'?'margin-left':'margin-top']=px(n.itemSpacing);
+      }
+      return {role,css,children};
+    }
+    const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
+    return {role:'image',css,src:'data:image/png;base64,'+figma.base64Encode(bytes)};
+  }
+  return visit(frame,null,false);
+}
+
 async function exportFrame(frame) {
   const nodes=[];
   function collect(parent){
@@ -94,6 +182,8 @@ figma.ui.onmessage=async msg=>{
       const format=purpose(frame);
       const icon=format==='important'&&frame.findOne(n=>n.name.trim().toLowerCase()==='icon');
       const file=await exportFrame(icon||frame);
+      const site=format==='site' || (!format && file.width===375 && file.height===210);
+      if (format!=='important' && (site || format)) file.flow=await exportFlow(frame,site);
       Object.assign(file,{format,label:frame.name,size:[Math.round(frame.width),Math.round(frame.height)],iconOnly:!!icon});
       files.push(file);
     }

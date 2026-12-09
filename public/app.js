@@ -196,7 +196,7 @@ function card(event) {
   const article = eventCard({
     template:event.template||'', title:event.title, time:times.join(' · '),
     caption:event.caption||[event.venue,price].filter(Boolean).join(' · '),
-    webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
+    siteFlow:event.siteFlow, webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
   posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[

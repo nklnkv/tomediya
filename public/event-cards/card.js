@@ -43,7 +43,58 @@ async function readFieldColors(url) {
   return colors;
 }
 
-export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, artworkHtml, fieldColors, preview = false}) {
+// Rebuild only supported layout nodes. Imported markup stays outside the page DOM.
+const flowStyles = new Set(('position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
+function renderSiteFlow(root,card,fields) {
+  function build(node) {
+    const role=node.dataset.flowRole;
+    const field=fields[role];
+    const el=field || document.createElement(role==='image'?'img':'div');
+    if (role==='text' || role==='date') el.textContent=node.textContent;
+    if (role==='image') {
+      const src=node.getAttribute('src')||'';
+      if (/^(?:data:image\/(?:png|jpeg|webp);base64,|\/event-photo\/|\/event-cards\/comedian\.png$)/.test(src)) el.src=src;
+      el.alt='';
+      el.draggable=false;
+    }
+    el.style.cssText='all:unset;display:block;box-sizing:border-box';
+    for (const key of node.style) {
+      if (!flowStyles.has(key) && !/^(?:flex-(?:basis|grow)|border-(?:(?:top|right|bottom|left)-(?:color|style|width)|(?:top|bottom)-(?:left|right)-radius)|background-(?:color|image|size|position(?:-[xy])?|repeat|origin|clip)|column-gap|margin-(?:top|bottom|left|right))$/.test(key)) continue;
+      let value=node.style.getPropertyValue(key);
+      if (/url\(|var\(|image-set\(|attr\(|[\\@]/i.test(value)) continue;
+      if (key==='position' && !['relative','absolute'].includes(value)) continue;
+      if (key==='font-family') value=value.replace(/["']?Martian Grotesk["']?/gi,'Martian');
+      value=value.replace(/(-?[\d.]+)px\b/g,(_,n)=>'calc('+n+' * var(--flow-unit))');
+      el.style.setProperty(key,value);
+    }
+    const radius=Number(node.dataset.outline);
+    if (radius>0 && radius<=32) {
+      const defs=document.createElementNS('http://www.w3.org/2000/svg','svg');
+      const id='flow-outline-'+crypto.randomUUID();
+      defs.setAttribute('width','0');defs.setAttribute('height','0');defs.style.position='absolute';
+      defs.innerHTML='<filter id="'+id+'" x="-25%" y="-50%" width="150%" height="200%"><feMorphology operator="dilate" radius="'+radius+'"/><feComposite in2="SourceGraphic" operator="out"/></filter>';
+      el.append(defs);
+      el.style.filter='url(#'+id+')';
+    }
+    if (role==='button') {
+      if(el.matches('a'))el.style.cursor='pointer';
+      el.replaceChildren();
+    }
+    if (!field || role==='button') {
+      for (const child of node.children) if(child.hasAttribute('data-flow-role'))el.append(build(child));
+    }
+    if (role==='button' && !el.matches('a,.event-buy-preview')) el.textContent='Ссылка уточняется';
+    return el;
+  }
+  const layer=root.querySelector(':scope > [data-flow-role]');
+  if (!layer?.hasAttribute('data-flow-role'))return;
+  const content=build(layer);
+  content.classList.add('site-flow');
+  card.style.setProperty('--flow-unit','calc(100cqh / '+(parseFloat(root.style.height)||210)+')');
+  card.replaceChildren(content);
+}
+
+export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, artworkHtml, siteFlow, flowRoot, fieldColors, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
   card.dataset.layout = variant;
@@ -113,6 +164,17 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   card.append(clock, info);
   if(webLayout){
     card.classList.add('imported-site-card');
+    if (flowRoot || siteFlow) {
+      const fields=Object.assign(Object.create(null),{name:heading,description:element('p','event-caption',caption),time:clock,button:buy});
+      function mount(root) {
+        if (root) renderSiteFlow(root,card,fields);
+      }
+      if (flowRoot) mount(flowRoot);
+      else void fetch(webLayout).then(async response=>{
+        if (response.ok) mount(new DOMParser().parseFromString(await response.text(),'text/html').querySelector('main[data-site-flow="1"]'));
+      }).catch(()=>{});
+      return card;
+    }
     card.append(artworkFrame(webLayout + '#card-art', artworkHtml));
     const applyColors = colors => {
       if (colors.name) heading.style.color = colors.name;

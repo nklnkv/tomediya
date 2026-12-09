@@ -99,7 +99,7 @@ export function applyCardLibrary(events,library){
       webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
       webLayouts[format]=path;
     }
-    return {...event,webLayouts,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
+    return {...event,webLayouts,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
   });
   return {cards,files,webFiles};
 }

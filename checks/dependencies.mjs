@@ -140,7 +140,7 @@ test('panel writes → preview, export and public website read the same data acr
     assert.equal((await sharp(uploaded[0]).metadata()).width,1080);
     assert.equal((await json(panel,'/api/schedule-record?id=2')).record.poster,'https://drive.google.com/file/d/poster/view');
     const browser=await launchRenderer();
-    let archive;
+    let archive,flowArchive;
     try{
       const plugin=unzipSync(await bytes(panel,'/figma-template-plugin.zip'));
       const page=await browser.newPage();
@@ -155,6 +155,20 @@ test('panel writes → preview, export and public website read the same data acr
         window.onmessage({data:{pluginMessage:{files,title:'Сольный концерт'}}});
         const link=document.querySelector('#downloads a');
         if(!link)throw Error(document.querySelector('#status').textContent);
+        const blob=await (await fetch(link.href)).blob();
+        return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob);});
+      });
+      flowArchive=await page.evaluate(async()=>{
+        const css={display:'flex',width:'100%',height:'100%',gap:'12px','align-items':'flex-end'};
+        const flow={role:'group',css,children:[
+          {role:'name',text:'Заголовок',css:{flex:'1 1 0%','min-width':'0','overflow-wrap':'anywhere'}},
+          {role:'button',css:{display:'flex',background:'#ff3366',padding:'8px','flex-shrink':'0'},
+            children:[{role:'text',text:'Купить билет',css:{}}]}
+        ]};
+        const file={name:'site',label:'site',format:'site',width:375,height:210,size:[375,210],flow,
+          svg:'<svg xmlns="http://www.w3.org/2000/svg"/>'};
+        window.onmessage({data:{pluginMessage:{files:[file],title:'Тест Auto Layout'}}});
+        const link=document.querySelector('#downloads a:last-child');
         const blob=await (await fetch(link.href)).blob();
         return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob);});
       });
@@ -194,6 +208,24 @@ test('panel writes → preview, export and public website read the same data acr
         const pixel=await screenshot.extract({left:Math.floor(width/2),top:Math.floor(height/2),width:1,height:1}).removeAlpha().raw().toBuffer();
         assert.deepEqual([...pixel],[18,52,86]);
         if (format==='site') assert.equal(await page.locator('.event-title').textContent(),solo);
+      }
+      const update={...bundle,archive:flowArchive};
+      const nextPlan=await json(panel,'/api/template-manage',update);
+      await json(panel,'/api/template-manage',{...update,apply:true,revision:nextPlan.revision});
+      for (const url of [site,panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo})]) {
+        await page.goto(url);
+        const card=page.locator('.event-card:has(.site-flow)').first();
+        const button=card.locator('.event-buy');
+        await button.waitFor({timeout:5000});
+        assert.equal(await button.textContent(),'Купить билет');
+        assert.equal(await button.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 51, 102)');
+        for (const width of [375,820]) {
+          await page.setViewportSize({width,height:800});
+          const title=card.locator('.event-title');
+          await title.evaluate(el=>el.textContent='Длинное название мероприятия '.repeat(3));
+          const titleBox=await title.boundingBox(),buttonBox=await button.boundingBox();
+          assert.ok(titleBox.width>0 && titleBox.height>0 && titleBox.x+titleBox.width<=buttonBox.x);
+        }
       }
     }finally{await viewer.close();}
     await assert.rejects(json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision}));

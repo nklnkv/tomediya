@@ -98,7 +98,7 @@ export function accountGate(store,origin){
     if(!who){if(path==='/')return redirect('/account/login');return reject(401,'Сеанс завершён. Войдите в панель.');}
     if(req.method==='GET'){
       if(path==='/oauth/drive/callback'){store.log(actor,path);return who;}
-      if(reads.has(path)||path==='/'||/^\/[\w.-]+\.(?:js|css|woff2?|svg|html)$/.test(path)||/^\/(?:event-cards|portraits|rendered|preview-photo)\//.test(path)||path==='/MartianGrotesk.ttf')return who;
+      if(reads.has(path)||path==='/figma-template-plugin.zip'||path==='/'||/^\/[\w.-]+\.(?:js|css|woff2?|svg|html)$/.test(path)||/^\/(?:event-cards|portraits|rendered|preview-photo)\//.test(path)||path==='/MartianGrotesk.ttf')return who;
     }
     if(req.method==='POST'&&writes.has(path)&&req.headers.origin===origin)return who;
     return reject(403,'Недопустимый запрос.');
