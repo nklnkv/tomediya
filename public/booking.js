@@ -55,7 +55,7 @@ function createBooking(showId) {
   const template = document.createElement('template');
   template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus>Покупка билетов</h2><button type="button" aria-label="Закрыть окно покупки">×</button></div>
 <div class="booking-body"><div id="ticket-widget"></div>
-<div class="booking-fallback"><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a></div></div></dialog>`;
+<div class="booking-fallback"><div class="booking-placeholder" aria-hidden="true"><i></i><i></i></div><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a></div></div></dialog>`;
   const dialog = template.content.firstElementChild;
   const container = dialog.querySelector('#ticket-widget');
   container.id = 'ticket-widget-' + showId;
@@ -75,6 +75,7 @@ function createBooking(showId) {
   function onError() {
     clearTimeout(timer);
     failed = true;
+    fallback.querySelector('.booking-placeholder').hidden = true;
     container.hidden = true;
     fallback.hidden = false;
     note.textContent = 'Не удалось загрузить билеты.';
