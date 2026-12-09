@@ -24,6 +24,6 @@ try{
     select('time').textContent=date+' в '+time;select('time').dateTime=event.start;
     select('.description').textContent=event.description||event.caption||'';
     status.hidden=true;select('#detail').hidden=false;
-    select('.buy-tickets').onclick=()=>openBooking(event.id.split('-')[1]);
+    select('.buy-tickets').onclick=()=>openBooking(event.id.split('-')[1],event);
   }
 }catch{status.textContent='Не удалось загрузить мероприятие. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}

@@ -167,3 +167,36 @@ body:has(#booking[open]) { overflow:hidden }
 .booking-fallback { position:absolute; inset:0; padding:16px; text-align:center; font-size:14px; background:var(--text) }
 .booking-fallback a { color:inherit }
 #booking-title { margin:0; font:inherit; outline:none }
+
+.booking-name,.booking-date,.booking-cover,.booking-desktop-loader { display:none }
+@media (min-width:720px) {
+  #booking {
+    --booking-inset:clamp(24px,5.556vw,80px);
+    inset:var(--booking-inset); width:auto; height:calc(100dvh - 2 * var(--booking-inset)); border-radius:16px;
+  }
+  #booking::backdrop { background:rgb(0 0 0 / 80%) }
+  .booking-bar {
+    position:relative; flex:none; height:64px; background:var(--yellow); justify-content:center;
+    padding:0 clamp(64px,15vw,216px); gap:clamp(12px,2.57vw,37px);
+    text-transform:uppercase; font-size:16px; line-height:1; font-variation-settings:"wdth" 200;
+  }
+  #booking-title { min-width:0; font-weight:1000; text-align:center }
+  .booking-generic { display:none }
+  .booking-name { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+  .booking-date { display:block; flex:none; font-weight:700 }
+  .booking-bar button { position:absolute; right:8px; width:48px; height:48px; font-size:0; background:transparent url(/booking-close.svg) center / 24px no-repeat }
+  .booking-cover { display:block; position:absolute; z-index:1; pointer-events:none; top:30px; left:30px;
+    width:clamp(64px,12vw,172px); aspect-ratio:1; object-fit:cover; border-radius:14px }
+  .booking-fallback:not(.booking-error) > :is(.booking-placeholder,a) { display:none }
+  .booking-fallback:not(.booking-error) > [role=status] { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+  .booking-fallback:not(.booking-error) .booking-desktop-loader {
+    display:flex; flex-direction:column; align-items:flex-end; position:absolute; left:50%; top:calc(50% - 32px);
+    transform:translate(-50%,-50%); width:260px; gap:1px;
+  }
+  .booking-wave { width:260px; height:108px; background:url(/booking-wave.webp) 0 0 / 260px 5184px no-repeat }
+  .booking-desktop-loader p { width:247px; margin:0; font-size:10px; line-height:12px; font-weight:700; text-align:center }
+  @media (prefers-reduced-motion:no-preference) {
+    .booking-wave { animation:booking-wave 2s steps(48,end) infinite }
+    @keyframes booking-wave { to { background-position-y:-5184px } }
+  }
+}

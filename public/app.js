@@ -489,7 +489,7 @@ list.addEventListener('click', event => {
   const ticket = event.target.closest('.event-buy[data-show-id]');
   if (!ticket || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  openBooking(ticket.dataset.showId);
+  openBooking(ticket.dataset.showId, events.find(item => item.id.split('-')[1] === ticket.dataset.showId));
 });
 get('retry').onclick = load;
 load();

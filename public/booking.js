@@ -51,19 +51,33 @@ function loadWidget() {
 }
 
 let active;
-function createBooking(showId) {
+function createBooking(showId,event) {
   const template = document.createElement('template');
-  template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus>Покупка билетов</h2><button type="button" aria-label="Закрыть окно покупки">×</button></div>
-<div class="booking-body"><div id="ticket-widget"></div>
-<div class="booking-fallback"><div class="booking-placeholder" aria-hidden="true"><i></i><i></i></div><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a></div></div></dialog>`;
+  template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus><span class="booking-generic">Покупка билетов</span><span class="booking-name"></span></h2><time class="booking-date"></time><button type="button" aria-label="Закрыть окно покупки">×</button></div>
+<img class="booking-cover" alt="" hidden><div class="booking-body"><div id="ticket-widget"></div>
+<div class="booking-fallback"><div class="booking-placeholder" aria-hidden="true"><i></i><i></i></div><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a><div class="booking-desktop-loader"><div class="booking-wave" aria-hidden="true"></div><p>Если схема зала не загружается,<br>вы можете перейти на <a target="_blank" rel="noopener">страницу покупки билетного сервиса Qtickets</a></p></div></div></div></dialog>`;
   const dialog = template.content.firstElementChild;
+  dialog.querySelector('.booking-name').textContent = event?.title || 'Покупка билетов';
+  if (event?.start) {
+    const date = dialog.querySelector('.booking-date');
+    date.dateTime = event.start;
+    const start = new Date(event.start), zone = {timeZone:'Asia/Tomsk'};
+    date.textContent = start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'}) + ', ' +
+      start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
+  }
+  const cover = dialog.querySelector('.booking-cover');
+  if (event?.photo || event?.poster) {
+    cover.hidden = false;
+    cover.onerror = () => { cover.hidden = true; };
+    cover.src = event.photo || event.poster;
+  }
   const container = dialog.querySelector('#ticket-widget');
   container.id = 'ticket-widget-' + showId;
   container.className = 'ticket-widget';
   const body = dialog.querySelector('.booking-body');
   const fallback = dialog.querySelector('.booking-fallback');
   const note = fallback.querySelector('p');
-  fallback.querySelector('a').href = 'https://qtickets.ru/show/' + showId;
+  for (const link of fallback.querySelectorAll('a')) link.href = 'https://qtickets.ru/show/' + showId;
   dialog.querySelector('button').onclick = () => dialog.close();
   dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
   document.body.append(dialog);
@@ -75,6 +89,7 @@ function createBooking(showId) {
   function onError() {
     clearTimeout(timer);
     failed = true;
+    fallback.classList.add('booking-error');
     fallback.querySelector('.booking-placeholder').hidden = true;
     container.hidden = true;
     fallback.hidden = false;
@@ -105,11 +120,11 @@ function createBooking(showId) {
   }};
 }
 
-export function openBooking(showId) {
+export function openBooking(showId,event) {
   if (active?.showId === showId && !active.failed) {
     active.dialog.showModal();
     return;
   }
   active?.dispose();
-  active = createBooking(showId);
+  active = createBooking(showId,event);
 }
