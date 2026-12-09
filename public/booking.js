@@ -1,4 +1,3 @@
-import {importantArtwork} from '/event-cards/card.js';
 // Both public pages load this module, including when tickets open in a dialog.
 const tapControls = 'button, a.ticket-button[href], a.detail-back[href], .booking-fallback a[href]';
 if (typeof navigator.vibrate === 'function') {
@@ -54,9 +53,9 @@ function loadWidget() {
 let active;
 function createBooking(showId,event,prepareOnly) {
   const template = document.createElement('template');
-  template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus><span class="booking-generic">Покупка билетов</span><span class="booking-name"></span></h2><time class="booking-date"></time><button type="button" aria-label="Закрыть окно покупки">×</button></div>
-<div class="booking-cover" aria-hidden="true" inert></div><div class="booking-body"><div id="ticket-widget"></div>
-<div class="booking-fallback"><div class="booking-placeholder" aria-hidden="true"><i></i><i></i></div><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a><div class="booking-desktop-loader"><div class="booking-wave" aria-hidden="true"></div><p>Если схема зала не загружается,<br>вы можете перейти на <a target="_blank" rel="noopener">страницу покупки билетного сервиса Qtickets</a></p></div></div></div></dialog>`;
+  template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus><span class="booking-name"></span></h2><time class="booking-date"></time><button type="button" aria-label="Закрыть окно покупки">×</button></div>
+<div class="booking-body"><div id="ticket-widget"></div>
+<div class="booking-fallback"><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a><div class="booking-loader"><div class="booking-wave" aria-hidden="true"></div><p>Если схема зала не загружается,<br>вы можете перейти на <a target="_blank" rel="noopener">страницу покупки билетного сервиса Qtickets</a></p></div></div></div></dialog>`;
   const dialog = template.content.firstElementChild;
   dialog.querySelector('.booking-name').textContent = event?.title || 'Покупка билетов';
   if (event?.start) {
@@ -65,11 +64,6 @@ function createBooking(showId,event,prepareOnly) {
     const start = new Date(event.start), zone = {timeZone:'Asia/Tomsk'};
     date.textContent = start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'}) + ', ' +
       start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
-  }
-  const cover = dialog.querySelector('.booking-cover');
-  if (event) {
-    cover.append(importantArtwork({template:event.template, photoUrl:event.photo,
-      webLayout:event.webLayouts?.important, importantFlow:event.importantFlow}));
   }
   const container = dialog.querySelector('#ticket-widget');
   container.id = 'ticket-widget-' + showId;
@@ -94,7 +88,6 @@ function createBooking(showId,event,prepareOnly) {
     clearTimeout(timer);
     failed = true;
     fallback.classList.add('booking-error');
-    fallback.querySelector('.booking-placeholder').hidden = true;
     container.hidden = true;
     fallback.hidden = false;
     note.textContent = 'Не удалось загрузить билеты.';
@@ -102,14 +95,7 @@ function createBooking(showId,event,prepareOnly) {
   function resize() {
     if (ready && body.clientWidth && body.clientHeight) instance?.resize(body.clientWidth,body.clientHeight);
   }
-  const observer = new ResizeObserver(entries => {
-    for (const entry of entries) {
-      if (entry.target === cover && entry.contentRect.width) {
-        cover.style.setProperty('--cover-scale',entry.contentRect.width / 112);
-      } else if (entry.target === body) resize();
-    }
-  });
-  observer.observe(cover);
+  const observer = new ResizeObserver(resize);
   observer.observe(body);
   loadWidget().then(() => {
     if (!dialog.isConnected) return;
