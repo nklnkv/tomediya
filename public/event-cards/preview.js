@@ -26,7 +26,7 @@ if (params.get('format')==='important') {
   if (selected && template !== selected) continue;
   gallery.append(eventCard({
     template,webLayout,
-    title: variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template,
+    title: imported || (variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template),
     caption: 'Три опытных комика\nс лучшим материалом',
     time: '20:00',
     photo: photos[variant] && '/event-cards/'+photos[variant],
