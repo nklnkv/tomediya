@@ -61,15 +61,22 @@ async function exportFlow(frame,site) {
   const align = {MIN:'flex-start',MAX:'flex-end',CENTER:'center',SPACE_BETWEEN:'space-between',BASELINE:'baseline'};
   const visible = n => (n.children || []).filter(c => c.visible !== false);
   const name = n => n.name.trim().toLowerCase();
-  const isButton = n => /^(button|кнопка)(?:$|[ _/-])/.test(name(n));
+  const isButton = n => name(n).startsWith('button') || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = n => n.type === 'TEXT' && dynamicNames.includes(name(n));
   const photoLayer = n => ['photo','people','comedian','rectangle 30','inner'].includes(name(n)) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
   function dynamic(n) { return isButton(n) || isField(n) || photoLayer(n) || visible(n).some(dynamic); }
-  const buttons = frame.findAll(n => isButton(n) && n.visible !== false);
+  const buttons=[];
+  function collectButtons(parent){
+    for(const node of visible(parent)){
+      if(isButton(node) && 'children' in node) buttons.push(node);
+      else collectButtons(node);
+    }
+  }
+  if(site)collectButtons(frame);
   if (site && (buttons.length !== 1 || !('children' in buttons[0]))) throw Error('В site нужен один видимый фрейм кнопки с именем button.');
   async function visit(n,parent,inButton) {
     const css = {'box-sizing':'border-box','min-width':'0','min-height':'0'};
-    const role = site && isButton(n) ? 'button' : isField(n) ? name(n) : 'group';
+    const role = site && buttons.includes(n) ? 'button' : isField(n) ? name(n) : 'group';
     const flex = ['HORIZONTAL','VERTICAL'].includes(n.layoutMode);
     const parentFlex = parent && ['HORIZONTAL','VERTICAL'].includes(parent.layoutMode);
     const absolute = parent && (!parentFlex || n.layoutPositioning === 'ABSOLUTE');
@@ -122,6 +129,7 @@ async function exportFlow(frame,site) {
         padding:[n.paddingTop,n.paddingRight,n.paddingBottom,n.paddingLeft].map(px).join(' ')});
       if(flex && n.itemSpacing<0) css.gap='0px';
       if(n.layoutWrap==='WRAP' && Number.isFinite(n.counterAxisSpacing))css['row-gap']=px(n.counterAxisSpacing);
+      if(typeof n.opacity==='number' && n.opacity<1)css.opacity=n.opacity;
       const styles='getCSSAsync' in n ? await n.getCSSAsync() : {};
       if(typeof n.cornerRadius==='number')css['border-radius']=px(n.cornerRadius);
       for(const key of ['background','background-color','border','border-radius','box-shadow','opacity']){
@@ -147,7 +155,39 @@ async function exportFlow(frame,site) {
         const flow=children.filter(c=>c.css.position!=='absolute');
         for(const child of flow.slice(1)) child.css[n.layoutMode==='HORIZONTAL'?'margin-left':'margin-top']=px(n.itemSpacing);
       }
-      return {role,css,children};
+      const result={role,css,children};
+      if(role==='button' && n.type==='INSTANCE'){
+        const main=await n.getMainComponentAsync();
+        if(!main)throw Error('Не удалось прочитать компонент «'+n.name+'».');
+        if(main.parent?.type==='COMPONENT_SET'){
+          const states=['default','hover','pressed'];
+          const props=main.variantProperties||{};
+          const axis=Object.keys(props).find(k=>states.includes(String(props[k]).toLowerCase()));
+          if(axis){
+            const variants=main.parent.children.filter(c=>c.type==='COMPONENT' &&
+              Object.keys(props).every(k=>k===axis || c.variantProperties?.[k]===props[k]));
+            const outer={},face={};
+            for(const [key,value] of Object.entries(css)){
+              if(/^(?:position|left|right|top|bottom|width|height|min-|max-|align-self|flex$|flex-(grow|shrink|basis))/.test(key))outer[key]=value;
+              else face[key]=value;
+            }
+            const faces=[];
+            for(const state of states){
+              const variant=variants.find(c=>String(c.variantProperties?.[axis]).toLowerCase()===state);
+              if(!variant)throw Error('У «'+n.name+'» отсутствует вариант '+axis+'='+state+'.');
+              const view=variant.id===main.id?{css:{...face},children}:await visit(variant,null,true);
+              view.role='group';
+              view.buttonState=state;
+              view.css.position='relative';
+              view.css.width='100%';
+              view.css.height='100%';
+              faces.push(view);
+            }
+            return {role,css:outer,children:faces};
+          }
+        }
+      }
+      return result;
     }
     const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
     return {role:'image',css,src:'data:image/png;base64,'+figma.base64Encode(bytes)};

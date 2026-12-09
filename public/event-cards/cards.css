@@ -169,3 +169,11 @@ article.event-card { border-radius:8px }
 .story-art:has(> .catalog-artwork)::before { display:none }
 
 .site-flow .event-buy:focus-visible { outline:3px solid currentColor !important; outline-offset:2px }
+
+.site-flow .event-buy > [data-button-state]:not([data-button-state="default"]) { display:none !important }
+@media (hover:hover) {
+  .site-flow .event-buy:hover:not(:active) > [data-button-state="default"] { display:none !important }
+  .site-flow .event-buy:hover:not(:active) > [data-button-state="hover"] { display:var(--button-display,flex) !important }
+}
+.site-flow .event-buy:active > [data-button-state="default"] { display:none !important }
+.site-flow .event-buy:active > [data-button-state="pressed"] { display:var(--button-display,flex) !important }

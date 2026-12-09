@@ -17,7 +17,15 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
     async exportAsync(){return '<svg xmlns="http://www.w3.org/2000/svg"/>';},
     findAll(fn){return children.flatMap(c=>[...(fn(c)?[c]:[]),...(c.findAll?.(fn)||[])]);}
   });
-  const button=group('button','HORIZONTAL',[text('label','Купить',62)],80,28);
+  const button=group('buttonAlternate','HORIZONTAL',[text('label','Купить',62)],80,28);
+  button.type='INSTANCE';
+  const variants=['default','hover','pressed'].map(state=>({
+    ...button,id:state,name:'state='+state,type:'COMPONENT',variantProperties:{state},
+    opacity:state==='pressed'?0.5:1
+  }));
+  const set={type:'COMPONENT_SET',children:variants};
+  for(const variant of variants)variant.parent=set;
+  button.getMainComponentAsync=async()=>variants[0];
   button.layoutSizingHorizontal='HUG';
   const frame=group('site','HORIZONTAL',[text('name','Название',200),button],375,210);
   function parents(n){for(const c of n.children||[]){c.parent=n;parents(c);}}
@@ -32,6 +40,8 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.equal(title.css.flex,'1 1 0%');
   assert.equal(buy.role,'button');
   assert.equal(buy.css.width,'fit-content');
-  assert.equal(buy.css.padding,'4px 8px 4px 8px');
-  assert.equal(buy.children[0].text,'Купить');
+  assert.deepEqual(Array.from(buy.children,c=>c.buttonState),['default','hover','pressed']);
+  assert.equal(buy.children[2].css.opacity,0.5);
+  assert.equal(buy.children[0].css.padding,'4px 8px 4px 8px');
+  assert.equal(buy.children[0].children[0].text,'Купить');
 });

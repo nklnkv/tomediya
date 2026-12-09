@@ -227,6 +227,20 @@ test('panel writes → preview, export and public website read the same data acr
           assert.ok(titleBox.width>0 && titleBox.height>0 && titleBox.x+titleBox.width<=buttonBox.x);
         }
       }
+      const podkaty={...bundle,archive:await readFile(join(project,'publisher/staging/podkaty.zip'),'base64')};
+      const statePlan=await json(panel,'/api/template-manage',podkaty);
+      await json(panel,'/api/template-manage',{...podkaty,apply:true,revision:statePlan.revision});
+      await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo}));
+      const buy=page.locator('.site-flow .event-buy');
+      const visibleState=()=>buy.locator('[data-button-state]:visible').getAttribute('data-button-state');
+      await page.mouse.move(0,0);
+      assert.equal(await visibleState(),'default');
+      await buy.hover();
+      assert.equal(await visibleState(),'hover');
+      await page.mouse.down();
+      assert.equal(await visibleState(),'pressed');
+      await page.mouse.up();
+      assert.equal(await visibleState(),'hover');
     }finally{await viewer.close();}
     await assert.rejects(json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision}));
     assert.ok((await json(panel,'/api/templates')).find(t=>t.key===solo).applications.some(f=>f.key==='post'));

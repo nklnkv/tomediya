@@ -44,12 +44,13 @@ async function readFieldColors(url) {
 }
 
 // Rebuild only supported layout nodes. Imported markup stays outside the page DOM.
-const flowStyles = new Set(('position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
+const flowStyles = new Set(('position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity -webkit-text-stroke-color -webkit-text-stroke-width overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
 function renderSiteFlow(root,card,fields) {
   function build(node) {
     const role=node.dataset.flowRole;
     const field=fields[role];
     const el=field || document.createElement(role==='image'?'img':'div');
+    if (['default','hover','pressed'].includes(node.dataset.buttonState)) el.dataset.buttonState=node.dataset.buttonState;
     if (role==='text' || role==='date') el.textContent=node.textContent;
     if (role==='image') {
       const src=node.getAttribute('src')||'';
@@ -71,6 +72,7 @@ function renderSiteFlow(root,card,fields) {
       value=value.replace(/(-?[\d.]+)px\b/g,(_,n)=>'calc('+n+' * var(--flow-unit))');
       el.style.setProperty(key,value);
     }
+    if (el.dataset.buttonState) el.style.setProperty("--button-display",el.style.display);
     const radius=Number(node.dataset.outline);
     if (radius>0 && radius<=32) {
       const defs=document.createElementNS('http://www.w3.org/2000/svg','svg');

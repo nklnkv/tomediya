@@ -1,3 +1,19 @@
+var __defProp = Object.defineProperty;
+var __getOwnPropSymbols = Object.getOwnPropertySymbols;
+var __hasOwnProp = Object.prototype.hasOwnProperty;
+var __propIsEnum = Object.prototype.propertyIsEnumerable;
+var __defNormalProp = (obj, key, value) => key in obj ? __defProp(obj, key, { enumerable: true, configurable: true, writable: true, value }) : obj[key] = value;
+var __spreadValues = (a, b) => {
+  for (var prop in b || (b = {}))
+    if (__hasOwnProp.call(b, prop))
+      __defNormalProp(a, prop, b[prop]);
+  if (__getOwnPropSymbols)
+    for (var prop of __getOwnPropSymbols(b)) {
+      if (__propIsEnum.call(b, prop))
+        __defNormalProp(a, prop, b[prop]);
+    }
+  return a;
+};
 const dynamicNames = ["name", "description", "date", "time"];
 const purposes = ["qtickets", "post", "story", "site", "important"];
 function purpose(frame) {
@@ -77,18 +93,25 @@ async function exportFlow(frame, site) {
   const align = { MIN: "flex-start", MAX: "flex-end", CENTER: "center", SPACE_BETWEEN: "space-between", BASELINE: "baseline" };
   const visible = (n) => (n.children || []).filter((c) => c.visible !== false);
   const name = (n) => n.name.trim().toLowerCase();
-  const isButton = (n) => /^(button|кнопка)(?:$|[ _/-])/.test(name(n));
+  const isButton = (n) => name(n).startsWith("button") || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = (n) => n.type === "TEXT" && dynamicNames.includes(name(n));
   const photoLayer = (n) => ["photo", "people", "comedian", "rectangle 30", "inner"].includes(name(n)) && Array.isArray(n.fills) && n.fills.some((p) => p.type === "IMAGE");
   function dynamic(n) {
     return isButton(n) || isField(n) || photoLayer(n) || visible(n).some(dynamic);
   }
-  const buttons = frame.findAll((n) => isButton(n) && n.visible !== false);
+  const buttons = [];
+  function collectButtons(parent) {
+    for (const node of visible(parent)) {
+      if (isButton(node) && "children" in node) buttons.push(node);
+      else collectButtons(node);
+    }
+  }
+  if (site) collectButtons(frame);
   if (site && (buttons.length !== 1 || !("children" in buttons[0]))) throw Error("\u0412 site \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0432\u0438\u0434\u0438\u043C\u044B\u0439 \u0444\u0440\u0435\u0439\u043C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441 \u0438\u043C\u0435\u043D\u0435\u043C button.");
   async function visit(n, parent, inButton) {
-    var _a;
+    var _a, _b;
     const css = { "box-sizing": "border-box", "min-width": "0", "min-height": "0" };
-    const role = site && isButton(n) ? "button" : isField(n) ? name(n) : "group";
+    const role = site && buttons.includes(n) ? "button" : isField(n) ? name(n) : "group";
     const flex = ["HORIZONTAL", "VERTICAL"].includes(n.layoutMode);
     const parentFlex = parent && ["HORIZONTAL", "VERTICAL"].includes(parent.layoutMode);
     const absolute = parent && (!parentFlex || n.layoutPositioning === "ABSOLUTE");
@@ -154,6 +177,7 @@ async function exportFlow(frame, site) {
       });
       if (flex && n.itemSpacing < 0) css.gap = "0px";
       if (n.layoutWrap === "WRAP" && Number.isFinite(n.counterAxisSpacing)) css["row-gap"] = px(n.counterAxisSpacing);
+      if (typeof n.opacity === "number" && n.opacity < 1) css.opacity = n.opacity;
       const styles = "getCSSAsync" in n ? await n.getCSSAsync() : {};
       if (typeof n.cornerRadius === "number") css["border-radius"] = px(n.cornerRadius);
       for (const key of ["background", "background-color", "border", "border-radius", "box-shadow", "opacity"]) {
@@ -179,7 +203,44 @@ async function exportFlow(frame, site) {
         const flow = children.filter((c) => c.css.position !== "absolute");
         for (const child of flow.slice(1)) child.css[n.layoutMode === "HORIZONTAL" ? "margin-left" : "margin-top"] = px(n.itemSpacing);
       }
-      return { role, css, children };
+      const result = { role, css, children };
+      if (role === "button" && n.type === "INSTANCE") {
+        const main = await n.getMainComponentAsync();
+        if (!main) throw Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043A\u043E\u043C\u043F\u043E\u043D\u0435\u043D\u0442 \xAB" + n.name + "\xBB.");
+        if (((_b = main.parent) == null ? void 0 : _b.type) === "COMPONENT_SET") {
+          const states = ["default", "hover", "pressed"];
+          const props = main.variantProperties || {};
+          const axis = Object.keys(props).find((k) => states.includes(String(props[k]).toLowerCase()));
+          if (axis) {
+            const variants = main.parent.children.filter((c) => c.type === "COMPONENT" && Object.keys(props).every((k) => {
+              var _a2;
+              return k === axis || ((_a2 = c.variantProperties) == null ? void 0 : _a2[k]) === props[k];
+            }));
+            const outer = {}, face = {};
+            for (const [key, value] of Object.entries(css)) {
+              if (/^(?:position|left|right|top|bottom|width|height|min-|max-|align-self|flex$|flex-(grow|shrink|basis))/.test(key)) outer[key] = value;
+              else face[key] = value;
+            }
+            const faces = [];
+            for (const state of states) {
+              const variant = variants.find((c) => {
+                var _a2;
+                return String((_a2 = c.variantProperties) == null ? void 0 : _a2[axis]).toLowerCase() === state;
+              });
+              if (!variant) throw Error("\u0423 \xAB" + n.name + "\xBB \u043E\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442 \u0432\u0430\u0440\u0438\u0430\u043D\u0442 " + axis + "=" + state + ".");
+              const view = variant.id === main.id ? { css: __spreadValues({}, face), children } : await visit(variant, null, true);
+              view.role = "group";
+              view.buttonState = state;
+              view.css.position = "relative";
+              view.css.width = "100%";
+              view.css.height = "100%";
+              faces.push(view);
+            }
+            return { role, css: outer, children: faces };
+          }
+        }
+      }
+      return result;
     }
     const bytes = await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: site ? 2 : 1 } });
     return { role: "image", css, src: "data:image/png;base64," + figma.base64Encode(bytes) };
