@@ -379,7 +379,12 @@ test('panel writes → preview, export and public website read the same data acr
     assert.ok(groupCard.photo && groupCard.photo!==withFour.photo);
     for(const url of Object.values(groupCard.webLayouts)){
       const html=await (await request(site,url)).text();
-      assert.ok(html.includes('data-photo-composition="group-four"') && html.includes(groupCard.photo));
+      assert.ok(html.includes('data-photo-composition="group-four"'));
+      if(url===groupCard.webLayouts.important){
+        const embedded=html.match(/<img[^>]+src="data:image\/webp;base64,([^"]+)"/);
+        assert.ok(embedded);
+        assert.deepEqual(Buffer.from(embedded[1],'base64'),await bytes(site,groupCard.photo));
+      }else assert.ok(html.includes(groupCard.photo));
     }
     const battleBrowser=await launchRenderer();
     try{

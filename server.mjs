@@ -184,8 +184,18 @@ http.createServer(async (req,res) => {
     const start=new Date(event.start),zone={timeZone:'Asia/Tomsk'};
     const date=start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'});
     const time=match.times?.join(' и ')||start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
+    let photo=event.photo;
+    if(path.endsWith('/important')&&photo&&match.layout.html.includes('{{PHOTO}}')){
+      // A sandboxed thumbnail may not carry the preview site's login cookie on a nested request.
+      const source=photoFiles.get(photo);
+      if(Buffer.isBuffer(source))photo='data:image/webp;base64,'+source.toString('base64');
+      else if(typeof source==='string'){
+        const bytes=await readFile(source).catch(()=>null);
+        photo=bytes?'data:image/png;base64,'+bytes.toString('base64'):null;
+      }
+    }
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
-    return res.end(webDocument(match.layout,{name:event.title,date,time,description:event.caption},event.photo));
+    return res.end(webDocument(match.layout,{name:event.title,date,time,description:event.caption},photo));
   }
   if(photoFiles.has(path)){
     const prepared = photoFiles.get(path);
