@@ -1,0 +1,139 @@
+#!/usr/bin/env bash
+# Run in the existing staging installation on the VPS.
+set -euo pipefail
+die(){ echo "Остановка: $*" >&2; exit 1; }
+[[ $EUID == 0 ]] || die 'запустите от root.'
+site=stage.tomediya.ru
+panel=panel.stage.tomediya.ru
+vps=77.91.112.144
+dir=/etc/tomediya-staging
+vhost=/etc/nginx/conf.d/tomediya-stage-domains.conf
+webroot=/var/www/tomediya-staging-acme
+cert=/etc/letsencrypt/live/tomediya-staging-domains
+marker='# Managed by tomediya deploy/staging/domains'
+for tool in nginx certbot docker curl openssl python3 flock; do command -v "$tool" >/dev/null || die "нужен $tool"; done
+source "$dir/release.conf"
+[[ $STAGING_HOST == "$vps" ]] || die 'проверьте STAGING_HOST в release.conf.'
+exec 9>"$SOURCE_REPO/staging-release.lock"
+flock -n 9 || die 'сейчас идёт выкладка стенда.'
+export STAGING_HOST STAGING_SHA
+STAGING_SHA=$(cat "$SOURCE_REPO/staging-current")
+stage=(docker compose --env-file /dev/null -p tomediya-staging -f "$dir/compose.yaml")
+for name in "$site" "$panel"; do
+  getent ahostsv4 "$name" | awk '{print $1}' | sort -u | grep -Fx "$vps" >/dev/null || die "проверьте DNS $name."
+done
+nginx -t
+[[ ! -e $vhost ]] || grep -Fxq "$marker" "$vhost" || die "файл $vhost уже используется."
+tmp=$(mktemp -d)
+for f in compose.yaml gateway.conf.template; do cp -p "$dir/$f" "$tmp/$f"; done
+if [[ -f $vhost ]]; then cp -p "$vhost" "$tmp/original.conf"; fi
+changed_edge=0
+changed_app=0
+cleanup(){
+  rc=$?
+  trap - EXIT
+  set +e
+  if (( rc != 0 )); then
+    if (( changed_app )); then
+      cp -p "$tmp/compose.yaml" "$dir/compose.yaml"
+      cp -p "$tmp/gateway.conf.template" "$dir/gateway.conf.template"
+      "${stage[@]}" up -d --force-recreate --no-deps --no-build --wait publisher gateway
+    fi
+    if (( changed_edge )); then
+      if [[ -f $tmp/original.conf ]]; then cp -p "$tmp/original.conf" "$vhost"; else rm -f "$vhost"; fi
+      nginx -t && systemctl reload nginx
+    fi
+  fi
+  rm -rf "$tmp"
+  exit "$rc"
+}
+trap cleanup EXIT
+install -d -m 0755 "$webroot/.well-known/acme-challenge"
+cat >"$tmp/http" <<NGINX
+$marker
+server {
+    listen 80;
+    server_name $site $panel;
+    location ^~ /.well-known/acme-challenge/ { root $webroot; }
+    location / { return 301 https://\$host\$request_uri; }
+}
+NGINX
+apply_edge(){
+  changed_edge=1
+  install -m 0644 "$1" "$vhost"
+  nginx -t && systemctl reload nginx || die 'проверьте конфигурацию Nginx.'
+}
+# Preserve existing TLS listeners during repeated certificate checks.
+if [[ ! -e $vhost ]]; then apply_edge "$tmp/http"; fi
+probe=$(openssl rand -hex 16)
+printf '%s' "$probe" >"$webroot/.well-known/acme-challenge/$probe"
+chmod 644 "$webroot/.well-known/acme-challenge/$probe"
+for name in "$site" "$panel"; do
+  reply=$(curl --noproxy '*' -fsS --retry 3 --max-time 8 --resolve "$name:80:127.0.0.1" "http://$name/.well-known/acme-challenge/$probe") || reply=''
+  if [[ $reply != "$probe" ]]; then rm -f "$webroot/.well-known/acme-challenge/$probe"; die "Nginx не обслуживает HTTP challenge для $name."; fi
+done
+rm -f "$webroot/.well-known/acme-challenge/$probe"
+certbot certonly --webroot -w "$webroot" --cert-name tomediya-staging-domains -d "$site" -d "$panel" --keep-until-expiring --deploy-hook 'nginx -t && systemctl reload nginx'
+# Keep the gateway's existing Basic Auth, safe asset policy and forwarded headers.
+cp "$tmp/http" "$tmp/final"
+for spec in "$site:19544" "$panel:19543"; do
+  name=${spec%:*}; port=${spec#*:}
+  cat >>"$tmp/final" <<NGINX
+server {
+    listen 127.0.0.1:10446 ssl http2;
+    server_name $name;
+    ssl_certificate $cert/fullchain.pem;
+    ssl_certificate_key $cert/privkey.pem;
+    client_max_body_size 96m;
+    location / {
+        proxy_set_header Host $vps;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 300s;
+        proxy_pass http://127.0.0.1:$port;
+    }
+}
+NGINX
+done
+# Probe both names on port 443 before recreating any application container.
+sed "/client_max_body_size/a\    location = /verify-$probe { return 200 '$probe'; }" "$tmp/final" >"$tmp/probe"
+apply_edge "$tmp/probe"
+for name in "$site" "$panel"; do
+  reply=$(curl --noproxy '*' -fsS --retry 3 --retry-all-errors --max-time 8 --resolve "$name:443:$vps" "https://$name/verify-$probe") || reply=''
+  [[ $reply == "$probe" ]] || die "не подтверждён маршрут 443 → 10446 для $name."
+done
+python3 - "$tmp" <<'PY'
+from pathlib import Path
+import sys
+d=Path(sys.argv[1])
+def change(name, pairs):
+    text=(d/name).read_text()
+    for before, after in pairs:
+        if after in text: continue
+        if text.count(before)!=1: raise SystemExit(f'Проверьте существующую конфигурацию {name}: {before}')
+        text=text.replace(before,after)
+    (d/(name+'.new')).write_text(text)
+change('compose.yaml', [
+    ('PUBLISHER_ORIGIN: https://${STAGING_HOST:?}:9543','PUBLISHER_ORIGIN: https://panel.stage.tomediya.ru'),
+    ('      - "9544:9544"', '      - "9544:9544"\n      - "127.0.0.1:19543:19543"\n      - "127.0.0.1:19544:19544"')])
+change('gateway.conf.template', [
+    ('listen 9543 ssl;', 'listen 9543 ssl;\n    listen 19543;'),
+    ('listen 9544 ssl;', 'listen 9544 ssl;\n    listen 19544;'),
+    ('proxy_set_header Host ${STAGING_HOST}:9543;', 'proxy_set_header Host panel.stage.tomediya.ru;')])
+PY
+if ! cmp -s "$tmp/compose.yaml.new" "$dir/compose.yaml" || ! cmp -s "$tmp/gateway.conf.template.new" "$dir/gateway.conf.template"; then
+  changed_app=1
+  install -m 0644 "$tmp/compose.yaml.new" "$dir/compose.yaml"
+  install -m 0644 "$tmp/gateway.conf.template.new" "$dir/gateway.conf.template"
+  "${stage[@]}" config --quiet
+  "${stage[@]}" up -d --no-deps --force-recreate --no-build --wait --wait-timeout 120 publisher gateway
+fi
+apply_edge "$tmp/final"
+check(){
+  local name=$1 path=$2 expected=$3 status
+  status=$(curl --noproxy '*' -sS --max-time 10 --resolve "$name:443:$vps" -o /dev/null -w '%{http_code}' "https://$name$path")
+  [[ $status == "$expected" ]] || die "$name$path вернул $status, ожидался $expected."
+}
+check "$site" / 401
+check "$panel" /account/login 200
+check "$panel" /api/preview 401
+printf 'HTTPS проверен с VPS.\nАфиша: https://%s/\nПанель: https://%s/\n' "$site" "$panel"

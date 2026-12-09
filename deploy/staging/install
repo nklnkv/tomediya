@@ -10,6 +10,10 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 config=/etc/tomediya-staging
 root=/srv/tomediya-staging
 source_repo=/srv/tomediya-staging-source.git
+if [[ -f $config/compose.yaml ]] && grep -Fq 'https://panel.stage.tomediya.ru' "$config/compose.yaml"; then
+  echo 'Домены уже настроены. Для обновления ветки используйте tomediya-staging-release staging-vps.'
+  exit 0
+fi
 host=${STAGING_HOST:-77.91.112.144}
 [[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || die 'некорректный адрес.'
 for tool in git curl docker ss python3 openssl flock; do command -v "$tool" >/dev/null || die "нужен $tool"; done
