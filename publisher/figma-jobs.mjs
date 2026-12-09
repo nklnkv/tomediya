@@ -71,7 +71,9 @@ export async function editPortrait(source,onStart=()=>{},template,fourPortraits=
   if(!key)throw Error('Не задан OPENAI_API_KEY.');
   const style=(await readFile(new URL('./figma-plugin/portrait-prompt.txt',import.meta.url),'utf8')).trimEnd();
   const prompt=fourPortraits
-    ? 'Edit the provided 2 by 2 contact sheet as FOUR independent square portraits. Preserve each identity, clothing, crop and exact quadrant. One person per quadrant, no swaps, no seams, labels or borders. Keep the 2 by 2 grid. Apply consistent dark stand-up club lighting and direct 35mm film flash to each portrait.'
+    ? ['Edit the 2 by 2 sheet as four independent square photographs. Apply the following portrait treatment separately inside each quadrant:',
+       ...style.split('\n').filter(line=>!line.startsWith('Wide-angle lens look:')&&!line.startsWith('If there are several people,')&&!line.startsWith('Skin consistency for several people:')&&!line.startsWith('Output a square 1:1 image.')),
+       'Keep the exact grid and head framing. Replace the studio background in every quadrant with the club setting. Preserve each identity, expression, clothing and slot. Return four edge-to-edge portraits in source order without gutters, labels or borders.'].join('\n')
     : isSoloTemplate(template)
     ? style.split('\n').filter(line=>!line.startsWith('Wide-angle lens look:')&&!line.startsWith('Output a square 1:1 image.')).join('\n')+
       '\nSOLO PORTRAIT: The supplied square is the final composition. Match the top of the hair, eye line, chin and shoulders to their exact positions and scale in the source. Keep the same headroom and the same crop at the bottom. Apply film lighting and build the club background within this fixed frame. Do not zoom out, extend the body or change camera distance.'

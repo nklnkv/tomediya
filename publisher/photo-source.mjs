@@ -42,11 +42,6 @@ async function contactSheet(names,source,cellSize){
   }
   return sharp({create:{width:cellSize*2,height:cellSize*2,channels:3,background:'#181819'}}).composite(cells).png().toBuffer();
 }
-export async function sampleContactSheet(){
-  const names=(await listComedians()).slice(0,4);
-  if(!names.length)return '';
-  return 'data:image/png;base64,'+(await contactSheet(names,readComedian,256)).toString('base64');
-}
 export async function renderSource(participants){
   const people=participants.filter(Boolean);
   if(people.length===4)return contactSheet(people,name=>renderSource([name]),1024);

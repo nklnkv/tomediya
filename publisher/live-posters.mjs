@@ -6,6 +6,16 @@ import {loadSheet} from './sources.mjs';
 import {normalizeName,checkLineup} from './model.mjs';
 import {usesFourPortraits,soloPosterRow} from '../sheet-values.mjs';
 
+export async function templateContactSheet(template){
+  const {rows}=await loadSheet();
+  for(const row of rows){
+    if(row.template!==template||row.participants.length!==4)continue;
+    const photo=await existingPhoto(row.participants,row);
+    if(photo)return 'data:image/png;base64,'+photo.toString('base64');
+  }
+  return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+}
+
 export async function livePoster(input,exportPng=false){
   const {rows}=await loadSheet();
   const row=rows.find(r=>r.row===Number(input.row));
