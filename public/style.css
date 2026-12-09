@@ -30,6 +30,7 @@ header { -webkit-tap-highlight-color:transparent }
 #important-title { margin:0; text-align:center; font-size:12px; line-height:16px; text-box:trim-both cap alphabetic }
 main { max-width:1200px; margin:auto }
 #important-events { display:flex; gap:8px; overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scrollbar-width:none; padding:32px 24px; scroll-padding-inline:24px }
+@media (any-pointer:fine) { #important-events { scroll-snap-type:none } }
 #important-events::-webkit-scrollbar { display:none }
 .story-link:first-child { margin-inline-start:auto }
 .story-link:last-child { margin-inline-end:auto }
@@ -48,8 +49,15 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item .event-card { height:min(calc(56cqw + 17.92px),210px) }
 @media (prefers-reduced-motion:no-preference) {
   :is(.event-list-item,.story-link).at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
+  #important-events .story-face { transition:scale 160ms ease-out, transform 140ms ease-out }
+  #important-events .story-link:active > .story-face { transform:translateY(2px) scale(.99); transition-duration:65ms }
   .story-link.at-scroll-edge > .story-face { translate:0 0 var(--wheel-depth); rotate:y var(--wheel-tilt) }
   .at-scroll-edge > .event-face { translate:0 0 var(--wheel-depth,0px); rotate:x var(--wheel-tilt,0deg) }
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  #events .event-card { transition:scale 160ms ease-out, transform 140ms ease-out }
+  #important-events .story-link:hover > .story-face,
+  #events .event-card:hover { scale:1.025 }
 }
 .btn-accent { background:var(--yellow); color:var(--bg); border-radius:4px; text-decoration:none; padding:12px 9px }
 .empty,#status,#retry,footer { text-align:center }

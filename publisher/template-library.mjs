@@ -1,3 +1,4 @@
+import {siteArtwork} from '../web-template.mjs';
 import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
 import {readFile,mkdir,writeFile,rename,rm} from 'node:fs/promises';
@@ -154,7 +155,8 @@ export async function manageTemplate(input,syncName){
         const v=variants[i];
         if(!p.key)throw Error('Выберите назначение для '+p.label);
         if(p.key==='site'||p.key==='important'){
-          set.web={...set.web,[p.key]:{html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly}};
+          const layout={html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly};
+          set.web={...set.web,[p.key]:p.key==='site'?siteArtwork(layout):layout};
         }else if(p.key==='new'||set.extra?.some(a=>a.key===p.key)){
           const existing=set.extra?.find(a=>a.key===p.key);
           const label=existing?.label||p.label;

@@ -196,7 +196,7 @@ function card(event) {
   const article = eventCard({
     template:event.template||'', title:event.title, time:times.join(' · '),
     caption:event.caption||[event.venue,price].filter(Boolean).join(' · '),
-    webLayout:event.webLayouts?.site, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
+    webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
   posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[
@@ -264,6 +264,46 @@ function updateStoryMotion() {
     item.style.setProperty('--wheel-eye', center + 'px 50%');
   }
 }
+let wheelFrame = 0, wheelTarget = 0, wheelPosition = 0, lastWheelFrame = 0;
+function stopWheelMotion() {
+  cancelAnimationFrame(wheelFrame);
+  wheelFrame = 0;
+}
+function advanceWheelMotion(now) {
+  const remaining = wheelTarget - wheelPosition;
+  const elapsed = Math.max(0, now - lastWheelFrame);
+  lastWheelFrame = now;
+  wheelPosition += remaining * (1 - Math.exp(-elapsed / 60));
+  if (Math.abs(wheelTarget - wheelPosition) < 0.5 || reducedStoryMotion.matches) {
+    storyRail.scrollLeft = wheelTarget;
+    wheelFrame = 0;
+    return;
+  }
+  storyRail.scrollLeft = wheelPosition;
+  wheelFrame = requestAnimationFrame(advanceWheelMotion);
+}
+storyRail.addEventListener('pointerdown',stopWheelMotion);
+storyRail.addEventListener('keydown',stopWheelMotion);
+storyRail.addEventListener('wheel', event => {
+  if (!event.cancelable || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return stopWheelMotion();
+  const maxLeft = storyRail.scrollWidth - storyRail.clientWidth;
+  if (event.deltaY > 0 ? storyRail.scrollLeft >= maxLeft - 0.5 : storyRail.scrollLeft <= 0.5) return stopWheelMotion();
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? storyRail.clientWidth
+    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+  event.preventDefault();
+  const left = storyRail.scrollLeft;
+  if (!wheelFrame || (wheelTarget - left) * event.deltaY < 0) {
+    wheelPosition = wheelTarget = left;
+  }
+  wheelTarget = Math.max(0, Math.min(maxLeft, wheelTarget + event.deltaY * unit));
+  if (reducedStoryMotion.matches) {
+    stopWheelMotion();
+    storyRail.scrollLeft = wheelTarget;
+  } else if (!wheelFrame) {
+    lastWheelFrame = performance.now();
+    wheelFrame = requestAnimationFrame(advanceWheelMotion);
+  }
+}, {passive:false});
 storyRail.addEventListener('scroll',updateStoryMotion,{passive:true});
 new ResizeObserver(updateStoryMotion).observe(storyRail);
 reducedStoryMotion.addEventListener('change',updateStoryMotion);

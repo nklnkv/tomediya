@@ -22,7 +22,7 @@ if (params.get('format')==='important') {
   reduced.addEventListener('change',syncMotion);
   document.addEventListener('visibilitychange',syncMotion);
   syncMotion();
-} else for (const [template,variant] of Object.entries(selected==='basic'?{basic:'basic'}:layouts)) {
+} else for (const [template,variant] of Object.entries(selected ? {[selected]: layouts[selected] || 'basic'} : layouts)) {
   if (selected && template !== selected) continue;
   gallery.append(eventCard({
     template,webLayout,

@@ -1,3 +1,4 @@
+import {siteArtwork} from './web-template.mjs';
 import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -23,6 +24,7 @@ export async function loadCardLibrary(){
     const key=norm(entry.key);
     if(!entry.deleted&&entry.webFormats?.length){
       const set=JSON.parse(await readFile(join(local,entry.id+'.json'),'utf8'));
+      if (set.web?.site) set.web.site = siteArtwork(set.web.site);
       webTemplates.set(key,{id:entry.id,layouts:set.web});
     }
     if(entry.deleted)templates.delete(key);
@@ -97,7 +99,7 @@ export function applyCardLibrary(events,library){
       webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
       webLayouts[format]=path;
     }
-    return {...event,webLayouts,important,template:template||'',caption:row?.caption||names.join(', '),photo};
+    return {...event,webLayouts,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
   });
   return {cards,files,webFiles};
 }

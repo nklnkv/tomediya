@@ -29,7 +29,20 @@ function artworkFrame(url){
   return frame;
 }
 
-export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, preview = false}) {
+// Panel previews and older event feeds may omit the import metadata.
+async function readFieldColors(url) {
+  const response = await fetch(url);
+  if (!response.ok) return {};
+  const template = document.createElement('template');
+  template.innerHTML = await response.text();
+  const colors = {};
+  for (const field of template.content.querySelectorAll('[data-field]')) {
+    colors[field.dataset.field] = field.style.color;
+  }
+  return colors;
+}
+
+export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, fieldColors, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
   card.dataset.layout = variant;
@@ -80,7 +93,7 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
       card.addEventListener(type, () => card.classList.remove('is-pressed'));
     }
     card.addEventListener('click',e=>{
-      if(e.defaultPrevented || e.target.closest('a') || !window.getSelection().isCollapsed)return;
+      if(e.defaultPrevented || e.target.closest('a,.event-caption,.event-clock') || !window.getSelection().isCollapsed)return;
       if(e.ctrlKey||e.metaKey)window.open(link.href,'_blank','noopener');
       else location.assign(link.href);
     });
@@ -99,7 +112,14 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   card.append(clock, info);
   if(webLayout){
     card.classList.add('imported-site-card');
-    card.append(artworkFrame(webLayout));
+    card.append(artworkFrame(webLayout + '#card-art'));
+    const applyColors = colors => {
+      if (colors.name) heading.style.color = colors.name;
+      if (colors.description && caption) copy.firstElementChild.style.color = colors.description;
+      if (colors.time) clock.style.color = colors.time;
+    };
+    if (fieldColors) applyColors(fieldColors);
+    else void readFieldColors(webLayout).then(applyColors).catch(() => {});
   }
   return card;
 }
