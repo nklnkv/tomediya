@@ -98,7 +98,7 @@ export function Templates({entries,refresh,onChange}:{
         <Dialog.Body><div className="template-form">
           {preview.app.key==='important'?<iframe className="important-layout-preview" title={preview.entry.key+' · Важное мероприятие'}
             src={'/event-cards/?'+new URLSearchParams({format:'important',template:preview.entry.siteLayout||'basic',title:preview.entry.key,...(preview.entry.webFormats?.includes('important')?{imported:preview.entry.key}:{})})}/>:preview.app.key==='site'?<div className="site-layout-frame"><iframe className="site-layout-preview" title={preview.entry.key+' · Блок сайта'}
-            src={'/event-cards/?'+new URLSearchParams({template:preview.entry.siteLayout||'basic',...(preview.entry.webFormats?.includes('site')?{imported:preview.entry.key}:{})})}/></div>:<HtmlPoster expanded title={preview.entry.key+' · '+preview.app.label} size={preview.app.size}
+            src={'/event-cards/?'+new URLSearchParams({title:preview.entry.key,template:preview.entry.siteLayout||'basic',...(preview.entry.webFormats?.includes('site')?{imported:preview.entry.key}:{})})}/></div>:<HtmlPoster expanded title={preview.entry.key+' · '+preview.app.label} size={preview.app.size}
               url={'/api/template-preview?'+new URLSearchParams({key:preview.entry.key,format:preview.app.key})}/>}
           <Text color="secondary">{preview.app.key==='important'?'Иконка · ':''}{preview.app.size.join(' × ')} px</Text>
           {!['site','important'].includes(preview.app.key)&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}

@@ -185,6 +185,16 @@ test('panel writes → preview, export and public website read the same data acr
         const center=(Math.floor(image.info.height/2)*image.info.width+Math.floor(image.info.width/2))*image.info.channels;
         assert.deepEqual([...image.data.subarray(center,center+3)],[18,52,86]);
       }
+      for (const format of ['site','important']) {
+        await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo,format}));
+        const art=page.locator('.catalog-artwork');
+        await art.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached',timeout:5000});
+        const screenshot=sharp(await art.screenshot());
+        const {width,height}=await screenshot.metadata();
+        const pixel=await screenshot.extract({left:Math.floor(width/2),top:Math.floor(height/2),width:1,height:1}).removeAlpha().raw().toBuffer();
+        assert.deepEqual([...pixel],[18,52,86]);
+        if (format==='site') assert.equal(await page.locator('.event-title').textContent(),solo);
+      }
     }finally{await viewer.close();}
     await assert.rejects(json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision}));
     assert.ok((await json(panel,'/api/templates')).find(t=>t.key===solo).applications.some(f=>f.key==='post'));

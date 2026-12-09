@@ -80,7 +80,7 @@ http.createServer(async(req,res)=>{
       const file=path==='/MartianGrotesk.ttf'?'../assets/poster-templates/MartianGrotesk.ttf':
         '../public'+(path==='/event-cards/'?path+'index.html':path);
       const bytes=await readFile(new URL(file,import.meta.url));
-      if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'");
+      if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'");
       res.writeHead(200,{'Content-Type':types[extname(file)]||({'.png':'image/png','.ttf':'font/ttf'})[extname(file)]});
       return res.end(bytes);
     }

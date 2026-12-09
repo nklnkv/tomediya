@@ -19,13 +19,14 @@ function element(tag, className, text) {
   return node;
 }
 
-function artworkFrame(url){
+function artworkFrame(url, artworkHtml){
   const frame=element('iframe','catalog-artwork');
   frame.setAttribute('sandbox','');
   frame.setAttribute('aria-hidden','true');
   frame.tabIndex=-1;
   frame.loading='lazy';
-  frame.src=url;
+  if (artworkHtml) frame.srcdoc=artworkHtml;
+  else frame.src=url;
   return frame;
 }
 
@@ -42,7 +43,7 @@ async function readFieldColors(url) {
   return colors;
 }
 
-export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, fieldColors, preview = false}) {
+export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, artworkHtml, fieldColors, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
   card.dataset.layout = variant;
@@ -112,7 +113,7 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   card.append(clock, info);
   if(webLayout){
     card.classList.add('imported-site-card');
-    card.append(artworkFrame(webLayout + '#card-art'));
+    card.append(artworkFrame(webLayout + '#card-art', artworkHtml));
     const applyColors = colors => {
       if (colors.name) heading.style.color = colors.name;
       if (colors.description && caption) copy.firstElementChild.style.color = colors.description;
@@ -151,7 +152,7 @@ export function roundedShape(offsets,inset,radius,width,height) {
   return path+' Z';
 }
 
-export function importantCard({template,title,dateLabel,dateKey,photoUrl,href,webLayout,colorIndex=1}) {
+export function importantCard({template,title,dateLabel,dateKey,photoUrl,href,webLayout,artworkHtml,colorIndex=1}) {
   const link = element(href?'a':'div','story-link');
   if (href) link.href = href;
   const date = element('time','story-date',dateLabel);
@@ -181,7 +182,7 @@ export function importantCard({template,title,dateLabel,dateKey,photoUrl,href,we
     photo.onerror = () => photo.remove();
     art.append(photo);
   }
-  if(webLayout)art.replaceChildren(artworkFrame(webLayout));
+  if(webLayout)art.replaceChildren(artworkFrame(webLayout,artworkHtml));
   icon.append(gap,art);
   face.append(date,icon,element('span','story-title',title));
   link.append(face);
