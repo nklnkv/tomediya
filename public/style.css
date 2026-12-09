@@ -188,8 +188,8 @@ body:has(#booking[open]) { overflow:hidden }
 }
 @media (min-width:720px) {
   #booking { --booking-inset:clamp(24px,5.556vw,80px); border-radius:16px }
-  .booking-bar { height:64px; justify-content:center; padding:0 64px; gap:clamp(12px,2.57vw,37px); font-size:16px; line-height:1 }
-  #booking-title { text-align:center }
+  .booking-bar { min-height:64px; justify-content:flex-start; padding:20px 68px 20px 20px; gap:16px; font-size:16px; line-height:1 }
+  #booking-title { text-align:left }
   .booking-name { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
   .booking-date { flex:none; font-weight:700 }
   .booking-bar button { right:8px; width:48px; height:48px; background-size:24px }
