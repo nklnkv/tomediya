@@ -140,7 +140,7 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
   .shortcuts::before { inset-block:0; border-radius:4px }
 }
 body:has(#booking[open]) { overflow:hidden }
-#booking { width:min(100%,412px); height:min(90dvh,800px); max-width:100%; max-height:100dvh; padding:0; border:0; border-radius:8px; background:var(--text); color:var(--bg) }
+#booking { position:fixed; inset:0; margin:0; width:100%; height:100vh; height:100dvh; max-width:none; max-height:none; padding:0; border:0; border-radius:0; background:var(--text); color:var(--bg) }
 #booking[open] { display:flex; flex-direction:column }
 #booking::backdrop { background:rgb(0 0 0 / 70%) }
 .booking-bar { display:flex; align-items:center; justify-content:space-between; padding-left:16px; font-weight:700 }
@@ -149,4 +149,4 @@ body:has(#booking[open]) { overflow:hidden }
 .ticket-widget iframe { display:block; max-width:100%; border:0 }
 .booking-fallback { position:absolute; inset:0; padding:16px; text-align:center; font-size:14px; background:var(--text) }
 .booking-fallback a { color:inherit }
-@media (max-width:480px) { #booking { width:100%; height:100dvh; border-radius:0 } }
+#booking-title { margin:0; font:inherit; outline:none }

@@ -53,7 +53,7 @@ function loadWidget() {
 let active;
 function createBooking(showId) {
   const template = document.createElement('template');
-  template.innerHTML = `<dialog id="booking" aria-label="Покупка билетов"><div class="booking-bar"><span>Покупка билетов</span><button type="button" autofocus aria-label="Закрыть окно покупки">×</button></div>
+  template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus>Покупка билетов</h2><button type="button" aria-label="Закрыть окно покупки">×</button></div>
 <div class="booking-body"><div id="ticket-widget"></div>
 <div class="booking-fallback"><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a></div></div></dialog>`;
   const dialog = template.content.firstElementChild;
