@@ -4,7 +4,7 @@ import {join} from 'node:path';
 import {randomUUID} from 'node:crypto';
 import {GoogleAuth} from 'google-auth-library';
 import sharp from 'sharp';
-import {loadCurrentEvents} from '../qtickets.mjs';
+import {loadCurrentEvents, stagingQticketsRead, readStagingQtickets} from '../qtickets.mjs';
 import {normalizeName} from './model.mjs';
 
 import {sheetId} from '../sheet-values.mjs';
@@ -31,6 +31,10 @@ export async function readJSON(name,fallback){
 }
 export const loadSheet=async()=>readSchedule();
 export async function qt(path,body,method=body?'POST':'GET'){
+  if(stagingQticketsRead){
+    if(method!=='GET'||body)throw Error('На тестовом стенде Qtickets подключён только для чтения.');
+    return readStagingQtickets('/api/rest/v1/'+path);
+  }
   if(!process.env.QTICKETS_TOKEN)throw Error('В .env отсутствует QTICKETS_TOKEN.');
   const res=await fetch('https://qtickets.ru/api/rest/v1/'+path,{
     method,headers:{Authorization:'Bearer '+process.env.QTICKETS_TOKEN,'Content-Type':'application/json',Accept:'application/json'},

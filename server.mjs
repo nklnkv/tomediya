@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { normalize, createCache } from './lib.mjs';
-import { loadCurrentEvents } from './qtickets.mjs';
+import { loadCurrentEvents, stagingQticketsRead, readStagingQtickets } from './qtickets.mjs';
 import {applyCardLibrary,loadCardLibrary} from './site-card-library.mjs';
 import {startAt} from './publisher/model.mjs';
 import {readSchedule,scheduleFile} from './publisher/schedule-db.mjs';
@@ -54,6 +54,7 @@ async function preparePhotos(cards, files) {
   preparedPhotos = next;
 }
 function api(path) {
+  if (stagingQticketsRead) return readStagingQtickets('/api/rest/v1/' + path);
   return new Promise((resolve, reject) => {
     const req = https.get(`https://qtickets.ru/api/rest/v1/${path}`, {
       headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' }, timeout: 15000
@@ -72,21 +73,23 @@ function api(path) {
   });
 }
 const previewSchedule = process.env.STAGING_SCHEDULE_PREVIEW === '1';
-function stagingEvents() {
-  const events = [];
+function stagingEvents(remote) {
+  const events = new Map(remote.map(event => [event.id, {...event, url:null}]));
   for (const row of readSchedule().rows) {
     let start;
     try { start = startAt(row); } catch { continue; }
-    if (start < Date.now()) continue;
-    events.push({ id: (row.eventId || row.row) + '-' + (row.showId || row.row),
+    const id = row.eventId && row.showId ? row.eventId + '-' + row.showId : '0-' + row.row;
+    if (start < Date.now()) { events.delete(id); continue; }
+    const published = events.get(id);
+    events.set(id, {id,
       title: row.name, description: row.description, start: new Date(start).toISOString(),
-      venue: row.venue, address: row.address, poster: null, price: null, currency: 'RUB', url: null });
+      venue: row.venue, address: row.address, poster: published?.poster ?? null, price: published?.price ?? null, currency: published?.currency || 'RUB', url: null });
   }
-  return events.sort((left, right) => left.start.localeCompare(right.start));
+  return [...events.values()].sort((left, right) => left.start.localeCompare(right.start));
 }
 async function sync() {
-  if (previewSchedule) return updateCards(stagingEvents(), await readLibraryVersion());
-  if (!token) throw new Error('Не настроен токен QTickets');
+  if (previewSchedule && !stagingQticketsRead) return updateCards([], await readLibraryVersion());
+  if (!token && !stagingQticketsRead) throw new Error('Не настроен токен QTickets');
   const events=normalize(await loadCurrentEvents(api));
   await localRefresh;
   const version=await readLibraryVersion();
@@ -94,12 +97,13 @@ async function sync() {
 }
 async function updateCards(events,version) {
   const library=await loadCardLibrary().catch(()=>null);
+  const visibleEvents = previewSchedule ? stagingEvents(events) : events;
   let decorated;
   try {
-    decorated=applyCardLibrary(events,library||cardLibrary);
+    decorated=applyCardLibrary(visibleEvents,library||cardLibrary);
     if(library){cardLibrary=library;libraryVersion=version;}
   } catch {
-    decorated=applyCardLibrary(events,cardLibrary);
+    decorated=applyCardLibrary(visibleEvents,cardLibrary);
   }
   await preparePhotos(decorated.cards,decorated.files);
   photoFiles=decorated.files;
@@ -124,7 +128,7 @@ async function refreshEvents() {
 async function getEvents() {
   if(cache && !pending){
     localRefresh ??= readLibraryVersion().then(version=>{
-      if(version!==libraryVersion)return updateCards(previewSchedule ? stagingEvents() : sourceEvents,version);
+      if(version!==libraryVersion)return updateCards(sourceEvents,version);
     }).catch(()=>{}).finally(()=>{localRefresh=null;});
     await localRefresh;
   }
@@ -137,8 +141,9 @@ const seatmapCache = createCache(30000, 10000);
 function loadSeatmap(eventId, showId) {
   return seatmapCache(`${eventId}-${showId}`, async () => {
     const partnersToken = process.env.QTICKETS_PARTNERS_TOKEN;
-    if (!partnersToken) throw new Error('Missing partner token');
+    if (!partnersToken && !stagingQticketsRead) throw new Error('Missing partner token');
     const [map, offers] = await Promise.all(['seatmap','offers'].map(async method => {
+      if (stagingQticketsRead) return readStagingQtickets(`/api/partners/v1/events/${method}/${eventId}/${showId}`);
       const response = await fetch(`https://qtickets.ru/api/partners/v1/events/${method}/${eventId}/${showId}`, { headers: { Authorization: `Bearer ${partnersToken}` }, signal: AbortSignal.timeout(15000) });
       if (!response.ok) throw new Error('Partner API unavailable');
       const data = await response.json();

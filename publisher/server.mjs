@@ -1,3 +1,4 @@
+import {stagingQticketsRead} from '../qtickets.mjs';
 import {webDocument,webPolicy} from '../web-template.mjs';
 import http from 'node:http';
 import {openAccess} from './access.mjs';
@@ -171,6 +172,10 @@ http.createServer(async(req,res)=>{
         const target=String(input.row??input.id??input.key??'').slice(0,100);
         access.log(member.name,path,target,'started');
         res.once('finish',()=>access.log(member.name,path,target,res.statusCode));
+      }
+      if(stagingQticketsRead && (['/api/publish','/api/publish-session','/api/publish-cover','/api/update-event-field'].includes(path) ||
+          (path==='/api/delete-session' && input.showId!==undefined))){
+        return json(403,{error:'На стенде доступно только чтение из Qtickets.'});
       }
       if(path==='/api/week-assets'){
         const {bytes,filename}=await weekAssets(input.week,(await loadSheet()).rows);

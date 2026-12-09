@@ -1,0 +1,85 @@
+#!/usr/bin/env bash
+set -euo pipefail
+die(){ echo "Остановка: $*" >&2; exit 1; }
+[[ $EUID == 0 ]] || die 'запустите от root на VPS.'
+here=$(cd "$(dirname "$0")" && pwd)
+sha=${1:?Укажите SHA архива}
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || die 'некорректный SHA.'
+dir=/etc/tomediya-staging
+source "$dir/release.conf"
+umask 077
+tmp=$(mktemp -d)
+changed=0
+stage=(docker compose --env-file /dev/null -p tomediya-staging -f "$dir/compose.yaml")
+finish(){
+  rc=$?
+  trap - EXIT
+  set +e
+  if (( rc && changed )); then
+    echo 'Возврат предыдущей конфигурации стенда.' >&2
+    if [[ ! -e $tmp/old-reader ]]; then "${stage[@]}" rm -s -f qtickets-read; fi
+    cp -p "$tmp/compose.yaml" "$dir/compose.yaml"
+    for pair in 'old-reader qtickets-read.mjs' 'old-keys qtickets.json'; do
+      read -r backup target <<< "$pair"
+      if [[ -f $tmp/$backup ]]; then cp -p "$tmp/$backup" "$dir/$target"; else rm -f "$dir/$target"; fi
+    done
+    "${stage[@]}" up -d --force-recreate --no-build --wait --wait-timeout 120
+  fi
+  rm -rf "$tmp"
+  exit "$rc"
+}
+trap finish EXIT
+prod=$(docker ps -q --filter label=com.docker.compose.project=tomediya --filter label=com.docker.compose.service=website)
+[[ -n $prod && $prod != *$'\n'* ]] || die 'не удаётся определить рабочую афишу.'
+# Only the reader mounts the two credentials; do not dump container environments.
+docker exec "$prod" node -e '
+const {QTICKETS_TOKEN:rest, QTICKETS_PARTNERS_TOKEN:partners}=process.env;
+if (!rest) process.exit(1);
+process.stdout.write(JSON.stringify({rest,partners}));' >"$tmp/keys" || die 'на рабочей афише отсутствует ключ Qtickets.'
+/usr/local/sbin/tomediya-staging-release staging-vps "$sha"
+exec 9>"$SOURCE_REPO/staging-release.lock"
+flock -x 9
+export STAGING_HOST STAGING_SHA
+STAGING_SHA=$(cat "$SOURCE_REPO/staging-current")
+[[ $STAGING_SHA == "$sha" ]] || die 'стенд обновлён другой выкладкой.'
+cp -p "$dir/compose.yaml" "$tmp/compose.yaml"
+for pair in 'qtickets-read.mjs old-reader' 'qtickets.json old-keys'; do
+  read -r target backup <<< "$pair"
+  if [[ -f $dir/$target ]]; then cp -p "$dir/$target" "$tmp/$backup"; fi
+done
+python3 - "$dir/compose.yaml" "$tmp/new.yaml" <<'PY'
+from pathlib import Path
+import sys
+text=Path(sys.argv[1]).read_text()
+if '  qtickets-read:\n' not in text:
+    for marker in ('      STAGING_SCHEDULE_PREVIEW: "1"', '      PUBLISHER_HOST: 0.0.0.0'):
+        if text.count(marker)!=1: raise SystemExit('Проверьте конфигурацию стенда: '+marker)
+        text=text.replace(marker,marker+'\n      STAGING_QTICKETS_READ: "1"')
+    if text.count('services:\n')!=1: raise SystemExit('Неизвестная структура Compose')
+    text=text.replace('services:\n','''services:
+  qtickets-read:
+    image: node:24-bookworm-slim
+    command: ["node", "/reader.mjs"]
+    restart: unless-stopped
+    networks: [isolated, ingress]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    volumes:
+      - /etc/tomediya-staging/qtickets-read.mjs:/reader.mjs:ro
+      - /etc/tomediya-staging/qtickets.json:/run/secrets/qtickets.json:ro
+''')
+Path(sys.argv[2]).write_text(text)
+PY
+changed=1
+install -m 0600 "$tmp/keys" "$dir/qtickets.json"
+install -m 0644 "$here/qtickets-read.mjs" "$dir/qtickets-read.mjs"
+install -m 0644 "$tmp/new.yaml" "$dir/compose.yaml"
+"${stage[@]}" config --quiet
+"${stage[@]}" up -d --force-recreate --no-deps qtickets-read
+"${stage[@]}" up -d --no-deps --no-build --wait --wait-timeout 150 website publisher
+"${stage[@]}" exec -T publisher node --input-type=module -e '
+import {current} from "./publisher/sources.mjs";
+if(process.env.STAGING_QTICKETS_READ!=="1")throw Error("Режим чтения отключён");
+const events=await current();
+console.log("Qtickets: событий с будущими сеансами —",events.length);'

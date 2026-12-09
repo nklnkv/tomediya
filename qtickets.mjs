@@ -36,3 +36,13 @@ export async function loadCurrentEvents(api, now = Date.now(), editorial = false
   }
   return events;
 }
+
+export const stagingQticketsRead = process.env.STAGING_QTICKETS_READ === '1';
+
+export async function readStagingQtickets(path) {
+  const response = await fetch('http://qtickets-read:8080' + path, {
+    redirect:'error', signal:AbortSignal.timeout(25000)
+  });
+  if (!response.ok) throw Error('Чтение Qtickets: HTTP ' + response.status);
+  return response.json();
+}
