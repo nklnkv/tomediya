@@ -48,9 +48,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item .event-card { height:min(calc(56cqw + 17.92px),210px) }
 @media (prefers-reduced-motion:no-preference) {
   :is(.event-list-item,.story-link).at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
-  .story-link.at-scroll-edge > .story-face { translate:0 0 var(--wheel-depth); rotate:var(--story-axis) var(--wheel-tilt) }
-  .story-face { transition:transform 140ms ease-out }
-  .story-link:active > .story-face { transform:translateY(2px) scale(.99); transition-duration:65ms }
+  .story-link.at-scroll-edge > .story-face { translate:0 0 var(--wheel-depth); rotate:y var(--wheel-tilt) }
   .at-scroll-edge > .event-face { translate:0 0 var(--wheel-depth,0px); rotate:x var(--wheel-tilt,0deg) }
 }
 .btn-accent { background:var(--yellow); color:var(--bg); border-radius:4px; text-decoration:none; padding:12px 9px }

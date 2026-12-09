@@ -47,28 +47,23 @@ function queueVisibilityUpdate() {
     let nearestRow, nearestDistance = Infinity;
     // Measure before writing styles; cards in the same grid row share a top.
     const cards = Array.from(list.children, item => ({item, bounds:item.getBoundingClientRect()}));
-    const railBounds = storyRail.getBoundingClientRect();
-    const stories = Array.from(storyRail.children, item => ({item, bounds:item.getBoundingClientRect(), story:true}));
     let above = -Infinity, below = Infinity;
     for (const {bounds} of cards) {
       if (!bounds.height) continue;
       if (bounds.bottom <= top) above = Math.max(above, bounds.top);
       if (bounds.top >= bottom) below = Math.min(below, bounds.top);
     }
-    for (const {item, bounds, story} of [...cards,...stories]) {
+    for (const {item, bounds} of cards) {
       if (!bounds.height) continue;
       const visibleHeight = Math.max(0, Math.min(bounds.bottom, bottom) - Math.max(bounds.top, top));
-      const vertical = Math.min(1, visibleHeight / bounds.height);
-      const horizontal = story ? Math.max(0, Math.min(1,(Math.min(bounds.right,railBounds.right)-Math.max(bounds.left,railBounds.left))/bounds.width)) : 1;
-      const sideways = horizontal < vertical;
-      const visible = Math.min(vertical,horizontal);
+      const visible = Math.min(1, visibleHeight / bounds.height);
       const halfHeight = bounds.height / 2;
       const distance = Math.abs(midpoint - bounds.top - halfHeight);
-      if (!story && visibleHeight > 0 && distance < nearestDistance) {
+      if (visibleHeight > 0 && distance < nearestDistance) {
         nearestDistance = distance;
         nearestRow = item;
       }
-      const nextToEnter = story || bounds.top === above || bounds.top === below;
+      const nextToEnter = bounds.top === above || bounds.top === below;
       if ((visible === 0 && !nextToEnter) || visible === 1) {
         if (item.classList.contains('at-scroll-edge')) {
           item.classList.remove('at-scroll-edge');
@@ -79,13 +74,10 @@ function queueVisibilityUpdate() {
       item.classList.add('at-scroll-edge');
       const eased = visible * visible * (3 - 2 * visible);
       item.style.opacity = String(0.1 + 0.9 * eased);
-      const angle = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
-      const tilt = sideways ? Math.sign(bounds.left+bounds.width/2-centerX)*maxAngle*(1-eased) : angle;
+      const tilt = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
       // Recede along the drum and keep even the nearer edge behind its front plane.
-      const radius = sideways ? railBounds.width / (2*maxAngle) : wheelRadius;
-      const depth = Math.max(radius * (1 - Math.cos(tilt)), (sideways ? bounds.width/2 : halfHeight) * Math.abs(Math.sin(tilt)));
+      const depth = Math.max(wheelRadius * (1 - Math.cos(tilt)), halfHeight * Math.abs(Math.sin(tilt)));
       item.style.setProperty('--wheel-tilt', tilt + 'rad');
-      if (story) item.style.setProperty('--story-axis',sideways?'y':'x');
       item.style.setProperty('--wheel-depth', -depth + 'px');
       // All columns use the same vanishing point in viewport coordinates.
       item.style.setProperty('--wheel-eye', (centerX - bounds.left) + 'px ' + (midpoint - bounds.top) + 'px');
@@ -101,7 +93,6 @@ function queueVisibilityUpdate() {
 }
 window.addEventListener('scroll',queueVisibilityUpdate,{passive:true});
 window.addEventListener('resize',queueVisibilityUpdate);
-storyRail.addEventListener('scroll',queueVisibilityUpdate,{passive:true});
 const layoutObserver = new ResizeObserver(queueVisibilityUpdate);
 for (const node of [header,calendarBar,list,storyRail]) layoutObserver.observe(node);
 function el(tag, cls, text) {
@@ -241,27 +232,41 @@ function renderImportantEvents(upcoming) {
       dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     fragment.append(link);
   }
-  storyObserver.disconnect();
   rail.replaceChildren(fragment);
-  for (const link of rail.children) storyObserver.observe(link);
   get('important-section').hidden = !seen.size;
+  updateStoryMotion();
 }
 const reducedStoryMotion = matchMedia('(prefers-reduced-motion: reduce)');
-function syncStoryMotion(link) {
-  const play = link.classList.contains('in-view') && !document.hidden && !reducedStoryMotion.matches;
-  for (const animation of link.querySelector('.story-icon').getAnimations({subtree:true})) {
-    if (play) animation.play(); else animation.pause();
+function updateStoryMotion() {
+  const rail = storyRail.getBoundingClientRect();
+  const maxAngle = Math.PI / 10;
+  const scrollTime = reducedStoryMotion.matches ? 0 : Math.abs(storyRail.scrollLeft) * 20;
+  for (const item of storyRail.children) {
+    for (const animation of item.querySelector('.story-icon').getAnimations({subtree:true})) {
+      animation.currentTime = scrollTime;
+    }
+    const bounds = item.getBoundingClientRect();
+    const overlap = Math.min(bounds.right,rail.right) - Math.max(bounds.left,rail.left);
+    if (!bounds.width || overlap >= bounds.width || reducedStoryMotion.matches) {
+      item.classList.remove('at-scroll-edge');
+      item.style.removeProperty('opacity');
+      continue;
+    }
+    const visible = Math.max(0,overlap / bounds.width);
+    const eased = visible * visible * (3 - 2 * visible);
+    const center = rail.left + rail.width / 2 - bounds.left;
+    const tilt = Math.sign(bounds.width / 2 - center) * maxAngle * (1 - eased);
+    const depth = Math.max(rail.width / (2 * maxAngle) * (1 - Math.cos(tilt)), bounds.width / 2 * Math.abs(Math.sin(tilt)));
+    item.classList.add('at-scroll-edge');
+    item.style.opacity = String(0.1 + 0.9 * eased);
+    item.style.setProperty('--wheel-tilt', tilt + 'rad');
+    item.style.setProperty('--wheel-depth', -depth + 'px');
+    item.style.setProperty('--wheel-eye', center + 'px 50%');
   }
 }
-const storyObserver = new IntersectionObserver(entries=>{
-  for (const {target,isIntersecting} of entries) {
-    target.classList.toggle('in-view',isIntersecting);
-    syncStoryMotion(target);
-  }
-});
-function syncVisibleStories() { for (const link of storyRail.children) syncStoryMotion(link); }
-reducedStoryMotion.addEventListener('change',syncVisibleStories);
-document.addEventListener('visibilitychange',syncVisibleStories);
+storyRail.addEventListener('scroll',updateStoryMotion,{passive:true});
+new ResizeObserver(updateStoryMotion).observe(storyRail);
+reducedStoryMotion.addEventListener('change',updateStoryMotion);
 function render() {
   groups = new Map();
   for (const event of events) {
