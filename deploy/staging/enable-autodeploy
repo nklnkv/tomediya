@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+[[ $EUID == 0 ]] || { echo 'Запустите от root на VPS.' >&2; exit 1; }
+here=$(cd "$(dirname "$0")" && pwd)
+sha=${1:?Укажите SHA загруженного архива}
+[[ $sha =~ ^[0-9a-f]{40}$ ]]
+command -v systemctl >/dev/null
+test -x /usr/local/sbin/tomediya-staging-release
+test -s /etc/tomediya-staging/release.conf
+# Apply and verify Qtickets once, including when its previous setup was interrupted.
+bash "$here/connect-qtickets" "$sha"
+install -m 0755 "$here/follow-branch" /usr/local/sbin/tomediya-staging-follow
+install -m 0644 "$here"/tomediya-staging-follow.{service,timer} /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now tomediya-staging-follow.timer
+systemctl start tomediya-staging-follow.service
+systemctl is-active --quiet tomediya-staging-follow.timer
+echo 'Автодеплой включён: VPS следит за staging-vps.'

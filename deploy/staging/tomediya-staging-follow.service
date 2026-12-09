@@ -1,0 +1,10 @@
+[Unit]
+Description=Deploy the latest tomediya staging-vps commit
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=/usr/local/sbin/tomediya-staging-follow
+TimeoutStartSec=45min

@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Called by the staging timer. The release command serializes deployments and
+# rechecks that origin still points to this exact commit before building it.
+set -euo pipefail
+source /etc/tomediya-staging/release.conf
+repo=(git --git-dir="${SOURCE_REPO:?}")
+ref=refs/heads/staging-vps
+remote=$("${repo[@]}" ls-remote --exit-code origin "$ref")
+read -r sha name <<< "$remote"
+[[ $sha =~ ^[0-9a-f]{40}$ && $name == "$ref" ]]
+if [[ -f $SOURCE_REPO/staging-current && $(cat "$SOURCE_REPO/staging-current") == "$sha" ]]; then
+  exit 0
+fi
+# A failing build should not hammer the VPS every minute. Retry on the next
+# push, or immediately when the administrator removes the failed SHA file.
+failed="$SOURCE_REPO/staging-auto-failed"
+if [[ -f $failed && $(cat "$failed") == "$sha" ]]; then exit 0; fi
+if /usr/local/sbin/tomediya-staging-release staging-vps "$sha"; then
+  rm -f "$failed"
+else
+  printf '%s\n' "$sha" > "$failed.tmp"
+  mv "$failed.tmp" "$failed"
+  exit 1
+fi

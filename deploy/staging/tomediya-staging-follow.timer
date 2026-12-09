@@ -1,0 +1,11 @@
+[Unit]
+Description=Check tomediya staging-vps for updates
+
+[Timer]
+OnActiveSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=5s
+Unit=tomediya-staging-follow.service
+
+[Install]
+WantedBy=timers.target
