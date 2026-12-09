@@ -87,15 +87,14 @@ article.event-card { border-radius:8px }
 /* At 100% smoothing each corner spans twice the nominal radius.
    The two mirrored cubics meet on the diagonal and flatten into the edges. */
 @supports (clip-path:shape(from 0 0, hline by 1px, close)) {
-  article.event-card, #banner, #booking { --corner:8px }
+  article.event-card, #banner { --corner:8px }
   .event-card[data-layout=night]::before { --corner:max(0px,calc(8px - var(--unit) * 4)) }
   .event-buy { --corner:calc(var(--unit) * 4) }
   .buy-tickets, .btn-accent, .date, #dates { --corner:4px }
   .shortcuts { --corner:5px }
   @media (min-width:1200px) { .shortcuts { --corner:4px } }
-  @media (max-width:480px) { #booking { --corner:0px } }
 
-  :is(article.event-card,#banner,#booking,.ticket-button,.btn-accent,.date),
+  :is(article.event-card,#banner,.ticket-button,.btn-accent,.date),
   .event-card[data-layout=night]::before, #dates, .shortcuts, #dates::before, .shortcuts::before {
     --reach:calc(2 * var(--corner));
     --a:calc(.942809 * var(--corner));
@@ -115,7 +114,7 @@ article.event-card { border-radius:8px }
             vline to calc(100% - var(--reach)), var(--br), hline to var(--reach), var(--bl),
             vline to var(--reach), var(--tl), close;
   }
-  :is(article.event-card,#banner,#booking,.ticket-button,.btn-accent,.date),
+  :is(article.event-card,#banner,.ticket-button,.btn-accent,.date),
   .event-card[data-layout=night]::before {
     border-radius:0;
     clip-path:shape(var(--outer));
