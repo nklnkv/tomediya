@@ -159,8 +159,9 @@ test('panel writes → preview, export and public website read the same data acr
         return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob);});
       });
       flowArchive=await page.evaluate(async()=>{
-        const css={display:'flex',width:'100%',height:'100%',gap:'12px','align-items':'flex-end'};
+        const css={position:'relative',display:'flex',width:'100%',height:'100%',gap:'12px','align-items':'flex-end'};
         const flow={role:'group',css,children:[
+          {role:'group',css:{position:'absolute',top:'4px',right:'4px',bottom:'4px',left:'4px'}},
           {role:'name',text:'Заголовок',css:{flex:'1 1 0%','min-width':'0','overflow-wrap':'anywhere'}},
           {role:'button',css:{display:'flex',background:'#ff3366',padding:'8px','flex-shrink':'0'},
             children:[{role:'text',text:'Купить билет',css:{}}]}
@@ -227,11 +228,6 @@ test('panel writes → preview, export and public website read the same data acr
           assert.ok(titleBox.width>0 && titleBox.height>0 && titleBox.x+titleBox.width<=buttonBox.x);
         }
       }
-      const podkaty={...bundle,archive:await readFile(join(project,'publisher/staging/podkaty.zip'),'base64')};
-      const statePlan=await json(panel,'/api/template-manage',podkaty);
-      await json(panel,'/api/template-manage',{...podkaty,apply:true,revision:statePlan.revision});
-      await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo}));
-      const buy=page.locator('.site-flow .event-buy');
       for(const width of [375,820]){
         await page.setViewportSize({width,height:700});
         const margins=await page.locator('.site-flow').evaluate(flow=>{
@@ -241,6 +237,14 @@ test('panel writes → preview, export and public website read the same data acr
         });
         assert.ok(margins.every(value=>Math.abs(value-4)<0.05),'Figma STRETCH must preserve all four background insets');
       }
+      const podkaty={...bundle,archive:await readFile(join(project,'publisher/staging/podkaty.zip'),'base64')};
+      const statePlan=await json(panel,'/api/template-manage',podkaty);
+      await json(panel,'/api/template-manage',{...podkaty,apply:true,revision:statePlan.revision});
+      await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo}));
+      const buy=page.locator('.site-flow .event-buy');
+      const stroke=page.locator('.site-flow > [aria-hidden=true]').last();
+      assert.match(await stroke.evaluate(el=>getComputedStyle(el).boxShadow),/rgb\(255, 73, 128\).*inset/);
+      assert.equal(await stroke.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
       const visibleState=()=>buy.locator('[data-button-state]:visible').getAttribute('data-button-state');
       await page.mouse.move(0,0);
       assert.equal(await visibleState(),'default');

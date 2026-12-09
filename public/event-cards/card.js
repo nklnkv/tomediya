@@ -73,6 +73,10 @@ function renderSiteFlow(root,card,fields) {
       el.style.setProperty(key,value);
     }
     if (el.dataset.buttonState) el.style.setProperty("--button-display",el.style.display);
+    if(role==='stroke'){
+      el.style.pointerEvents='none';
+      el.setAttribute('aria-hidden','true');
+    }
     const radius=Number(node.dataset.outline);
     if (radius>0 && radius<=32) {
       const defs=document.createElementNS('http://www.w3.org/2000/svg','svg');

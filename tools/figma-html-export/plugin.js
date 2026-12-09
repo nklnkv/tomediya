@@ -109,7 +109,7 @@ async function exportFlow(frame, site) {
   if (site) collectButtons(frame);
   if (site && (buttons.length !== 1 || !("children" in buttons[0]))) throw Error("\u0412 site \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0432\u0438\u0434\u0438\u043C\u044B\u0439 \u0444\u0440\u0435\u0439\u043C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441 \u0438\u043C\u0435\u043D\u0435\u043C button.");
   async function visit(n, parent, inButton) {
-    var _a, _b, _c;
+    var _a, _b, _c, _d;
     const css = { "box-sizing": "border-box", "min-width": "0", "min-height": "0" };
     const role = site && buttons.includes(n) ? "button" : isField(n) ? name(n) : "group";
     const flex = ["HORIZONTAL", "VERTICAL"].includes(n.layoutMode);
@@ -165,7 +165,10 @@ async function exportFlow(frame, site) {
     const tiled = (pattern == null ? void 0 : pattern.type) === "PATTERN" && paints.length === (solidBase ? 2 : 1);
     const simplePaint = !paints.length || paints.length === 1 && solidBase || tiled;
     const geometry = ["FRAME", "INSTANCE", "COMPONENT", "GROUP", "RECTANGLE"].includes(n.type);
-    const supported = geometry && simplePaint && !(n.effects || []).some((e) => e.visible !== false) && !(Array.isArray(n.strokes) && n.strokes.some((p) => p.visible !== false)) && !n.isMask && !visible(n).some((c) => c.isMask) && Math.abs(n.rotation || 0) < 1e-3;
+    const strokes = Array.isArray(n.strokes) ? n.strokes.filter((p) => p.visible !== false) : [];
+    const weight = n.strokeWeight;
+    const solidStroke = geometry && strokes.length === 1 && strokes[0].type === "SOLID" && Number.isFinite(weight) && weight > 0 && !((_c = n.dashPattern) == null ? void 0 : _c.length) && ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"].every((key) => n[key] === void 0 || n[key] === weight);
+    const supported = geometry && simplePaint && !(n.effects || []).some((e) => e.visible !== false) && (!strokes.length || solidStroke) && !n.isMask && !visible(n).some((c) => c.isMask) && Math.abs(n.rotation || 0) < 1e-3;
     if (parent && (photoLayer(n) || !dynamic(n) && !inButton && !supported)) {
       const photo = photoLayer(n);
       const bytes2 = await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: site ? 2 : 1 } });
@@ -205,6 +208,26 @@ async function exportFlow(frame, site) {
       } else if (paints.length && !css.background) throw Error("\u0412\u044B\u043D\u0435\u0441\u0438\u0442\u0435 \u0437\u0430\u043B\u0438\u0432\u043A\u0443 \xAB" + n.name + "\xBB \u0432 \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u044B\u0439 \u0434\u0435\u043A\u043E\u0440\u0430\u0442\u0438\u0432\u043D\u044B\u0439 \u0441\u043B\u043E\u0439.");
       if (n.clipsContent) css.overflow = "hidden";
       const children = await Promise.all(visible(n).map((c) => visit(c, n, inButton || isButton(n))));
+      if (solidStroke) {
+        delete css.border;
+        const outside = n.strokeAlign === "OUTSIDE" ? weight : n.strokeAlign === "CENTER" ? weight / 2 : 0;
+        const inside = weight - outside;
+        const ink = color(strokes[0]);
+        if (outside) {
+          const shadow = "0 0 0 " + px(outside) + " " + ink;
+          css["box-shadow"] = css["box-shadow"] ? shadow + ", " + css["box-shadow"] : shadow;
+        }
+        if (inside) children.push({ role: "stroke", css: {
+          position: "absolute",
+          top: "0",
+          left: "0",
+          width: "100%",
+          height: "100%",
+          "border-radius": "inherit",
+          "pointer-events": "none",
+          "box-shadow": "inset 0 0 0 " + px(inside) + " " + ink
+        } });
+      }
       if (flex && n.itemSpacing < 0) {
         const flow = children.filter((c) => c.css.position !== "absolute");
         for (const child of flow.slice(1)) child.css[n.layoutMode === "HORIZONTAL" ? "margin-left" : "margin-top"] = px(n.itemSpacing);
@@ -213,7 +236,7 @@ async function exportFlow(frame, site) {
       if (role === "button" && n.type === "INSTANCE") {
         const main = await n.getMainComponentAsync();
         if (!main) throw Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043A\u043E\u043C\u043F\u043E\u043D\u0435\u043D\u0442 \xAB" + n.name + "\xBB.");
-        if (((_c = main.parent) == null ? void 0 : _c.type) === "COMPONENT_SET") {
+        if (((_d = main.parent) == null ? void 0 : _d.type) === "COMPONENT_SET") {
           const states = ["default", "hover", "pressed"];
           const props = main.variantProperties || {};
           const axis = Object.keys(props).find((k) => states.includes(String(props[k]).toLowerCase()));

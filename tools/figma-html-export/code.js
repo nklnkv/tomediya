@@ -122,8 +122,14 @@ async function exportFlow(frame,site) {
     const tiled=pattern?.type==='PATTERN' && paints.length===(solidBase?2:1);
     const simplePaint=!paints.length || (paints.length===1 && solidBase) || tiled;
     const geometry=['FRAME','INSTANCE','COMPONENT','GROUP','RECTANGLE'].includes(n.type);
+    const strokes=Array.isArray(n.strokes)?n.strokes.filter(p=>p.visible!==false):[];
+    const weight=n.strokeWeight;
+    const solidStroke=geometry && strokes.length===1 && strokes[0].type==='SOLID' &&
+      Number.isFinite(weight) && weight>0 && !n.dashPattern?.length &&
+      ['strokeTopWeight','strokeRightWeight','strokeBottomWeight','strokeLeftWeight']
+        .every(key=>n[key]===undefined || n[key]===weight);
     const supported=geometry && simplePaint && !(n.effects||[]).some(e=>e.visible!==false) &&
-      !(Array.isArray(n.strokes) && n.strokes.some(p=>p.visible!==false)) && !n.isMask &&
+      (!strokes.length || solidStroke) && !n.isMask &&
       !visible(n).some(c=>c.isMask) && Math.abs(n.rotation||0)<0.001;
     if (parent && (photoLayer(n) || (!dynamic(n) && !inButton && !supported))) {
       const photo=photoLayer(n);
@@ -161,6 +167,20 @@ async function exportFlow(frame,site) {
       } else if(paints.length && !css.background)throw Error('Вынесите заливку «'+n.name+'» в отдельный декоративный слой.');
       if(n.clipsContent)css.overflow='hidden';
       const children=await Promise.all(visible(n).map(c=>visit(c,n,inButton||isButton(n))));
+      if(solidStroke){
+        // Paint separately from the flex box: a Figma stroke does not add HTML padding.
+        delete css.border;
+        const outside=n.strokeAlign==='OUTSIDE'?weight:n.strokeAlign==='CENTER'?weight/2:0;
+        const inside=weight-outside;
+        const ink=color(strokes[0]);
+        if(outside){
+          const shadow='0 0 0 '+px(outside)+' '+ink;
+          css['box-shadow']=css['box-shadow']?shadow+', '+css['box-shadow']:shadow;
+        }
+        if(inside) children.push({role:'stroke',css:{position:'absolute',top:'0',left:'0',
+          width:'100%',height:'100%','border-radius':'inherit','pointer-events':'none',
+          'box-shadow':'inset 0 0 0 '+px(inside)+' '+ink}});
+      }
       if(flex && n.itemSpacing<0) {
         const flow=children.filter(c=>c.css.position!=='absolute');
         for(const child of flow.slice(1)) child.css[n.layoutMode==='HORIZONTAL'?'margin-left':'margin-top']=px(n.itemSpacing);

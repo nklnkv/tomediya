@@ -28,6 +28,8 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   button.getMainComponentAsync=async()=>variants[0];
   button.layoutSizingHorizontal='HUG';
   const frame=group('site','HORIZONTAL',[text('name','Название',200),button],375,210);
+  frame.strokes=[{type:'SOLID',color:{r:1,g:0,b:0}}];
+  frame.strokeAlign='CENTER';frame.strokeWeight=4;
   function parents(n){for(const c of n.children||[]){c.parent=n;parents(c);}}
   parents(frame);frame.parent={type:'PAGE'};
   let result;
@@ -36,6 +38,10 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   await figma.ui.onmessage({type:'export'});
   assert.equal(result.error,undefined);
   const [title,buy]=result.files[0].flow.children;
+  const root=result.files[0].flow;
+  assert.match(root.css['box-shadow'],/^0 0 0 2px/);
+  assert.equal(root.children.at(-1).role,'stroke');
+  assert.match(root.children.at(-1).css['box-shadow'],/^inset 0 0 0 2px/);
   assert.equal(title.role,'name');
   assert.equal(title.css.flex,'1 1 0%');
   assert.equal(buy.role,'button');
