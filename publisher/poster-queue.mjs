@@ -102,7 +102,9 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
       await save(job,{toDrive,created:Date.now(),completed:0,phase});
       for(const old of uncertain)await save(old,{phase:'replaced'});
       jobs.set(id,job);
-      await run(job,true);
+      if(input.background===true&&job.photoOnly&&job.participants.length===4){
+        void run(job,true).catch(error=>console.error('Обработка портретов:',error.message));
+      }else await run(job,true);
       return {id,formats:job.formats,labels:job.labels,layoutFormat:'html',...job.result};
     },
     async recover(){

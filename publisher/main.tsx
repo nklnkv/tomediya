@@ -204,7 +204,7 @@ function App(){
       const label=g.title+' · '+r.date+' '+r.time;
       setPosterJobs(prev=>({...prev,[sessionKey]:'Обновляется фото'+' · '+label}));
       try{
-        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,confirmUncertain:uncertain});
+        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:slots===4,confirmUncertain:uncertain});
         setQueue(await api('poster-jobs'));
       }catch(e){setError(label+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
       finally{setPosterJobs(prev=>{const next={...prev};delete next[sessionKey];return next;});}
@@ -215,7 +215,7 @@ function App(){
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={g.editRevision+photoVersion}/>
-        {usesPhoto&&<Tooltip content="Обновить фото"><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
+        {usesPhoto&&<Tooltip content={slots===4?"Обновить 4 портрета · 4 запроса к OpenAI":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;

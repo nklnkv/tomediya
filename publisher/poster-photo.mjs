@@ -1,7 +1,7 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {access,mkdir,readFile,writeFile,rename,rm} from 'node:fs/promises';
 import {join,basename} from 'node:path';
-import {renderSource} from './photo-source.mjs';
+import {contactSheet,renderSource} from './photo-source.mjs';
 import {editPortrait} from './figma-jobs.mjs';
 import {posterPhotoKeys} from '../sheet-values.mjs';
 import {posterPhotoDirectory as folder} from '../card-data-paths.mjs';
@@ -20,7 +20,9 @@ async function loadOrCreate(names,key,keys,refresh,hooks,template){
       if(saved){await hooks.save(saved);return saved;}
     }
   }
-  const photo=await editPortrait(await renderSource(names),hooks.submitting,template,names.length===4);
+  const photo=names.length===4
+    ? await contactSheet(names,async name=>editPortrait(await renderSource([name]),hooks.submitting,'сольный концерт'),1024)
+    : await editPortrait(await renderSource(names),hooks.submitting,template);
   await hooks.save(photo);
   await mkdir(folder,{recursive:true});
   const temp=file+'.'+randomUUID()+'.tmp';

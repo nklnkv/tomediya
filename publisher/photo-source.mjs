@@ -34,7 +34,7 @@ async function clearCatalogCanvas(bytes){
   }
   return sharp(data,{raw:{width,height,channels:4}}).png().toBuffer();
 }
-async function contactSheet(names,source,cellSize){
+export async function contactSheet(names,source,cellSize){
   const cells=[];
   for(const [i,name] of names.entries()){
     const input=await sharp(await source(name)).resize(cellSize,cellSize,{fit:'cover'}).png().toBuffer();

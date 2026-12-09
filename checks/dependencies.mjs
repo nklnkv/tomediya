@@ -60,7 +60,9 @@ test('panel writes → preview, export and public website read the same data acr
   const services=[];
   const portrait=await sharp({create:{width:64,height:64,channels:3,background:'#124488'}}).png().toBuffer();
   const processed=await sharp({create:{width:2048,height:2048,channels:3,background:'#bc2348'}}).png().toBuffer();
-  let edits=0;
+  let edits=0,soloPrompt;
+  const colors=[[18,68,136],[255,0,0],[0,255,0],[0,0,255]];
+  const outputColors=[[188,35,72],[56,76,96],[80,40,120],[120,90,60]];
   const uploaded=[];
   const upstream=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://fixture');
@@ -90,15 +92,17 @@ test('panel writes → preview, export and public website read the same data acr
       edits++;
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
-      if(String(form.get('prompt')).includes('2 by 2')){
-        assert.match(String(form.get('prompt')),/CineStill 800T/);
-        const source=Buffer.from(await form.get('image[]').arrayBuffer());
-        for(const [i,expected] of [[18,68,136],[255,0,0],[0,255,0],[0,0,255]].entries()){
-          const pixel=await sharp(source).extract({left:(i%2)*1024+512,top:Math.floor(i/2)*1024+768,width:1,height:1}).removeAlpha().raw().toBuffer();
-          assert.deepEqual([...pixel],expected);
-        }
-      }
-      result={data:[{b64_json:processed.toString('base64')}]};
+      const prompt=form.get('prompt');
+      if(edits===1)soloPrompt=prompt;
+      assert.match(prompt,/SOLO PORTRAIT/);
+      assert.equal(prompt,soloPrompt);
+      const source=Buffer.from(await form.get('image[]').arrayBuffer());
+      const i=Math.max(0,edits-2);
+      const pixel=await sharp(source).extract({left:1024,top:1536,width:1,height:1}).removeAlpha().raw().toBuffer();
+      assert.deepEqual([...pixel],colors[i]);
+      const [r,g,b]=outputColors[i];
+      const output=i===0?processed:await sharp({create:{width:2048,height:2048,channels:3,background:{r,g,b}}}).png().toBuffer();
+      result={data:[{b64_json:output.toString('base64')}]};
     }else{res.writeHead(404);return res.end();}
     res.setHeader('content-type','application/json');res.end(JSON.stringify(result));
   });
@@ -292,19 +296,28 @@ test('panel writes → preview, export and public website read the same data acr
       await json(panel,'/api/comedians',{name:n,bytes:face.toString('base64')});
     }
     await select('session',{participants:lineup});
-    await json(panel,'/api/render-posters',fourInput);
-    assert.equal(edits,2);
+    const fourJob=await json(panel,'/api/render-posters',{...fourInput,background:true});
+    let phase;
+    for(let i=0;i<240;i++){
+      phase=(await json(panel,'/api/poster-jobs')).find(j=>j.id===fourJob.id)?.phase;
+      if(['done','uncertain','failed'].includes(phase))break;
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    assert.equal(phase,'done');
+    assert.equal(edits,5);
     const withFour=await publicCard();assert.ok(withFour.photo);
     const renderedFour=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
     const sheet=renderedFour.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
     assert.ok(sheet);
-    assert.deepEqual(await bytes(panel,sheet[0]),processed);
+    const assembled=await bytes(panel,sheet[0]);
     for(const path of ['/api/web-template?format=site','/api/template-preview?format=post']){
       const preview=await (await request(panel,path+'&key='+encodeURIComponent(four))).text();
-      assert.ok(preview.includes(processed.toString('base64')));
+      assert.ok(preview.includes(assembled.toString('base64')));
     }
-    const webSheet=await sharp(await bytes(site,withFour.photo)).resize(1,1).removeAlpha().raw().toBuffer();
-    assert.ok(webSheet.every((v,i)=>Math.abs(v-[188,35,72][i])<5));
+    for(const photo of [assembled,await bytes(site,withFour.photo)]){
+      const samples=await sharp(photo).resize(2,2,{kernel:'nearest'}).removeAlpha().raw().toBuffer();
+      assert.ok(samples.every((v,i)=>Math.abs(v-outputColors.flat()[i])<5));
+    }
     const layout=await (await request(site,withFour.webLayouts.site)).text();
     for(let i=1;i<=4;i++)assert.ok(layout.includes('data-portrait-slot="'+i+'"'));
     const output=await bytes(panel,'/api/export-poster',{...fourInput,format:'post'});
