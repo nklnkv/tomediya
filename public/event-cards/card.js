@@ -45,7 +45,7 @@ async function readFieldColors(url) {
 
 // Rebuild only supported layout nodes. Imported markup stays outside the page DOM.
 const flowStyles = new Set(('object-fit object-position position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity -webkit-text-stroke-color -webkit-text-stroke-width overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
-function renderSiteFlow(root,card,fields) {
+function renderSiteFlow(root,card,fields,unit) {
   function build(node) {
     const role=node.dataset.flowRole;
     const field=fields[role];
@@ -114,7 +114,7 @@ function renderSiteFlow(root,card,fields) {
   if (!layer?.hasAttribute('data-flow-role'))return;
   const content=build(layer);
   content.classList.add('site-flow');
-  card.style.setProperty('--flow-unit','calc(100cqh / '+(parseFloat(root.style.height)||210)+')');
+  card.style.setProperty('--flow-unit',unit || 'calc(100cqh / '+(parseFloat(root.style.height)||210)+')');
   card.replaceChildren(content);
 }
 
@@ -238,7 +238,20 @@ export function roundedShape(offsets,inset,radius,width,height) {
   return path+' Z';
 }
 
-export function importantCard({template,title,dateLabel,dateKey,photoUrl,href,webLayout,artworkHtml,colorIndex=1}) {
+function mountStoryFlow(root, art) {
+  const width = parseFloat(root?.style.width);
+  const height = parseFloat(root?.style.height);
+  if (!(width > 0 && height > 0) || !root.querySelector(':scope > [data-flow-role]')) return false;
+  const scale = 140 / Math.max(width, height);
+  const canvas = element('span', 'story-flow-canvas');
+  canvas.style.width = width * scale + 'px';
+  canvas.style.height = height * scale + 'px';
+  renderSiteFlow(root, canvas, Object.create(null), scale + 'px');
+  art.replaceChildren(canvas);
+  return true;
+}
+
+export function importantCard({importantFlow,flowRoot,template,title,dateLabel,dateKey,photoUrl,href,webLayout,artworkHtml,colorIndex=1}) {
   const link = element(href?'a':'div','story-link');
   if (href) link.href = href;
   const date = element('time','story-date',dateLabel);
@@ -268,7 +281,18 @@ export function importantCard({template,title,dateLabel,dateKey,photoUrl,href,we
     photo.onerror = () => photo.remove();
     art.append(photo);
   }
-  if(webLayout)art.replaceChildren(artworkFrame(webLayout,artworkHtml));
+  if (webLayout) {
+    const fallback = () => art.replaceChildren(artworkFrame(webLayout, artworkHtml));
+    if (flowRoot) {
+      if (!mountStoryFlow(flowRoot, art)) fallback();
+    } else if (importantFlow) {
+      void fetch(webLayout).then(async response => {
+        if (!response.ok) return fallback();
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        if (!mountStoryFlow(doc.querySelector('main'), art)) fallback();
+      }).catch(fallback);
+    } else fallback();
+  }
   icon.append(gap,art);
   face.append(date,icon,element('span','story-title',title));
   link.append(face);

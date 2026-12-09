@@ -18,6 +18,7 @@ if (webLayout) {
     const doc = new DOMParser().parseFromString(markup, 'text/html');
     if (!doc.querySelector('#card-art')) throw Error('Нет оформления');
     flowRoot=doc.querySelector('main[data-site-flow="1"]');
+    if (params.get('format') === 'important') flowRoot = doc.querySelector('[data-photo-composition="group-four"]')?.closest('main');
     fieldColors = {};
     for (const field of doc.querySelectorAll('[data-field]')) {
       fieldColors[field.dataset.field] = field.style.color;
@@ -37,7 +38,7 @@ const photos = {best:'property1site.png', solo:'comedian.png'};
 if (params.get('format')==='important') {
   document.body.classList.add('important-preview');
   const photo=photos[layouts[selected]];
-  const card=importantCard({webLayout,artworkHtml,template:selected,title:params.get('title')||selected,dateLabel:'25 ноября',
+  const card=importantCard({webLayout,artworkHtml,flowRoot,template:selected,title:params.get('title')||selected,dateLabel:'25 ноября',
     dateKey:'2026-11-25',photoUrl:photo && '/event-cards/'+photo});
   gallery.append(card);
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');

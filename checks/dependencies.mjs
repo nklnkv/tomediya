@@ -389,18 +389,23 @@ test('panel writes → preview, export and public website read the same data acr
     const battleBrowser=await launchRenderer();
     try{
       const page=await battleBrowser.newPage({viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
-      await page.goto(site);
-      const thumb=page.locator('#important-events .story-link').first().locator('iframe').contentFrame();
-      const photo=thumb.locator('img');
-      await photo.waitFor();
-      const geometry=await photo.evaluate(async img=>{
-        await img.decode();
-        const canvas=img.closest('main').getBoundingClientRect();
-        const mask=img.parentElement.getBoundingClientRect();
-        return [canvas.width,canvas.height,canvas.left,canvas.top,mask.width>0&&mask.right<=canvas.right,getComputedStyle(img).objectFit];
-      });
-      assert.deepEqual(geometry,[140,140,0,0,true,'cover']);
-      assert.equal(await thumb.locator('foreignObject').count(),0);
+      for (const url of [site, panel+'/event-cards/?template=basic&imported=битва&format=important']) {
+        await page.goto(url);
+        const thumb=page.locator('.story-link').first();
+        await thumb.scrollIntoViewIfNeeded();
+        const photo=thumb.locator('.story-flow-canvas img');
+        await photo.waitFor();
+        const geometry=await photo.evaluate(async img=>{
+          await img.decode();
+          const canvas=img.closest('.story-flow-canvas');
+          const mask=img.parentElement;
+          return [canvas.offsetWidth,canvas.offsetHeight,mask.offsetWidth,mask.offsetHeight,
+            getComputedStyle(mask).clipPath.startsWith('polygon('),getComputedStyle(img).objectFit,
+            getComputedStyle(canvas.firstChild).backgroundImage.startsWith('linear-gradient(')];
+        });
+        assert.deepEqual(geometry,[140,140,103,123,true,'cover',true]);
+        assert.equal(await thumb.locator('iframe').count(),0);
+      }
       for(const url of [panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:'битва'}),site]){
         await page.goto(url);
         const card=page.locator('.event-card').filter({has:page.locator('.site-flow img[style*="object-fit"]')}).first();

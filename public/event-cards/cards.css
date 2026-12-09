@@ -146,7 +146,8 @@ article.event-card { border-radius:8px }
 .story-gap,.story-art { position:absolute; inset:0 }
 .story-gap { background:var(--bg) }
 .story-art { background:var(--story-color,var(--story-fallback)) var(--story-image,none) center / var(--story-size,auto) no-repeat }
-.story-art img { position:absolute; inset:8px; width:124px; height:124px; object-fit:cover }
+.story-flow-canvas { position:absolute; inset:0; margin:auto }
+.story-art > img { position:absolute; inset:8px; width:124px; height:124px; object-fit:cover }
 .story-art[data-layout=new] { --story-color:#27e9d2; --story-image:url(/event-cards/caterpillar.svg); --story-size:94px auto }
 .story-art[data-layout=friday] { --story-color:var(--text); --story-image:url(/event-cards/friday.svg); --story-size:96px auto }
 .story-art[data-layout=saturday] { --story-color:#ff4980; --story-image:url(/event-cards/champaigne.svg); --story-size:99px auto }

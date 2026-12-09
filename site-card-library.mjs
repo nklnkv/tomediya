@@ -25,7 +25,7 @@ export async function loadCardLibrary(){
     if(!entry.deleted&&entry.webFormats?.length){
       const set=JSON.parse(await readFile(join(local,entry.id+'.json'),'utf8'));
       if (set.web?.site) set.web.site = siteArtwork(set.web.site);
-      webTemplates.set(key,{id:entry.id,layouts:set.web});
+      webTemplates.set(key,{id:entry.id,layouts:set.web,importantFlow:usesGroupPhoto(set.web?.important?.html)});
     }
     if(entry.deleted)templates.delete(key);
     else if(Object.hasOwn(entry,'siteLayout'))templates.set(key,entry.siteLayout);
@@ -105,7 +105,7 @@ export function applyCardLibrary(events,library){
       webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
       webLayouts[format]=path;
     }
-    return {...event,importantRank:ranks.get(importantIds.has(eventId)?'id:'+eventId:'name:'+name),webLayouts,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
+    return {...event,importantRank:ranks.get(importantIds.has(eventId)?'id:'+eventId:'name:'+name),webLayouts,importantFlow:web?.importantFlow,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
   });
   return {cards,files,webFiles};
 }
