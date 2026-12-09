@@ -1,7 +1,12 @@
 name: tomediya-staging
 services:
   website:
-    build: {context: ../.., target: website}
+    image: tomediya-staging-website:${STAGING_SHA:?}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/events').then(r=>r.json()).then(data=>process.exit(Array.isArray(data.events)?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
@@ -14,7 +19,12 @@ services:
       - /srv/tomediya-staging/data/templates:/app/assets/custom-poster-templates:ro
       - /srv/tomediya-staging/data/outputs:/app/outputs:ro
   publisher:
-    build: {context: ../.., target: publisher}
+    image: tomediya-staging-publisher:${STAGING_SHA:?}
+    healthcheck:
+      test: ["CMD", "node", "-e", "require('node:http').get('http://127.0.0.1:3010/account/setup',{headers:{host:new URL(process.env.PUBLISHER_ORIGIN).host}},r=>process.exit(r.statusCode===200?0:1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
     restart: unless-stopped
     environment:
       PUBLISHER_HOST: 0.0.0.0

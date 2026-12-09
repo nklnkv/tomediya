@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# The same entry point serves a restricted SSH key and the initial manual run.
+branch=${SSH_ORIGINAL_COMMAND:-${1:-}}
+[[ $branch =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]] && git check-ref-format "refs/heads/$branch" || {
+  echo 'Expected a branch name.' >&2
+  exit 2
+}
+source /etc/tomediya-staging/release.conf
+: "${SOURCE_REPO:?}" "${STAGING_HOST:?}"
+[[ $STAGING_HOST =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]]
+export STAGING_HOST
+config=/etc/tomediya-staging
+exec 9>"$SOURCE_REPO/staging-release.lock"
+flock -x 9
+repo=(git --git-dir="$SOURCE_REPO")
+"${repo[@]}" fetch --no-tags origin "refs/heads/$branch"
+export STAGING_SHA
+STAGING_SHA=$("${repo[@]}" rev-parse --verify 'FETCH_HEAD^{commit}')
+compose=(docker compose --env-file /dev/null -p tomediya-staging -f "$config/compose.yaml")
+"${compose[@]}" config --quiet
+for file in fullchain.pem privkey.pem testers.htpasswd; do
+  test -s "$config/tls/$file" || { echo "Missing TLS or access file: $file" >&2; exit 1; }
+done
+for service in website publisher; do
+  "${repo[@]}" archive "$STAGING_SHA" | docker build --target "$service" -t "tomediya-staging-$service:$STAGING_SHA" -
+done
+state="$SOURCE_REPO/staging-current"
+previous=''
+if [[ -f $state ]]; then read -r previous < "$state"; fi
+activate() {
+  "${compose[@]}" up -d --no-build --wait --wait-timeout 120 || return 1
+  local port expected path status
+  local -a trust=()
+  if [[ -n ${STAGING_CA:-} ]]; then trust=(--cacert "$STAGING_CA"); fi
+  for port in 9543 9544; do
+    path=/account/setup; expected=200
+    if [[ $port == 9544 ]]; then path=/; expected=401; fi
+    status=$(curl --silent --show-error --noproxy '*' --max-time 10 --retry 4 --retry-all-errors \
+      --resolve "$STAGING_HOST:$port:127.0.0.1" "${trust[@]}" --output /dev/null --write-out '%{http_code}' \
+      "https://$STAGING_HOST:$port$path") || return 1
+    [[ $status == "$expected" ]] || { echo "Port $port returned $status, expected $expected" >&2; return 1; }
+  done
+}
+if ! activate; then
+  if [[ $previous =~ ^[a-f0-9]{40}$ && $previous != "$STAGING_SHA" ]]; then
+    echo "Restoring previously checked staging images $previous" >&2
+    STAGING_SHA=$previous activate || echo 'Staging rollback failed' >&2
+  fi
+  exit 1
+fi
+printf '%s\n' "$STAGING_SHA" > "$state.tmp"
+mv "$state.tmp" "$state"
+printf 'Staging %s @ %s\nhttps://%s:9544/\nhttps://%s:9543/\n' "$branch" "$STAGING_SHA" "$STAGING_HOST" "$STAGING_HOST"

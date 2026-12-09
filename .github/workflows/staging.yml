@@ -1,0 +1,39 @@
+name: Тестовый стенд
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Ветка приложения для проверки на VPS
+        required: true
+        default: staging-vps
+        type: string
+permissions: {}
+concurrency:
+  group: tomediya-staging
+  cancel-in-progress: false
+
+jobs:
+  staging:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: staging
+    timeout-minutes: 45
+    steps:
+      - name: Обновить стенд
+        shell: bash
+        env:
+          BRANCH: ${{ inputs.branch }}
+          SSH_KEY: ${{ secrets.STAGING_SSH_KEY }}
+          TARGET: ${{ vars.STAGING_TARGET }}
+          HOST_KEY: ${{ vars.STAGING_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          [[ $BRANCH =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ ]]
+          git check-ref-format "refs/heads/$BRANCH"
+          umask 077
+          dir=$(mktemp -d)
+          trap 'rm -rf "$dir"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$dir/key"
+          printf '%s\n' "$HOST_KEY" > "$dir/known_hosts"
+          ssh -p 2233 -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$dir/known_hosts" -i "$dir/key" -- "$TARGET" "$BRANCH"
