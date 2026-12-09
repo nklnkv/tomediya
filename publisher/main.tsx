@@ -84,8 +84,20 @@ function App(){
   const [tab,setTab]=useState("schedule");
   const [comedians,setComedians]=useState<string[]>([]);
   useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
-  const [scheduleView,setScheduleView]=useState<'all'|'missing'|'important'>('all');
+  const [scheduleView,setScheduleView]=useState<'all'|'missing'|'important'>(()=>location.hash==='#important'?'important':'all');
   const missingOnly=scheduleView==='missing';
+  useEffect(()=>{
+    function openSection(){
+      if(location.hash==='#important'){setTab('schedule');setScheduleView('important');}
+      else setScheduleView('all');
+    }
+    window.addEventListener('hashchange',openSection);
+    return ()=>window.removeEventListener('hashchange',openSection);
+  },[]);
+  function chooseView(view:'all'|'missing'|'important'){
+    setScheduleView(view);
+    history.replaceState(null,'',location.pathname+location.search+(view==='important'?'#important':''));
+  }
   const [preferredWeek,setPreferredWeek]=useState<string>();
   const [templates,setTemplates]=useState<Template[]>([]);
   async function refreshTemplates(){setTemplates(await api('templates'));}
@@ -264,12 +276,12 @@ function App(){
         <Button view="flat" disabled={busy} onClick={()=>setBinding(undefined)}>Отмена</Button>
       </div></Dialog.Body>
     </Dialog>}
-    {data&&<div className="tools" role="group" aria-label="Вид расписания">
-      <Button view={scheduleView==='all'?'normal':'flat'} aria-pressed={scheduleView==='all'} onClick={()=>setScheduleView('all')}>Все мероприятия</Button>
-      <Button disabled={offline} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>setScheduleView('missing')}>Нет в Qtickets {!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
-      <Button view={scheduleView==='important'?'normal':'flat'} aria-pressed={scheduleView==='important'} onClick={()=>setScheduleView('important')}>Важные мероприятия</Button>
-    </div>}
-    {data&&scheduleView==='important'&&<ImportantOrder/>}
+    <div className="tools" role="group" aria-label="Вид расписания">
+      <Button view={scheduleView==='all'?'normal':'flat'} aria-pressed={scheduleView==='all'} onClick={()=>chooseView('all')}>Все мероприятия</Button>
+      <Button disabled={offline||!data} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>chooseView('missing')}>Нет в Qtickets {data&&!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
+      <Button view={scheduleView==='important'?'normal':'flat'} aria-pressed={scheduleView==='important'} onClick={()=>chooseView('important')}>Важные мероприятия</Button>
+    </div>
+    {scheduleView==='important'&&<ImportantOrder/>}
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
       <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
         setBatch(data);setApproveRows(false);

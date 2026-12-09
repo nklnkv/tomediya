@@ -174,6 +174,9 @@ test('panel writes → preview, export and public website read the same data acr
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
       await schedulePage.getByRole('button',{name:'Важные мероприятия',exact:true}).click();
+      assert.equal(new URL(schedulePage.url()).hash,'#important');
+      await schedulePage.route('**/api/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Qtickets unavailable"}'}));
+      await schedulePage.reload();
       const handles=schedulePage.locator('.order-grip');
       await handles.nth(1).waitFor();
       const firstHandle=await handles.first().boundingBox(),secondHandle=await handles.nth(1).boundingBox();
