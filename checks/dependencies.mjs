@@ -369,6 +369,19 @@ test('panel writes → preview, export and public website read the same data acr
       const html=await (await request(site,url)).text();
       assert.ok(html.includes('data-photo-composition="group-four"') && html.includes(groupCard.photo));
     }
+    const battleBrowser=await launchRenderer();
+    try{
+      const page=await battleBrowser.newPage();
+      for(const url of [panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:'битва'}),site]){
+        await page.goto(url);
+        const card=page.locator('.event-card').filter({has:page.locator('.site-flow img[style*="object-fit"]')}).first();
+        const photo=card.locator('img[style*="object-fit"]').first();
+        await photo.waitFor({timeout:5000});
+        assert.equal(await photo.evaluate(el=>getComputedStyle(el).objectFit),'cover');
+        assert.match(await photo.evaluate(el=>getComputedStyle(el.parentElement).clipPath),/^polygon\(/);
+        if(url.startsWith(panel))assert.equal(await card.locator('.event-caption').innerText(),'Комики смешно отвечают\nна вопросы');
+      }
+    }finally{await battleBrowser.close();}
     for(const format of ['qtickets','post','story']){
       const html=await (await request(panel,'/api/live-poster?row=2&format='+format)).text();
       const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);

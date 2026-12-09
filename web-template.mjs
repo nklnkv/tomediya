@@ -38,6 +38,6 @@ export function bindHtml(source,values,inherited){
 export const webPolicy="sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 export function webDocument(layout,values,photo){
   const [w,h]=layout.canvas;
-  const body=bindHtml(layout.html,values).replaceAll('{{PHOTO}}',photo||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=');
+  const body=(values?bindHtml(layout.html,values):layout.html).replaceAll('{{PHOTO}}',photo||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=');
   return '<!doctype html><meta charset="utf-8"><style>html,body{margin:0;width:100%;height:100%;overflow:hidden}body>svg{display:block;width:100%;height:100%}#card-art:target [data-field]{visibility:hidden!important}</style><svg id="card-art" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="xMidYMid '+(layout.fieldColors?'slice':'meet')+'"><foreignObject width="'+w+'" height="'+h+'"><div xmlns="http://www.w3.org/1999/xhtml">'+body+'</div></foreignObject></svg>';
 }

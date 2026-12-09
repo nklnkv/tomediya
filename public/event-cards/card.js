@@ -44,7 +44,7 @@ async function readFieldColors(url) {
 }
 
 // Rebuild only supported layout nodes. Imported markup stays outside the page DOM.
-const flowStyles = new Set(('position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity -webkit-text-stroke-color -webkit-text-stroke-width overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
+const flowStyles = new Set(('object-fit object-position position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity -webkit-text-stroke-color -webkit-text-stroke-width overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
 function renderSiteFlow(root,card,fields) {
   function build(node) {
     const role=node.dataset.flowRole;
@@ -72,15 +72,14 @@ function renderSiteFlow(root,card,fields) {
       value=value.replace(/(-?[\d.]+)px\b/g,(_,n)=>'calc('+n+' * var(--flow-unit))');
       el.style.setProperty(key,value);
     }
+    if (['name','description'].includes(role) && el.textContent.includes('\n')) el.style.whiteSpace='pre-line';
     if (el.dataset.buttonState) el.style.setProperty("--button-display",el.style.display);
     if(role==='stroke'){
       el.style.pointerEvents='none';
       el.setAttribute('aria-hidden','true');
     }
-    if(/^[1-4]$/.test(node.dataset.portraitSlot) && /^polygon\([0-9.,%\s-]+\)$/.test(node.style.clipPath)){
-      el.dataset.portraitSlot=node.dataset.portraitSlot;
-      el.style.clipPath=node.style.clipPath;
-    }
+    if(/^polygon\([0-9.,%\s-]+\)$/.test(node.style.clipPath))el.style.clipPath=node.style.clipPath;
+    if(/^[1-4]$/.test(node.dataset.portraitSlot))el.dataset.portraitSlot=node.dataset.portraitSlot;
     const radius=Number(node.dataset.outline);
     if (radius>0 && radius<=32) {
       const defs=document.createElementNS('http://www.w3.org/2000/svg','svg');

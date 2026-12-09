@@ -53,9 +53,9 @@ if (params.get('format')==='important') {
   if (selected && template !== selected) continue;
   gallery.append(eventCard({
     template,webLayout,artworkHtml,fieldColors,flowRoot,
-    title: imported || params.get('title') || (variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template),
-    caption: 'Три опытных комика\nс лучшим материалом',
-    time: '20:00',
+    title: flowRoot?.querySelector('[data-field="name"]')?.textContent || imported || params.get('title') || (variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template),
+    caption: flowRoot ? (flowRoot.querySelector('[data-field="description"]')?.textContent || '') : 'Три опытных комика\nс лучшим материалом',
+    time: flowRoot?.querySelector('[data-field="time"]')?.textContent || '20:00',
     photo: photos[variant] && '/event-cards/'+photos[variant],
     preview: true
   }));
