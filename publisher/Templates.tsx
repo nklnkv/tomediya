@@ -2,8 +2,8 @@ import {TemplateImport} from './TemplateImport';
 import {CountBadge} from './CountBadge';
 import {HtmlPoster} from './PosterGallery';
 import React,{useRef,useState} from 'react';
-import {Alert,Button,Dialog,Icon,Text,TextInput} from '@gravity-ui/uikit';
-import {Pencil,Plus,TrashBin} from '@gravity-ui/icons';
+import {Alert,Button,Dialog,Icon,Text,TextInput,Tooltip} from '@gravity-ui/uikit';
+import {ArrowRotateRight,Pencil,Plus,TrashBin} from '@gravity-ui/icons';
 import {Choice} from './Choice';
 import {api} from './api';
 
@@ -60,7 +60,7 @@ export function Templates({entries,refresh,onChange}:{
     {!entries.length&&<Text color="secondary">В каталоге пока нет шаблонов.</Text>}
     <ul className="template-list">{entries.map(entry=><li key={entry.key}>
       <div className="template-heading"><Text as="h3" variant="subheader-2">{entry.key}</Text>
-        <div className="tools"><Button view="flat" onClick={()=>setImportEntry(entry.key)}>Обновить из ZIP</Button><Button view="flat" title="Переименовать шаблон" aria-label={'Переименовать шаблон «'+entry.key+'»'} onClick={()=>open('rename',entry)}><Icon data={Pencil}/></Button>
+        <div className="tools"><Tooltip content="Обновить из ZIP"><Button className="photo-refresh" aria-label={'Обновить из ZIP шаблон «'+entry.key+'»'} onClick={()=>setImportEntry(entry.key)}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip><Button view="flat" title="Переименовать шаблон" aria-label={'Переименовать шаблон «'+entry.key+'»'} onClick={()=>open('rename',entry)}><Icon data={Pencil}/></Button>
         <Button view="flat-danger" title="Удалить шаблон" aria-label={'Удалить шаблон «'+entry.key+'»'} onClick={()=>open('delete',entry)}><Icon data={TrashBin}/></Button></div></div>
       <div className="tools">{entry.applications.map(app=><Button key={app.key} onClick={()=>show(entry,app)}>{app.label}</Button>)}
         {(entry.siteLayout||entry.webFormats?.includes('site'))&&<Button onClick={()=>show(entry,{key:'site',label:'Блок сайта',size:[375,210]})}>Блок сайта</Button>}
