@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+# Migrate the installed staging project in place, keeping its domains and data.
+set -euo pipefail
+[[ $EUID == 0 ]]
+dir=/etc/tomediya-staging
+source "$dir/release.conf"
+exec 9>"$SOURCE_REPO/staging-release.lock"
+flock -x 9
+export STAGING_HOST STAGING_SHA
+STAGING_SHA=$(cat "$SOURCE_REPO/staging-current")
+cd "$dir"
+umask 077
+work=$(mktemp -d "$dir/.integrations.XXXXXXXX")
+compose=(docker compose --env-file /dev/null -p tomediya-staging -f compose.yaml)
+files=(compose.yaml gateway.conf.template website-integrations.env publisher-integrations.env)
+apply=0
+finish(){
+  result=$?
+  trap - EXIT
+  if (( result && apply )); then
+    for file in "${files[@]}"; do
+      if [[ -f $work/old-$file ]]; then cp -p "$work/old-$file" "$file"; else rm -f "$file"; fi
+    done
+    "${compose[@]}" up -d --force-recreate --no-build --wait website publisher gateway || echo 'Проверьте восстановление стенда.' >&2
+  fi
+  rm -rf "$work"
+  exit "$result"
+}
+trap finish EXIT
+for file in "${files[@]}"; do
+  if [[ -f $file ]]; then cp -p "$file" "$work/old-$file"; fi
+done
+for service in website publisher; do
+  id=$(docker ps -q --filter label=com.docker.compose.project=tomediya --filter "label=com.docker.compose.service=$service")
+  [[ -n $id && $id != *$'\n'* ]]
+  docker exec "$id" node -e '
+    const required = process.argv[1] === "website"
+      ? ["QTICKETS_TOKEN","QTICKETS_PARTNERS_TOKEN"]
+      : ["QTICKETS_TOKEN","OPENAI_API_KEY"];
+    const keys = [...required];
+    if (process.argv[1] === "publisher" && process.env.OPENAI_TLS_RELAY) keys.push("OPENAI_TLS_RELAY");
+    for (const key of keys) {
+      const value = process.env[key];
+      if (!value || !/^[a-zA-Z0-9._:+/=\[\]@-]+$/.test(value)) throw Error("Проверьте значение " + key);
+      console.log(key + "=" + value);
+    }' "$service" > "$work/$service-integrations.env"
+done
+python3 - "$work" <<'PY'
+from pathlib import Path
+import sys
+work = Path(sys.argv[1])
+compose = Path("compose.yaml").read_text()
+for name in ("website", "publisher"):
+    start = compose.index(f"  {name}:\n")
+    end = compose.index("\n  " + ("publisher" if name == "website" else "gateway") + ":\n", start)
+    section = compose[start:end]
+    env = f"    env_file: ./{name}-integrations.env\n"
+    if env not in section:
+        if section.count("    environment:\n") != 1 or section.count("    networks: [isolated]\n") != 1:
+            raise SystemExit(f"Неизвестная конфигурация {name}")
+        section = section.replace("    environment:\n", env + "    environment:\n")
+        section = section.replace("    networks: [isolated]\n", "    networks: [isolated, ingress]\n")
+    for line in ('      STAGING_SCHEDULE_PREVIEW: "1"', '      STAGING_QTICKETS_READ: "1"',
+                 '      - ./booking.js:/app/public/booking.js:ro'):
+        section = section.replace(line + "\n", "")
+    compose = compose[:start] + section + compose[end:]
+(work/"compose.yaml").write_text(compose)
+gateway = Path("gateway.conf.template").read_text()
+(work/"gateway.conf.template").write_text(gateway.replace(
+    """        add_header Content-Security-Policy "connect-src 'self'; script-src 'self'; frame-src 'self'" always;\n""", ""))
+PY
+apply=1
+for file in "${files[@]}"; do
+  mode=0600
+  if [[ $file != *.env ]]; then mode=0644; fi
+  install -m "$mode" "$work/$file" "$file"
+done
+"${compose[@]}" config --quiet
+"${compose[@]}" up -d --no-build --force-recreate --wait --wait-timeout 150 website publisher gateway
+"${compose[@]}" exec -T publisher node --input-type=module -e '
+  import {current} from "./publisher/sources.mjs";
+  import {openaiFetch} from "./publisher/openai-transport.mjs";
+  await current();
+  const r = await openaiFetch("/v1/models",{headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(20000)});
+  if (!r.ok) throw Error("OpenAI HTTP " + r.status);
+  console.log("Qtickets и OpenAI ответили на авторизованные запросы.");'
