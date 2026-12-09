@@ -93,16 +93,26 @@ test('panel writes → preview, export and public website read the same data acr
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
       const prompt=form.get('prompt');
-      if(edits===1)soloPrompt=prompt;
-      assert.match(prompt,/SOLO PORTRAIT/);
-      assert.equal(prompt,soloPrompt);
       const source=Buffer.from(await form.get('image[]').arrayBuffer());
-      const i=Math.max(0,edits-2);
-      const pixel=await sharp(source).extract({left:1024,top:1536,width:1,height:1}).removeAlpha().raw().toBuffer();
-      assert.deepEqual([...pixel],colors[i]);
-      const [r,g,b]=outputColors[i];
-      const output=i===0?processed:await sharp({create:{width:2048,height:2048,channels:3,background:{r,g,b}}}).png().toBuffer();
-      result={data:[{b64_json:output.toString('base64')}]};
+      if(edits===6){
+        assert.match(prompt,/four selected comedians together/);
+        assert.doesNotMatch(prompt,/SOLO PORTRAIT/);
+        for(const [x,y,expected] of [[100,300,[24,24,25]],[100,1300,colors[1]],[400,1300,colors[2]],[900,1300,colors[3]]]){
+          const pixel=await sharp(source).extract({left:x,top:y,width:1,height:1}).removeAlpha().raw().toBuffer();
+          assert.deepEqual([...pixel],expected);
+        }
+        result={data:[{b64_json:processed.toString('base64')}]};
+      }else{
+        if(edits===1)soloPrompt=prompt;
+        assert.match(prompt,/SOLO PORTRAIT/);
+        assert.equal(prompt,soloPrompt);
+        const i=Math.max(0,edits-2);
+        const pixel=await sharp(source).extract({left:1024,top:1536,width:1,height:1}).removeAlpha().raw().toBuffer();
+        assert.deepEqual([...pixel],colors[i]);
+        const [r,g,b]=outputColors[i];
+        const output=i===0?processed:await sharp({create:{width:2048,height:2048,channels:3,background:{r,g,b}}}).png().toBuffer();
+        result={data:[{b64_json:output.toString('base64')}]};
+      }
     }else{res.writeHead(404);return res.end();}
     res.setHeader('content-type','application/json');res.end(JSON.stringify(result));
   });
@@ -322,6 +332,24 @@ test('panel writes → preview, export and public website read the same data acr
     for(let i=1;i<=4;i++)assert.ok(layout.includes('data-portrait-slot="'+i+'"'));
     const output=await bytes(panel,'/api/export-poster',{...fourInput,format:'post'});
     assert.equal((await sharp(output).metadata()).width,1080);
+    const battleInput={...fourInput,template:'битва'};
+    const battle=(await json(panel,'/api/templates')).find(t=>t.key===battleInput.template);
+    assert.deepEqual([battle.groupPhoto,battle.portraitSlots],[true,4]);
+    await select('template',{template:battle.key});
+    assert.equal((await publicCard()).photo,null);
+    await json(panel,'/api/render-posters',battleInput);
+    assert.equal(edits,6);
+    const groupCard=await publicCard();
+    assert.ok(groupCard.photo && groupCard.photo!==withFour.photo);
+    for(const url of Object.values(groupCard.webLayouts)){
+      const html=await (await request(site,url)).text();
+      assert.ok(html.includes('data-photo-composition="group-four"') && html.includes(groupCard.photo));
+    }
+    for(const format of ['qtickets','post','story']){
+      const html=await (await request(panel,'/api/live-poster?row=2&format='+format)).text();
+      const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
+      assert.deepEqual(await bytes(panel,image[0]),processed);
+    }
     await select('session',{participants:[...lineup].reverse()});
     assert.equal((await publicCard()).photo,null);
     assert.deepEqual(await readdir(panelCwd),[]);

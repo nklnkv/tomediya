@@ -4,13 +4,13 @@ import {capture,launchRenderer} from './html-posters.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 import {loadSheet} from './sources.mjs';
 import {normalizeName,checkLineup} from './model.mjs';
-import {usesFourPortraits,soloPosterRow} from '../sheet-values.mjs';
+import {usesGroupPhoto,usesFourPortraits,soloPosterRow} from '../sheet-values.mjs';
 
-export async function templateContactSheet(template){
+export async function templateFourPhoto(template,html){
   const {rows}=await loadSheet();
   for(const row of rows){
     if(row.template!==template||row.participants.length!==4)continue;
-    const photo=await existingPhoto(row.participants,row);
+    const photo=await existingPhoto(row.participants,{...row,groupPhoto:usesGroupPhoto(html)});
     if(photo)return 'data:image/png;base64,'+photo.toString('base64');
   }
   return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
@@ -28,7 +28,8 @@ export async function posterForRow(row,input,exportPng,renderer){
   const {html,size,participants}=await posterDocument(row,template,input.format);
   let page=html;
   if(html.includes('{{PHOTO}}')){
-    const photo=usesFourPortraits(html) && participants.length!==4 ? null : exportPng?await existingPhoto(participants,row):await previewPhotoFile(participants,row);
+    const session={...row,groupPhoto:usesGroupPhoto(html)};
+    const photo=usesFourPortraits(html) && participants.length!==4 ? null : exportPng?await existingPhoto(participants,session):await previewPhotoFile(participants,session);
     if(photo){
       const src=exportPng?'data:image/png;base64,'+photo.toString('base64'):'/preview-photo/'+photo+'?v='+encodeURIComponent(input.v||'');
       page=html.replaceAll('{{PHOTO}}',src);

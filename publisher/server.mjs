@@ -11,7 +11,7 @@ import {posterFile,renderVariant} from './render-posters.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
 import {initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
-import {livePoster,eventPosterInput,templateContactSheet} from './live-posters.mjs';
+import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {usesFourPortraits} from '../sheet-values.mjs';
 import {prepareSource} from './photo-source.mjs';
@@ -101,7 +101,7 @@ http.createServer(async(req,res)=>{
       const layout=['site','important'].includes(format)&&(await customSet(key))?.web?.[format];
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
-      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,{name:key,date:'25 ноября',time:'20:00',description:'Стендап в Томедии'},usesFourPortraits(layout.html)?await templateContactSheet(key):'/event-cards/comedian.png'));
+      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,{name:key,date:'25 ноября',time:'20:00',description:'Стендап в Томедии'},usesFourPortraits(layout.html)?await templateFourPhoto(key,layout.html):'/event-cards/comedian.png'));
     }
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
@@ -111,7 +111,7 @@ http.createServer(async(req,res)=>{
       let html=await renderVariant(template.key,app.key);
       if(html.includes('{{PHOTO}}')){
         const names=await listComedians();
-        const photo=usesFourPortraits(html)?await templateContactSheet(template.key):names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        const photo=usesFourPortraits(html)?await templateFourPhoto(template.key,html):names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
         html=html.replaceAll('{{PHOTO}}',photo);
       }
       return sendPosterHtml(html);

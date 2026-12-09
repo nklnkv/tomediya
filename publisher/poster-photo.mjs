@@ -12,7 +12,7 @@ async function optionalFile(path){
   try{return await readFile(path);}catch(e){if(e.code!=='ENOENT')throw e;}
 }
 const cacheFile=key=>join(folder,createHash('sha256').update(key).digest('hex')+'.png');
-async function loadOrCreate(names,key,keys,refresh,hooks,template){
+async function loadOrCreate(names,key,keys,refresh,hooks,session){
   const file=cacheFile(key);
   if(!refresh){
     for(const candidate of keys){
@@ -20,9 +20,9 @@ async function loadOrCreate(names,key,keys,refresh,hooks,template){
       if(saved){await hooks.save(saved);return saved;}
     }
   }
-  const photo=names.length===4
+  const photo=names.length===4&&!session.groupPhoto
     ? await contactSheet(names,async name=>editPortrait(await renderSource([name]),hooks.submitting,'сольный концерт'),1024)
-    : await editPortrait(await renderSource(names),hooks.submitting,template);
+    : await editPortrait(await renderSource(names,session.groupPhoto),hooks.submitting,session.template,session.groupPhoto);
   await hooks.save(photo);
   await mkdir(folder,{recursive:true});
   const temp=file+'.'+randomUUID()+'.tmp';
@@ -53,6 +53,6 @@ export async function rememberPhoto(participants,session,bytes){
 export async function photoFor(participants,session,refresh,hooks){
   const {key,keys,names}=keysFor(participants,session);
   if(pending.has(key))throw Error('Фото этого сеанса уже готовится.');
-  pending.set(key,loadOrCreate(names,key,keys,refresh,hooks,session.template).finally(()=>pending.delete(key)));
+  pending.set(key,loadOrCreate(names,key,keys,refresh,hooks,session).finally(()=>pending.delete(key)));
   return pending.get(key);
 }

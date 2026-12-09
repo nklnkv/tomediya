@@ -36,6 +36,7 @@ export function soloPosterRow(row,rows){
   return {...row,participants,posterTimes:[...new Set(sessions.map(clock))],photoTimes:[...new Set(sessions.map(r=>r.time))]};
 }
 export function posterPhotoKeys(session,lineupKey){
+  if(session.groupPhoto)return [JSON.stringify(['group-four',sessionPhotoKey(session,lineupKey)])];
   if(!session.photoTimes?.length)return [sessionPhotoKey(session,lineupKey),lineupKey];
   return [sessionPhotoKey({...session,time:'solo-day'},lineupKey),
     ...session.photoTimes.map(time=>sessionPhotoKey({...session,time},lineupKey)),lineupKey];
@@ -43,7 +44,8 @@ export function posterPhotoKeys(session,lineupKey){
 export function participantsFromRow(row,columns){
   return columns.map(i=>String(row[i]??'').trim()).filter(Boolean);
 }
-export function usesFourPortraits(html=''){return html.includes('data-portrait-slot="4"');}
+export function usesGroupPhoto(html=''){return html.includes('data-photo-composition="group-four"');}
+export function usesFourPortraits(html=''){return usesGroupPhoto(html)||html.includes('data-portrait-slot="4"');}
 export function posterParticipants(names,template,four=false){
   if(four)return names;
   const solo=isSoloTemplate(template);

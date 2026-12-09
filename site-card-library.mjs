@@ -3,7 +3,7 @@ import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {participantColumns,participantsFromRow,posterParticipants,usesFourPortraits,posterPhotoKeys,soloPosterRow} from './sheet-values.mjs';
+import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,usesFourPortraits,posterPhotoKeys,soloPosterRow} from './sheet-values.mjs';
 import {layouts} from './public/event-cards/card.js';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 
@@ -83,7 +83,7 @@ export function applyCardLibrary(events,library){
     if(variant==='best'||variant==='solo'||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
       const people=names.length?names:variant==='solo'?[event.title]:[];
       const lineupKey=people.map(n=>norm(n).replaceAll('ё','е')).join('|');
-      const keys=row?posterPhotoKeys(row,lineupKey):[lineupKey];
+      const keys=row?posterPhotoKeys({...row,groupPhoto:usesGroupPhoto(web?.layouts.site?.html)},lineupKey):[lineupKey];
       const photoKey=keys.map(key=>hash(key)+'.png').find(key=>library.photos.includes(key));
       if((!four||people.length===4)&&people.length&&photoKey)file=join(posterPhotoDirectory,photoKey);
       else if(!four&&people.length===1){
