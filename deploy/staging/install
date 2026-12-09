@@ -1,0 +1,129 @@
+#!/usr/bin/env bash
+# Run from a verified repository archive, in the administrator's interactive SSH session.
+set -euo pipefail
+umask 077
+die() { echo "Остановка: $*" >&2; exit 1; }
+[[ $EUID == 0 ]] || die 'запустите через sudo.'
+sha=${1:?Укажите полный SHA скачанного архива}
+[[ $sha =~ ^[0-9a-f]{40}$ ]] || die 'некорректный SHA.'
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+config=/etc/tomediya-staging
+root=/srv/tomediya-staging
+source_repo=/srv/tomediya-staging-source.git
+host=${STAGING_HOST:-77.91.112.144}
+[[ $host =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]*$ ]] || die 'некорректный адрес.'
+for tool in git curl docker ss python3 openssl flock; do command -v "$tool" >/dev/null || die "нужен $tool"; done
+docker compose version
+exec 8>/run/lock/tomediya-stage-install.lock
+flock -n 8 || die 'установка уже запущена.'
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+
+project=tomediya
+panel=$(docker ps -q --filter "label=com.docker.compose.project=$project" --filter label=com.docker.compose.service=publisher)
+[[ -n $panel && $panel != *$'\n'* ]] || die 'не удалось однозначно определить рабочий контейнер publisher.'
+for port in 9543 9544; do
+  owners=$(docker ps -q --filter "publish=$port")
+  if [[ -n $owners ]]; then
+    for id in $owners; do
+      [[ $(docker inspect -f '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}}' "$id") == tomediya-staging/gateway ]] || die "порт $port занят другим контейнером."
+    done
+  elif [[ -n $(ss -H -ltn "sport = :$port") ]]; then die "порт $port занят."
+  fi
+done
+
+# Read the paths as seen by the running application, then translate its mounts to host paths.
+docker exec -w /app "$panel" node --input-type=module -e '
+import {schedulePath, portraitDirectory, templateDirectory, posterPhotoDirectory} from "./card-data-paths.mjs";
+console.log(JSON.stringify([schedulePath(),portraitDirectory(),templateDirectory(),posterPhotoDirectory]));
+' >"$tmp/paths"
+docker inspect --format '{{json .Mounts}}' "$panel" >"$tmp/mounts"
+mkdir -p "$tmp/input"/{.publisher,assets,outputs}
+python3 - "$tmp" <<'PY'
+import json, sys
+from pathlib import Path
+base = Path(sys.argv[1])
+mounts = sorted(json.loads((base/'mounts').read_text()), key=lambda m: len(m['Destination']), reverse=True)
+paths = json.loads((base/'paths').read_text())
+for index, (path, target) in enumerate(zip(paths, ['.publisher/schedule.sqlite','assets/comedians','assets/custom-poster-templates','outputs/poster-photos'])):
+    path = Path(path)
+    for m in mounts:
+        dest = Path(m['Destination'])
+        if dest == path or dest in path.parents:
+            source = Path(m['Source']) / path.relative_to(dest)
+            if index == 0 and not source.is_file():
+                raise SystemExit(f'Файл базы отсутствует: {source}')
+            if source.exists():
+                (base/'input'/target).symlink_to(source)
+                print(f'{target}  ←  {source}')
+            break
+    else:
+        raise SystemExit(f'Для {path} не найден том рабочего контейнера. Проверьте конфигурацию хранения.')
+PY
+docker_dir=$(docker info --format '{{.DockerRootDir}}')
+df -h /srv "$docker_dir"
+if [[ ! -d $root/data ]]; then
+  need=$(du -skL "$tmp/input" | cut -f1)
+  avail=$(df -Pk /srv | awk 'END {print $4}')
+  (( avail > need )) || die 'не хватает места для копии данных.'
+fi
+if (( $(df -Pk "$docker_dir" | awk 'END {print $4}') < 4194304 )); then
+  read -r -p 'Для Docker свободно менее 4 ГиБ. Продолжить сборку? [y/N] ' choice </dev/tty
+  [[ $choice == y ]] || die 'установка прервана до сборки.'
+fi
+
+install -d -m 0755 "$config" "$config/tls"
+if [[ -f $config/release.conf ]]; then
+  # Preserve an existing administrator-owned staging configuration.
+  source "$config/release.conf"
+  host=${STAGING_HOST:?}
+  source_repo=${SOURCE_REPO:?}
+fi
+[[ $(realpath -m "$source_repo") == /srv/tomediya-staging-source.git ]] || die 'проверьте SOURCE_REPO: установщик использует отдельный клон /srv/tomediya-staging-source.git.'
+if [[ ! -e $source_repo ]]; then
+  git init --bare "$source_repo"
+  git --git-dir="$source_repo" remote add origin https://github.com/nklnkv/tomediya.git
+fi
+gitrepo=(git --git-dir="$source_repo")
+[[ $("${gitrepo[@]}" rev-parse --is-bare-repository) == true ]] || die 'для стенда нужен bare-репозиторий.'
+"${gitrepo[@]}" fetch --no-tags origin refs/heads/staging-vps
+[[ $("${gitrepo[@]}" rev-parse FETCH_HEAD) == "$sha" ]] || die 'ветка staging-vps обновилась; нужна команда для её нового SHA.'
+tls=$config/tls
+if [[ ! -e $tls/fullchain.pem && ! -e $tls/privkey.pem ]]; then
+  alt=DNS:$host
+  if [[ $host =~ ^[0-9.]+$ ]]; then alt=IP:$host; fi
+  openssl req -x509 -newkey rsa:3072 -nodes -days 90 -subj "/CN=$host" \
+    -addext "subjectAltName=$alt" -keyout "$tmp/privkey.pem" -out "$tmp/fullchain.pem" 2>/dev/null
+  install -m 0600 "$tmp/privkey.pem" "$tls/privkey.pem"
+  install -m 0644 "$tmp/fullchain.pem" "$tls/fullchain.pem"
+fi
+[[ -s $tls/fullchain.pem && -s $tls/privkey.pem ]] || die 'комплект TLS для стенда неполный.'
+cert_name=(-checkhost "$host")
+if [[ $host =~ ^[0-9.]+$ ]]; then cert_name=(-checkip "$host"); fi
+openssl x509 -in "$tls/fullchain.pem" -noout -checkend 0 >/dev/null || die 'сертификат стенда истёк.'
+openssl x509 -in "$tls/fullchain.pem" -noout "${cert_name[@]}" | grep -q 'does match certificate' || die 'сертификат не соответствует адресу стенда.'
+cmp -s <(openssl x509 -in "$tls/fullchain.pem" -pubkey -noout) <(openssl pkey -in "$tls/privkey.pem" -pubout) || die 'сертификат и ключ стенда не составляют пару.'
+openssl x509 -in "$tls/fullchain.pem" -noout -fingerprint -sha256 -enddate
+if [[ ! -s $tls/testers.htpasswd ]]; then
+  echo 'Задайте пароль пользователя tester для просмотра тестовой афиши.' >/dev/tty
+  hash=$(openssl passwd -6 </dev/tty)
+  printf 'tester:%s\n' "$hash" >"$tmp/testers.htpasswd"
+  install -m 0644 "$tmp/testers.htpasswd" "$tls/testers.htpasswd"
+fi
+if [[ ! -e $config/release.conf ]]; then
+  printf 'SOURCE_REPO=%q\nSTAGING_HOST=%q\n' "$source_repo" "$host" >"$tmp/release.conf"
+  if openssl verify -CAfile "$tls/fullchain.pem" "$tls/fullchain.pem" >/dev/null 2>&1; then
+    printf 'STAGING_CA=%q\n' "$tls/fullchain.pem" >>"$tmp/release.conf"
+  fi
+  install -m 0644 "$tmp/release.conf" "$config/release.conf"
+fi
+if [[ ! -e $root/data ]]; then bash "$here/seed" "$tmp/input"; fi
+[[ -s $root/data/schedule/schedule.sqlite ]] || die 'проверьте существующую тестовую базу.'
+install -m 0644 "$here"/{compose.yaml,booking.js,gateway.conf.template} "$config/"
+install -m 0755 "$here/release" /usr/local/sbin/tomediya-staging-release
+/usr/local/sbin/tomediya-staging-release staging-vps "$sha"
+export STAGING_HOST=$host STAGING_SHA=$sha
+stage=(docker compose --env-file /dev/null -p tomediya-staging -f "$config/compose.yaml")
+if "${stage[@]}" exec -T publisher node --input-type=module -e "import {openAccess} from './publisher/access.mjs';const db=openAccess();try{process.exitCode=db.members().length ? 1 : 0}finally{db.close()}"; then
+  "${stage[@]}" exec -T publisher node publisher/first-admin.mjs admin
+fi

@@ -18,6 +18,10 @@ repo=(git --git-dir="$SOURCE_REPO")
 "${repo[@]}" fetch --no-tags origin "refs/heads/$branch"
 export STAGING_SHA
 STAGING_SHA=$("${repo[@]}" rev-parse --verify 'FETCH_HEAD^{commit}')
+if [[ -n ${2:-} && $STAGING_SHA != "$2" ]]; then
+  echo 'Branch moved since the installer was downloaded.' >&2
+  exit 1
+fi
 compose=(docker compose --env-file /dev/null -p tomediya-staging -f "$config/compose.yaml")
 "${compose[@]}" config --quiet
 for file in fullchain.pem privkey.pem testers.htpasswd; do
