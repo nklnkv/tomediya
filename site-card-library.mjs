@@ -36,6 +36,7 @@ export async function loadCardLibrary(){
 export function applyCardLibrary(events,library){
   const files=new Map(), rows=new Map(), byEvent=new Map(),schedule=[];
   const webFiles=new Map(),eventTemplates=new Map();
+  const ranks=new Map();
   const importantIds=new Set(), importantNames=new Set(), linkedNames=new Set();
   const header=library?.values[0]||[];
   const idx=name=>header.indexOf(name);
@@ -56,6 +57,9 @@ export function applyCardLibrary(events,library){
       schedule.push(session);
       if(id)linkedNames.add(norm(session.name));
       if(row[idx('Важное мероприятие')]==='1'){
+        const rank=Number(row[idx('Порядок важных мероприятий')]);
+        const key=id?'id:'+id:'name:'+norm(session.name);
+        if(rank>0)ranks.set(key,Math.min(rank,ranks.get(key)??Infinity));
         if(id)importantIds.add(id);
         else importantNames.add(norm(session.name));
       }
@@ -101,7 +105,7 @@ export function applyCardLibrary(events,library){
       webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
       webLayouts[format]=path;
     }
-    return {...event,webLayouts,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
+    return {...event,importantRank:ranks.get(importantIds.has(eventId)?'id:'+eventId:'name:'+name),webLayouts,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
   });
   return {cards,files,webFiles};
 }

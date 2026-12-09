@@ -223,9 +223,10 @@ const posterSizes = new ResizeObserver(entries=>{
 });
 function renderImportantEvents(upcoming) {
   const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
-  for (const event of upcoming) {
+  const ordered=upcoming.filter(event=>event.important).sort((a,b)=>(a.importantRank??Infinity)-(b.importantRank??Infinity));
+  for (const event of ordered) {
     const id = event.id.split('-')[0];
-    if (!event.important || seen.has(id)) continue;
+    if (seen.has(id)) continue;
     seen.add(id);
     const start = new Date(event.start);
     const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),

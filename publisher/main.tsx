@@ -1,3 +1,4 @@
+import {ImportantOrder} from './ImportantOrder';
 import {SessionParticipants} from './SessionParticipants';
 import {WeekList,weekOf} from './WeekList';
 import {WeekDownload} from './WeekDownload';
@@ -83,7 +84,8 @@ function App(){
   const [tab,setTab]=useState("schedule");
   const [comedians,setComedians]=useState<string[]>([]);
   useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
-  const [missingOnly,setMissingOnly]=useState(false);
+  const [scheduleView,setScheduleView]=useState<'all'|'missing'|'important'>('all');
+  const missingOnly=scheduleView==='missing';
   const [preferredWeek,setPreferredWeek]=useState<string>();
   const [templates,setTemplates]=useState<Template[]>([]);
   async function refreshTemplates(){setTemplates(await api('templates'));}
@@ -263,9 +265,11 @@ function App(){
       </div></Dialog.Body>
     </Dialog>}
     {data&&<div className="tools" role="group" aria-label="Вид расписания">
-      <Button view={missingOnly?'flat':'normal'} aria-pressed={!missingOnly} onClick={()=>setMissingOnly(false)}>Все мероприятия</Button>
-      <Button disabled={offline} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>setMissingOnly(true)}>Нет в Qtickets {!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
+      <Button view={scheduleView==='all'?'normal':'flat'} aria-pressed={scheduleView==='all'} onClick={()=>setScheduleView('all')}>Все мероприятия</Button>
+      <Button disabled={offline} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>setScheduleView('missing')}>Нет в Qtickets {!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
+      <Button view={scheduleView==='important'?'normal':'flat'} aria-pressed={scheduleView==='important'} onClick={()=>setScheduleView('important')}>Важные мероприятия</Button>
     </div>}
+    {data&&scheduleView==='important'&&<ImportantOrder/>}
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
       <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
         setBatch(data);setApproveRows(false);
@@ -285,7 +289,7 @@ function App(){
       {!offline&&data.unpublished.length===0&&<p>Все будущие сеансы из расписания есть в Qtickets.</p>}
       {data.unpublished.map(r=><div key={r.row} className="missing-item"><button type="button" className="missing-row" onClick={()=>{
           const g=data.groups.find(g=>g.key===r.key);
-          if(g){select(g);setPreferredWeek(String(weekOf(r.date)));setMissingOnly(false);requestAnimationFrame(()=>{
+          if(g){select(g);setPreferredWeek(String(weekOf(r.date)));setScheduleView('all');requestAnimationFrame(()=>{
             const target=document.getElementById('session-'+r.row);
             target?.focus({preventScroll:true});target?.scrollIntoView({block:'center'});
           });}
@@ -310,7 +314,7 @@ function App(){
             await reload();setMessage(target.draft?'Черновик удалён.':target.showId?'Сеанс отключён в Qtickets и удалён из расписания.':'Сеанс удалён из расписания.');
           })}/>
       </Dialog>}
-    {data&&!missingOnly&&<div className="workspace"><Card className="event-picker" type="container" view="outlined" role="region" aria-label="Мероприятия">
+    {data&&scheduleView==='all'&&<div className="workspace"><Card className="event-picker" type="container" view="outlined" role="region" aria-label="Мероприятия">
       <Button view="action" size="l" width="max" disabled={busy} onClick={()=>void task(async()=>{
         const result=await api('schedule-save',{mode:'draft'});setSelected(result.key);await reload();
       })}><Icon data={Plus} size={16}/>Добавить мероприятие</Button>

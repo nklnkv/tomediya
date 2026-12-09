@@ -10,7 +10,7 @@ import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
-import {initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
+import {importantOrder,saveImportantOrder,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {usesFourPortraits} from '../sheet-values.mjs';
@@ -153,6 +153,7 @@ http.createServer(async(req,res)=>{
       if(req.method!=='POST'||!/^Bearer [\w-]{24}$/.test(req.headers.authorization||''))return json(403,{error:'Введите код из панели.'});
       return json(200,await pluginRequest(path.slice(8),req.headers.authorization.slice(7),await jsonBody(req,90*1024*1024)));
     }
+    if(req.method==='GET'&&path==='/api/important-order')return json(200,importantOrder());
     if(req.method==='GET'&&path==='/api/preview'){
       const [remote,history]=await Promise.all([current().then(events=>({events})).catch(e=>({events:[],error:e.message})),io.history()]);
       const events=remote.events;
@@ -197,6 +198,7 @@ http.createServer(async(req,res)=>{
         rendering.add(sessionKey);
       }else busy=true;
       try{
+        if(path==='/api/important-order')return json(200,saveImportantOrder(input));
         if(path==='/api/binding-review'||path==='/api/binding-save'){
           const events=await current();
           const event=events.find(e=>e.id===input.id);

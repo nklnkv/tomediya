@@ -290,3 +290,11 @@ article { container-type: inline-size; display: grid; gap: var(--g-spacing-6); }
 .lineup-entry ul {position:absolute;z-index:2;inset:auto auto 0 0;top:100%;bottom:auto;margin:3px 0 0;padding:4px;list-style:none;background:var(--g-color-base-background);border:1px solid var(--g-color-line-generic);border-radius:6px;min-width:100%;width:max-content;max-width:min(16rem,75vw)}
 .lineup-entry li {padding:6px 8px;cursor:pointer}
 .lineup-entry li:hover,.lineup-entry li[aria-selected=true] {background:var(--g-color-base-selection)}
+
+.important-order ol{list-style:none;padding:0;margin:16px 0}
+.important-order li{display:flex;align-items:center;gap:12px;padding:8px 12px;border-bottom:1px solid var(--g-color-line-generic)}
+.important-order li.moving{background:var(--g-color-base-selection)}
+.order-grip{display:grid;place-items:center;width:40px;height:40px;flex:none;color:var(--g-color-text-secondary);background:transparent;border:0;border-radius:6px;cursor:grab;touch-action:none;user-select:none}
+.order-grip:hover,.order-grip:focus-visible{background:var(--g-color-base-simple-hover);color:var(--g-color-text-primary)}
+.order-grip:active,.important-order .moving .order-grip{cursor:grabbing}
+.order-grip:disabled{cursor:default}

@@ -41,6 +41,7 @@ export function fromSheet(values) {
     row:i+2,separateKey:String(cells[header.indexOf('Ключ карточки')]||''),...Object.fromEntries(fields.map(([key,index])=>[key,String(cells[index]??'').trim()])),
     eventId:String(cells[header.indexOf('ID мероприятия Qtickets')]??'').trim(),
     eventType:String(cells[header.indexOf('Тип мероприятия')]||'Стендап'),
+    importantRank:Number(cells[header.indexOf('Порядок важных мероприятий')])||null,
     important:cells[header.indexOf('Важное мероприятие')]==='1'?'1':'0',
     showId:String(cells[header.indexOf('ID сеанса Qtickets')]??'').trim(),
     template:String(cells[header.indexOf('Шаблон афиши')]??'').trim(),

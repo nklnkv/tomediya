@@ -73,8 +73,49 @@ function ensureEventColumns(db){
   if(!headers.includes('Ключ карточки'))db.exec("ALTER TABLE sessions ADD COLUMN \"Ключ карточки\" TEXT NOT NULL DEFAULT ''");
   if(!headers.includes(columns.eventType))
     db.exec(`ALTER TABLE sessions ADD COLUMN "Тип мероприятия" TEXT NOT NULL DEFAULT 'Стендап'`);
+  if(!headers.includes('Порядок важных мероприятий'))
+    db.exec('ALTER TABLE sessions ADD COLUMN "Порядок важных мероприятий" INTEGER');
   if(!headers.includes(columns.important))
     db.exec(`ALTER TABLE sessions ADD COLUMN "Важное мероприятие" TEXT NOT NULL DEFAULT '0'`);
+}
+function importantGroups(rows){
+  const groups=new Map();
+  const linked=new Map();
+  for(const row of rows){
+    if(row.eventId)linked.set(groupKey(row),row.eventId);
+  }
+  const now=Date.now();
+  for(const row of rows){
+    if(row.important!=='1')continue;
+    const id=row.eventId||linked.get(groupKey(row)),key=id?'id:'+id:'name:'+groupKey(row);
+    let group=groups.get(key);
+    if(!group){
+      group={key,title:row.name,rank:Infinity,next:Infinity,rows:[]};
+      groups.set(key,group);
+    }
+    group.rows.push(row.row);
+    group.rank=Math.min(group.rank,row.importantRank||Infinity);
+    try{const start=startAt(row);if(start>=now)group.next=Math.min(group.next,start);}catch{/* Undated draft. */}
+  }
+  return [...groups.values()].sort((a,b)=>a.rank-b.rank||a.next-b.next||a.key.localeCompare(b.key,'ru'));
+}
+function orderView(groups){
+  return {items:groups.map(({key,title})=>({key,title})),revision:digest(groups.map(g=>g.key))};
+}
+export function importantOrder(){
+  return orderView(importantGroups(readSchedule().rows));
+}
+export function saveImportantOrder({keys,revision}){
+  return mutate(db=>{
+    const groups=importantGroups(fromSheet(grid(db)));
+    const byKey=new Map(groups.map(g=>[g.key,g]));
+    if(revision!==orderView(groups).revision)throw Error('Список важных мероприятий изменился. Обновите вкладку и повторите перенос.');
+    if(!Array.isArray(keys)||keys.length!==groups.length||new Set(keys).size!==keys.length||keys.some(k=>!byKey.has(k)))
+      throw Error('Проверьте список важных мероприятий.');
+    const set=db.prepare('UPDATE sessions SET "Порядок важных мероприятий"=? WHERE id=?');
+    keys.forEach((key,i)=>{for(const row of byKey.get(key).rows)set.run(i+1,row);});
+    return orderView(keys.map(key=>byKey.get(key)));
+  });
 }
 function mutate(fn){
   const db=connect(true);try{return transaction(db,()=>{ensureEventColumns(db);return fn(db);});}finally{db.close();}
@@ -225,6 +266,7 @@ export function editSchedule({mode,id,revision,fieldRevision,changes={}},matched
       }else if(Object.hasOwn(columns,k)&&typeof v==='string')fields[columns[k]]=v.trim();
       else throw Error('Неизвестное поле расписания.');
     }
+    if(changes.important==='0')fields['Порядок важных мероприятий']=null;
     const name=fields['Название']??base?.name;
     if(!name)throw Error('Укажите название мероприятия.');
     if(['add','new','session'].includes(mode)){
