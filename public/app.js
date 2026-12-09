@@ -32,6 +32,8 @@ for (const type of ['touchmove','wheel','keydown']) {
     manualScroll = true;
   }, {passive:true});
 }
+const posterEdgeMotion = matchMedia('(pointer:fine) and (prefers-reduced-motion:no-preference)');
+posterEdgeMotion.addEventListener('change',queueVisibilityUpdate);
 function queueVisibilityUpdate() {
   if (visibilityFrame) return;
   visibilityFrame = requestAnimationFrame(() => {
@@ -64,7 +66,7 @@ function queueVisibilityUpdate() {
         nearestRow = item;
       }
       const nextToEnter = bounds.top === above || bounds.top === below;
-      if ((visible === 0 && !nextToEnter) || visible === 1) {
+      if (!posterEdgeMotion.matches || (visible === 0 && !nextToEnter) || visible === 1) {
         if (item.classList.contains('at-scroll-edge')) {
           item.classList.remove('at-scroll-edge');
           for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
