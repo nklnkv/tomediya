@@ -41,6 +41,10 @@ const limit=15*1024*1024;
 let busy=false;
 const rendering=new Set();
 initializeSchedule();
+if(panelOrigin==='https://panel.stage.tomediya.ru'){
+  const {importPodkaty}=await import('./staging/import-podkaty.mjs');
+  await importPodkaty();
+}
 const backup=()=>{try{backupSchedule();}catch(e){console.error('Резервная копия расписания:',e.message);}};
 backup();setInterval(backup,3600000).unref();
 const posterQueue=await openPosterQueue();

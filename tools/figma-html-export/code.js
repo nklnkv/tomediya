@@ -61,7 +61,7 @@ async function exportFlow(frame,site) {
   const align = {MIN:'flex-start',MAX:'flex-end',CENTER:'center',SPACE_BETWEEN:'space-between',BASELINE:'baseline'};
   const visible = n => (n.children || []).filter(c => c.visible !== false);
   const name = n => n.name.trim().toLowerCase();
-  const isButton = n => ['button','кнопка'].includes(name(n));
+  const isButton = n => /^(button|кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = n => n.type === 'TEXT' && dynamicNames.includes(name(n));
   const photoLayer = n => ['photo','people','comedian','rectangle 30','inner'].includes(name(n)) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
   function dynamic(n) { return isButton(n) || isField(n) || photoLayer(n) || visible(n).some(dynamic); }
@@ -122,13 +122,25 @@ async function exportFlow(frame,site) {
         padding:[n.paddingTop,n.paddingRight,n.paddingBottom,n.paddingLeft].map(px).join(' ')});
       if(flex && n.itemSpacing<0) css.gap='0px';
       if(n.layoutWrap==='WRAP' && Number.isFinite(n.counterAxisSpacing))css['row-gap']=px(n.counterAxisSpacing);
-      const styles=await n.getCSSAsync();
+      const styles='getCSSAsync' in n ? await n.getCSSAsync() : {};
+      if(typeof n.cornerRadius==='number')css['border-radius']=px(n.cornerRadius);
       for(const key of ['background','background-color','border','border-radius','box-shadow','opacity']){
         if(styles[key] && !/var\(|url\(/.test(styles[key]))css[key]=styles[key];
       }
       const paints=Array.isArray(n.fills)?n.fills.filter(p=>p.visible!==false):[];
       if(paints.length===1 && paints[0].type==='SOLID')css.background=color(paints[0]);
-      else if(paints.length && !css.background)throw Error('Вынесите заливку «'+n.name+'» в отдельный декоративный слой.');
+      else if(paints.length===1 && paints[0].type==='PATTERN') {
+        const paint=paints[0];
+        if(paint.tileType!=='RECTANGULAR' || paint.spacing.x || paint.spacing.y || paint.opacity!==1)
+          throw Error('Для узора «'+n.name+'» требуется прямоугольная плитка без интервалов с непрозрачностью 100%.');
+        const tile=await figma.getNodeByIdAsync(paint.sourceNodeId);
+        const scale=paint.scalingFactor;
+        const bytes=await tile.exportAsync({format:'PNG',constraint:{type:'SCALE',value:Math.min(2,Math.max(0.25,scale*2))}});
+        css['background-image']='url(data:image/png;base64,'+figma.base64Encode(bytes)+')';
+        css['background-size']=px(tile.width*scale)+' '+px(tile.height*scale);
+        css['background-position']=({START:'left',CENTER:'center',END:'right'}[paint.horizontalAlignment]||'left')+' '+({START:'top',CENTER:'center',END:'bottom'}[paint.verticalAlignment]||'top');
+        css['background-repeat']='repeat';
+      } else if(paints.length && !css.background)throw Error('Вынесите заливку «'+n.name+'» в отдельный декоративный слой.');
       if(n.clipsContent)css.overflow='hidden';
       const children=await Promise.all(visible(n).map(c=>visit(c,n,inButton||isButton(n))));
       if(flex && n.itemSpacing<0) {

@@ -29,7 +29,8 @@ export function validateHtml(source,{requireName=true}={}){
     if(field==='name')title=true;
     const styles=node.tagName==='style'?node.childNodes.map(n=>n.value).join(''):attribute(node,'style')||'';
     const withoutEmbeddedFonts=styles.replace(/url\(data:font\/(?:ttf|woff2?);base64,[A-Za-z0-9+/=]+\)/gi,'');
-    if(/@import|url\(\s*['"]?(?!#)[a-z]+:/i.test(withoutEmbeddedFonts))throw Error('Используйте локальные стили и встроенную графику.');
+    const localStyles=withoutEmbeddedFonts.replace(/url\(\s*["']?data:image\/png;base64,[A-Za-z0-9+/=]+["']?\s*\)/gi,'');
+    if(/@import|url\(\s*['"]?(?!#)[a-z]+:/i.test(localStyles))throw Error('Используйте локальные стили и встроенную графику.');
   });
   if(requireName&&!title)throw Error('Добавьте в заголовок data-field="name".');
 }
