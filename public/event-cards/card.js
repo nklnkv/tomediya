@@ -251,25 +251,16 @@ function mountStoryFlow(root, art) {
   return true;
 }
 
-export function importantCard({importantFlow,flowRoot,template,title,dateLabel,dateKey,photoUrl,href,webLayout,artworkHtml,colorIndex=1}) {
-  const link = element(href?'a':'div','story-link');
-  if (href) link.href = href;
-  const date = element('time','story-date',dateLabel);
-  date.dateTime = dateKey;
-  const icon = element('span','story-icon');
-  icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
-  const face = element('span','story-face');
-  const gap = element('span','story-gap');
+function shapeStoryLayer(layer,poses,inset,radius,duration) {
+  const paths=poses.map(offsets=>'path("'+roundedShape(offsets,inset,radius,140,140)+'")');
+  layer.style.clipPath=paths[0];
+  if(duration) layer.animate(paths.map(clipPath=>({clipPath,easing:'ease-in-out'})),{duration,iterations:Infinity}).pause();
+}
+
+export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1},
+  poses=[cornerOffsets(4)],duration=0) {
   const art = element('span','story-art');
-  // Shared poses keep the frame, gap and image moving together.
-  const poses = Array.from({length:5},()=>cornerOffsets(4));
-  poses.push(poses[0]);
-  const duration = 14000 + Math.random()*6000;
-  for (const [layer,inset,radius] of [[icon,10,18],[gap,12,16],[art,14,14]]) {
-    const frames = poses.map(offsets=>({clipPath:'path("'+roundedShape(offsets,inset,radius,140,140)+'")',easing:'ease-in-out'}));
-    layer.style.clipPath = frames[0].clipPath;
-    layer.animate(frames,{duration,iterations:Infinity}).pause();
-  }
+  shapeStoryLayer(art,poses,14,14,duration);
   const variant = layouts[(template || '').trim().toLocaleLowerCase('ru')] || 'basic';
   art.dataset.layout = variant;
   art.style.setProperty('--story-fallback',['#ff4980','#ffdd34','#27e9d2'][colorIndex % 3]);
@@ -293,6 +284,25 @@ export function importantCard({importantFlow,flowRoot,template,title,dateLabel,d
       }).catch(fallback);
     } else fallback();
   }
+  return art;
+}
+
+export function importantCard(options) {
+  const {title,dateLabel,dateKey,href}=options;
+  const link = element(href?'a':'div','story-link');
+  if (href) link.href = href;
+  const date = element('time','story-date',dateLabel);
+  date.dateTime = dateKey;
+  const icon = element('span','story-icon');
+  icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
+  const face = element('span','story-face');
+  const gap = element('span','story-gap');
+  const poses = Array.from({length:5},()=>cornerOffsets(4));
+  poses.push(poses[0]);
+  const duration = 14000 + Math.random()*6000;
+  shapeStoryLayer(icon,poses,10,18,duration);
+  shapeStoryLayer(gap,poses,12,16,duration);
+  const art=importantArtwork(options,poses,duration);
   icon.append(gap,art);
   face.append(date,icon,element('span','story-title',title));
   link.append(face);

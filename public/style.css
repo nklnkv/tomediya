@@ -187,7 +187,8 @@ body:has(#booking[open]) { overflow:hidden }
   .booking-date { display:block; flex:none; font-weight:700 }
   .booking-bar button { position:absolute; right:8px; width:48px; height:48px; font-size:0; background:transparent url(/booking-close.svg) center / 24px no-repeat }
   .booking-cover { display:block; position:absolute; z-index:1; pointer-events:none; top:30px; left:30px;
-    width:clamp(64px,12vw,172px); aspect-ratio:1; object-fit:cover; border-radius:14px }
+    width:clamp(64px,12vw,172px); aspect-ratio:1 }
+  .booking-cover > .story-art { inset:50% auto auto 50%; width:140px; height:140px; margin:-70px; transform:scale(var(--cover-scale,1)) }
   .booking-fallback:not(.booking-error) > :is(.booking-placeholder,a) { display:none }
   .booking-fallback:not(.booking-error) > [role=status] { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
   .booking-fallback:not(.booking-error) .booking-desktop-loader {
