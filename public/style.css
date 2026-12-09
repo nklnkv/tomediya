@@ -16,6 +16,7 @@ html { background:var(--text) }
 [hidden] { display:none !important }
 body { margin:0; padding-top:var(--header-height); background:var(--text); color:var(--text); font:500 14px/1.35 var(--font) }
 .page-content { display:flow-root; min-height:calc(100vh - 48px - var(--safe-top)); background:var(--bg) }
+.page-content.playbill { background:var(--bg) url(/playbill-pattern.svg) center / 40px 40px repeat }
 body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,144px) + env(safe-area-inset-bottom)) }
 button,input,select { font:inherit }
 button,summary { cursor:pointer }
