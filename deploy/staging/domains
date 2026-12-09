@@ -7,7 +7,6 @@ site=stage.tomediya.ru
 panel=panel.stage.tomediya.ru
 vps=77.91.112.144
 dir=/etc/tomediya-staging
-vhost=/etc/nginx/conf.d/tomediya-stage-domains.conf
 webroot=/var/www/tomediya-staging-acme
 cert=/etc/letsencrypt/live/tomediya-staging-domains
 marker='# Managed by tomediya deploy/staging/domains'
@@ -23,8 +22,28 @@ for name in "$site" "$panel"; do
   getent ahostsv4 "$name" | awk '{print $1}' | sort -u | grep -Fx "$vps" >/dev/null || die "проверьте DNS $name."
 done
 nginx -t
-[[ ! -e $vhost ]] || grep -Fxq "$marker" "$vhost" || die "файл $vhost уже используется."
 tmp=$(mktemp -d)
+chmod 700 "$tmp"
+trap 'rm -rf "$tmp"' EXIT
+# Ask nginx itself which candidate it includes. Comment-only probes need no reload.
+vhost=''
+for folder in /etc/nginx/conf.d /etc/nginx/sites-enabled; do
+  [[ -d $folder ]] || continue
+  candidate=$folder/tomediya-stage-domains.conf
+  created=0
+  if [[ -e $candidate || -L $candidate ]]; then
+    grep -Fxq "$marker" "$candidate" || die "файл $candidate уже используется."
+  else
+    (set -C; printf '%s\n' "$marker" >"$candidate") || die "не удалось создать $candidate."
+    created=1
+  fi
+  included=0
+  if nginx -T >"$tmp/nginx-config" && grep -Fxq "# configuration file $candidate:" "$tmp/nginx-config"; then included=1; fi
+  if (( created )); then rm -f "$candidate"; fi
+  if (( included )); then vhost=$candidate; break; fi
+done
+[[ -n $vhost ]] || die 'nginx -T не включает файл стенда ни из conf.d, ни из sites-enabled.'
+echo "Конфигурация стенда: $vhost"
 for f in compose.yaml gateway.conf.template; do cp -p "$dir/$f" "$tmp/$f"; done
 if [[ -f $vhost ]]; then cp -p "$vhost" "$tmp/original.conf"; fi
 changed_edge=0
@@ -48,13 +67,13 @@ cleanup(){
   exit "$rc"
 }
 trap cleanup EXIT
-install -d -m 0755 "$webroot/.well-known/acme-challenge"
+install -d -m 0755 "$webroot" "$webroot/.well-known" "$webroot/.well-known/acme-challenge"
 cat >"$tmp/http" <<NGINX
 $marker
 server {
     listen 80;
     server_name $site $panel;
-    location ^~ /.well-known/acme-challenge/ { root $webroot; }
+    location ^~ /.well-known/acme-challenge/ { root $webroot; add_header X-Tomediya-ACME 1 always; }
     location / { return 301 https://\$host\$request_uri; }
 }
 NGINX
@@ -69,8 +88,20 @@ probe=$(openssl rand -hex 16)
 printf '%s' "$probe" >"$webroot/.well-known/acme-challenge/$probe"
 chmod 644 "$webroot/.well-known/acme-challenge/$probe"
 for name in "$site" "$panel"; do
-  reply=$(curl --noproxy '*' -fsS --retry 3 --max-time 8 --resolve "$name:80:127.0.0.1" "http://$name/.well-known/acme-challenge/$probe") || reply=''
-  if [[ $reply != "$probe" ]]; then rm -f "$webroot/.well-known/acme-challenge/$probe"; die "Nginx не обслуживает HTTP challenge для $name."; fi
+  # reload can return before the new workers accept their first request.
+  for attempt in {1..12}; do
+    status=$(curl --noproxy '*' -sS --max-time 3 --resolve "$name:80:127.0.0.1" \
+      -D "$tmp/headers" -o "$tmp/reply" -w '%{http_code}' "http://$name/.well-known/acme-challenge/$probe") || status=000
+    if [[ $status == 200 ]] && cmp -s "$tmp/reply" "$webroot/.well-known/acme-challenge/$probe"; then break; fi
+    if (( attempt == 12 )); then
+      rm -f "$webroot/.well-known/acme-challenge/$probe"
+      if grep -qi '^X-Tomediya-ACME: 1' "$tmp/headers"; then
+        die "$name: HTTP $status из блока стенда, проверьте доступ nginx к $webroot."
+      fi
+      die "$name: HTTP $status без метки стенда. Проверьте другой server_name или какой Nginx принимает 127.0.0.1:80."
+    fi
+    sleep 1
+  done
 done
 rm -f "$webroot/.well-known/acme-challenge/$probe"
 certbot certonly --webroot -w "$webroot" --cert-name tomediya-staging-domains -d "$site" -d "$panel" --keep-until-expiring --deploy-hook 'nginx -t && systemctl reload nginx'
