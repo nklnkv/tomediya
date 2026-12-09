@@ -232,6 +232,15 @@ test('panel writes → preview, export and public website read the same data acr
       await json(panel,'/api/template-manage',{...podkaty,apply:true,revision:statePlan.revision});
       await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo}));
       const buy=page.locator('.site-flow .event-buy');
+      for(const width of [375,820]){
+        await page.setViewportSize({width,height:700});
+        const margins=await page.locator('.site-flow').evaluate(flow=>{
+          const bg=flow.firstElementChild,outer=flow.getBoundingClientRect(),inner=bg.getBoundingClientRect();
+          return [inner.left-outer.left,outer.right-inner.right,inner.top-outer.top,outer.bottom-inner.bottom]
+            .map(distance=>distance*210/outer.height);
+        });
+        assert.ok(margins.every(value=>Math.abs(value-4)<0.05),'Figma STRETCH must preserve all four background insets');
+      }
       const visibleState=()=>buy.locator('[data-button-state]:visible').getAttribute('data-button-state');
       await page.mouse.move(0,0);
       assert.equal(await visibleState(),'default');

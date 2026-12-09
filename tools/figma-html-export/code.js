@@ -116,12 +116,23 @@ async function exportFlow(frame,site) {
       Object.assign(css,text.css);
       return {role:role==='group'?'text':role,css,text:n.characters,outline:text.outline};
     }
-    if (parent && (photoLayer(n) || (!dynamic(n) && !inButton))) {
+    const paints=Array.isArray(n.fills)?n.fills.filter(p=>p.visible!==false):[];
+    const pattern=paints[paints.length-1];
+    const solidBase=paints[0]?.type==='SOLID' ? paints[0] : null;
+    const tiled=pattern?.type==='PATTERN' && paints.length===(solidBase?2:1);
+    const simplePaint=!paints.length || (paints.length===1 && solidBase) || tiled;
+    const geometry=['FRAME','INSTANCE','COMPONENT','GROUP','RECTANGLE'].includes(n.type);
+    const supported=geometry && simplePaint && !(n.effects||[]).some(e=>e.visible!==false) &&
+      !(Array.isArray(n.strokes) && n.strokes.some(p=>p.visible!==false)) && !n.isMask &&
+      !visible(n).some(c=>c.isMask) && Math.abs(n.rotation||0)<0.001;
+    if (parent && (photoLayer(n) || (!dynamic(n) && !inButton && !supported))) {
       const photo=photoLayer(n);
       const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
-      return {role:'image',css,src:'data:image/png;base64,'+figma.base64Encode(bytes),photo};
+      // A replaced element with auto dimensions uses its intrinsic bitmap size.
+      // Let a normal layout box resolve all four insets before sizing the image.
+      return {role:'group',css,children:[{role:'image',css:{position:'absolute',left:'0',top:'0',width:'100%',height:'100%'},src:'data:image/png;base64,'+figma.base64Encode(bytes),photo}]};
     }
-    if (!parent || flex || 'children' in n) {
+    if (!parent || flex || 'children' in n || supported) {
       if(n.layoutMode==='GRID')throw Error('Для «'+n.name+'» используйте горизонтальный или вертикальный Auto Layout.');
       if (flex) Object.assign(css,{display:'flex','flex-direction':n.layoutMode==='HORIZONTAL'?'row':'column',
         'justify-content':align[n.primaryAxisAlignItems],'align-items':align[n.counterAxisAlignItems],
@@ -135,10 +146,9 @@ async function exportFlow(frame,site) {
       for(const key of ['background','background-color','border','border-radius','box-shadow','opacity']){
         if(styles[key] && !/var\(|url\(/.test(styles[key]))css[key]=styles[key];
       }
-      const paints=Array.isArray(n.fills)?n.fills.filter(p=>p.visible!==false):[];
-      if(paints.length===1 && paints[0].type==='SOLID')css.background=color(paints[0]);
-      else if(paints.length===1 && paints[0].type==='PATTERN') {
-        const paint=paints[0];
+      if(solidBase && simplePaint)css.background=color(solidBase);
+      if(tiled) {
+        const paint=pattern;
         if(paint.tileType!=='RECTANGULAR' || paint.spacing.x || paint.spacing.y || paint.opacity!==1)
           throw Error('Для узора «'+n.name+'» требуется прямоугольная плитка без интервалов с непрозрачностью 100%.');
         const tile=await figma.getNodeByIdAsync(paint.sourceNodeId);

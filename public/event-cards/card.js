@@ -90,6 +90,17 @@ function renderSiteFlow(root,card,fields) {
       for (const child of node.children) if(child.hasAttribute('data-flow-role'))el.append(build(child));
     }
     if (role==='button' && !el.matches('a,.event-buy-preview')) el.textContent='Ссылка уточняется';
+    // Older archives put STRETCH directly on an img. Give its insets a
+    // non-replaced containing box so intrinsic PNG dimensions cannot win.
+    if (role==='image' && el.style.position==='absolute' &&
+        ((el.style.width==='auto' && el.style.left && el.style.right) ||
+         (el.style.height==='auto' && el.style.top && el.style.bottom))) {
+      const box=document.createElement('div');
+      box.style.cssText=el.style.cssText;
+      el.style.cssText='display:block;width:100%;height:100%';
+      box.append(el);
+      return box;
+    }
     return el;
   }
   const layer=root.querySelector(':scope > [data-flow-role]');
