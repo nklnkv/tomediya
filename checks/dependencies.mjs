@@ -193,6 +193,15 @@ test('panel writes → preview, export and public website read the same data acr
       const links=schedulePage.locator('#important-events .story-link');
       await links.nth(1).waitFor();
       assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/103-204','/events/101-202']);
+      await schedulePage.goto(panel+'/#important');
+      await schedulePage.getByRole('button',{name:'Убрать из важных: Другой артист'}).click();
+      await schedulePage.waitForFunction(()=>document.querySelector('.important-order ol')?.getAttribute('aria-busy')==='false');
+      assert.deepEqual((await json(panel,'/api/important-order')).items.map(item=>item.key),['id:101']);
+      const afterRemoval=(await json(site,'/api/events')).events.find(event=>event.id==='103-204');
+      assert.equal(afterRemoval.important,false);
+      await schedulePage.goto(site);
+      await links.first().waitFor();
+      assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/101-202']);
       await schedulePage.close();
       const plugin=unzipSync(await bytes(panel,'/figma-template-plugin.zip'));
       const page=await browser.newPage();

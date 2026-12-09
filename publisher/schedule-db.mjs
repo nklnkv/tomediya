@@ -105,11 +105,17 @@ function orderView(groups){
 export function importantOrder(){
   return orderView(importantGroups(readSchedule().rows));
 }
-export function saveImportantOrder({keys,revision}){
+export function saveImportantOrder({keys,revision,removeKey}){
   return mutate(db=>{
     const groups=importantGroups(fromSheet(grid(db)));
     const byKey=new Map(groups.map(g=>[g.key,g]));
-    if(revision!==orderView(groups).revision)throw Error('Список важных мероприятий изменился. Обновите вкладку и повторите перенос.');
+    if(revision!==orderView(groups).revision)throw Error('Список важных мероприятий изменился. Обновите список и повторите действие.');
+    if(removeKey!==undefined){
+      const group=byKey.get(removeKey);
+      if(!group||keys!==undefined)throw Error('Выберите мероприятие из списка важных.');
+      for(const row of group.rows)update(db,row,{[columns.important]:'0','Порядок важных мероприятий':null});
+      return orderView(groups.filter(g=>g.key!==removeKey));
+    }
     if(!Array.isArray(keys)||keys.length!==groups.length||new Set(keys).size!==keys.length||keys.some(k=>!byKey.has(k)))
       throw Error('Проверьте список важных мероприятий.');
     const set=db.prepare('UPDATE sessions SET "Порядок важных мероприятий"=? WHERE id=?');

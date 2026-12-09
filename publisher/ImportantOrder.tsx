@@ -6,7 +6,7 @@ import {api} from './api';
 type Entry={key:string;title:string};
 type Order={items:Entry[];revision:string};
 
-export function ImportantOrder(){
+export function ImportantOrder({onRemoved}:{onRemoved:()=>void}){
   const [order,setOrder]=useState<Order>();
   const [moving,setMoving]=useState<string>();
   const [saving,setSaving]=useState(false);
@@ -18,12 +18,16 @@ export function ImportantOrder(){
       .catch(e=>{if(live)setError(e.message);});
     return ()=>{live=false;};
   },[]);
-  async function save(original:Order,items:Entry[]){
-    if(items.every((item,i)=>item.key===original.items[i].key))return;
+  async function save(original:Order,items:Entry[],removeKey?:string){
+    if(!removeKey&&items.every((item,i)=>item.key===original.items[i].key))return;
     setSaving(true);setError('');setOrder({...original,items});
-    try{setOrder(await api('important-order',{keys:items.map(item=>item.key),revision:original.revision}));}
+    try{
+      const change=removeKey?{removeKey}:{keys:items.map(item=>item.key)};
+      setOrder(await api('important-order',{...change,revision:original.revision}));
+      if(removeKey)onRemoved();
+    }
     catch(e){
-      setError(e instanceof Error?e.message:'Не удалось сохранить порядок.');
+      setError(e instanceof Error?e.message:'Не удалось сохранить изменения.');
       setOrder(await api('important-order').catch(()=>original));
     }finally{setSaving(false);}
   }
@@ -71,7 +75,9 @@ export function ImportantOrder(){
             const to=index+(e.key==='ArrowUp'?-1:1);
             if(to>=0&&to<order.items.length)void save(order,shift(order.items,index,to));
           }}><Icon data={Grip} size={18}/></button>
-        <span>{item.title}</span>
+        <span className="important-event-title">{item.title}</span>
+        <Button size="s" view="flat-secondary" disabled={saving||Boolean(moving)} aria-label={'Убрать из важных: '+item.title}
+          onClick={()=>void save(order,order.items.filter(entry=>entry.key!==item.key),item.key)}>Убрать из важных</Button>
       </li>)}
     </ol>}
     {error&&!order&&<Button onClick={()=>void api('important-order').then(result=>{setOrder(result);setError('');}).catch(e=>setError(e.message))}>Повторить</Button>}

@@ -281,7 +281,7 @@ function App(){
       <Button disabled={offline||!data} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>chooseView('missing')}>Нет в Qtickets {data&&!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
       <Button view={scheduleView==='important'?'normal':'flat'} aria-pressed={scheduleView==='important'} onClick={()=>chooseView('important')}>Важные мероприятия</Button>
     </div>
-    {scheduleView==='important'&&<ImportantOrder/>}
+    {scheduleView==='important'&&<ImportantOrder onRemoved={()=>void reload().catch(e=>setError(e.message))}/>}
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
       <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
         setBatch(data);setApproveRows(false);

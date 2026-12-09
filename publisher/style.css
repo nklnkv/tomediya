@@ -298,3 +298,5 @@ article { container-type: inline-size; display: grid; gap: var(--g-spacing-6); }
 .order-grip:hover,.order-grip:focus-visible{background:var(--g-color-base-simple-hover);color:var(--g-color-text-primary)}
 .order-grip:active,.important-order .moving .order-grip{cursor:grabbing}
 .order-grip:disabled{cursor:default}
+
+.important-event-title{flex:1;min-width:0;overflow-wrap:anywhere}
