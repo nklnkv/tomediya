@@ -63,8 +63,9 @@ async function exportFlow(frame,site) {
   const name = n => n.name.trim().toLowerCase();
   const isButton = n => name(n).startsWith('button') || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = n => n.type === 'TEXT' && dynamicNames.includes(name(n));
+  const slot = n => Number(/^comedian ([1-4])$/.exec(name(n))?.[1]||0);
   const photoLayer = n => ['photo','people','comedian','rectangle 30','inner'].includes(name(n)) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
-  function dynamic(n) { return isButton(n) || isField(n) || photoLayer(n) || visible(n).some(dynamic); }
+  function dynamic(n) { return isButton(n) || isField(n) || slot(n) || photoLayer(n) || visible(n).some(dynamic); }
   const buttons=[];
   function collectButtons(parent){
     for(const node of visible(parent)){
@@ -110,6 +111,15 @@ async function exportFlow(frame,site) {
         const value=n[bound+(dim==='width'?'Width':'Height')];
         if(Number.isFinite(value))css[bound+'-'+dim]=px(value);
       }
+    }
+    if (slot(n)) {
+      if(n.vectorPaths?.length!==1)throw Error('Для «'+n.name+'» нужен один замкнутый векторный контур.');
+      const i=slot(n)-1,side=Math.max(n.width,n.height);
+      return {role:'group',slot:i+1,mask:{path:n.vectorPaths[0].data,w:n.width,h:n.height},
+        css:{...css,overflow:'hidden'},children:[{role:'image',photo:true,
+          css:{position:'absolute',width:(200*side/n.width)+'%',height:(200*side/n.height)+'%',
+            left:(100*((n.width-side)/2-(i%2)*side)/n.width)+'%',
+            top:(100*((n.height-side)/2-Math.floor(i/2)*side)/n.height)+'%'},src:'{{PHOTO}}'}]};
     }
     if (n.type==='TEXT') {
       const text=textInfo(n,frame);

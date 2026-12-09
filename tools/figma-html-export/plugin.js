@@ -1,4 +1,6 @@
 var __defProp = Object.defineProperty;
+var __defProps = Object.defineProperties;
+var __getOwnPropDescs = Object.getOwnPropertyDescriptors;
 var __getOwnPropSymbols = Object.getOwnPropertySymbols;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __propIsEnum = Object.prototype.propertyIsEnumerable;
@@ -14,6 +16,7 @@ var __spreadValues = (a, b) => {
     }
   return a;
 };
+var __spreadProps = (a, b) => __defProps(a, __getOwnPropDescs(b));
 const dynamicNames = ["name", "description", "date", "time"];
 const purposes = ["qtickets", "post", "story", "site", "important"];
 function purpose(frame) {
@@ -95,9 +98,13 @@ async function exportFlow(frame, site) {
   const name = (n) => n.name.trim().toLowerCase();
   const isButton = (n) => name(n).startsWith("button") || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = (n) => n.type === "TEXT" && dynamicNames.includes(name(n));
+  const slot = (n) => {
+    var _a;
+    return Number(((_a = /^comedian ([1-4])$/.exec(name(n))) == null ? void 0 : _a[1]) || 0);
+  };
   const photoLayer = (n) => ["photo", "people", "comedian", "rectangle 30", "inner"].includes(name(n)) && Array.isArray(n.fills) && n.fills.some((p) => p.type === "IMAGE");
   function dynamic(n) {
-    return isButton(n) || isField(n) || photoLayer(n) || visible(n).some(dynamic);
+    return isButton(n) || isField(n) || slot(n) || photoLayer(n) || visible(n).some(dynamic);
   }
   const buttons = [];
   function collectButtons(parent) {
@@ -109,7 +116,7 @@ async function exportFlow(frame, site) {
   if (site) collectButtons(frame);
   if (site && (buttons.length !== 1 || !("children" in buttons[0]))) throw Error("\u0412 site \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0432\u0438\u0434\u0438\u043C\u044B\u0439 \u0444\u0440\u0435\u0439\u043C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441 \u0438\u043C\u0435\u043D\u0435\u043C button.");
   async function visit(n, parent, inButton) {
-    var _a, _b, _c, _d;
+    var _a, _b, _c, _d, _e;
     const css = { "box-sizing": "border-box", "min-width": "0", "min-height": "0" };
     const role = site && buttons.includes(n) ? "button" : isField(n) ? name(n) : "group";
     const flex = ["HORIZONTAL", "VERTICAL"].includes(n.layoutMode);
@@ -154,6 +161,28 @@ async function exportFlow(frame, site) {
         if (Number.isFinite(value)) css[bound + "-" + dim] = px(value);
       }
     }
+    if (slot(n)) {
+      if (((_b = n.vectorPaths) == null ? void 0 : _b.length) !== 1) throw Error("\u0414\u043B\u044F \xAB" + n.name + "\xBB \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0437\u0430\u043C\u043A\u043D\u0443\u0442\u044B\u0439 \u0432\u0435\u043A\u0442\u043E\u0440\u043D\u044B\u0439 \u043A\u043E\u043D\u0442\u0443\u0440.");
+      const i = slot(n) - 1, side = Math.max(n.width, n.height);
+      return {
+        role: "group",
+        slot: i + 1,
+        mask: { path: n.vectorPaths[0].data, w: n.width, h: n.height },
+        css: __spreadProps(__spreadValues({}, css), { overflow: "hidden" }),
+        children: [{
+          role: "image",
+          photo: true,
+          css: {
+            position: "absolute",
+            width: 200 * side / n.width + "%",
+            height: 200 * side / n.height + "%",
+            left: 100 * ((n.width - side) / 2 - i % 2 * side) / n.width + "%",
+            top: 100 * ((n.height - side) / 2 - Math.floor(i / 2) * side) / n.height + "%"
+          },
+          src: "{{PHOTO}}"
+        }]
+      };
+    }
     if (n.type === "TEXT") {
       const text = textInfo(n, frame);
       Object.assign(css, text.css);
@@ -161,13 +190,13 @@ async function exportFlow(frame, site) {
     }
     const paints = Array.isArray(n.fills) ? n.fills.filter((p) => p.visible !== false) : [];
     const pattern = paints[paints.length - 1];
-    const solidBase = ((_b = paints[0]) == null ? void 0 : _b.type) === "SOLID" ? paints[0] : null;
+    const solidBase = ((_c = paints[0]) == null ? void 0 : _c.type) === "SOLID" ? paints[0] : null;
     const tiled = (pattern == null ? void 0 : pattern.type) === "PATTERN" && paints.length === (solidBase ? 2 : 1);
     const simplePaint = !paints.length || paints.length === 1 && solidBase || tiled;
     const geometry = ["FRAME", "INSTANCE", "COMPONENT", "GROUP", "RECTANGLE"].includes(n.type);
     const strokes = Array.isArray(n.strokes) ? n.strokes.filter((p) => p.visible !== false) : [];
     const weight = n.strokeWeight;
-    const solidStroke = geometry && strokes.length === 1 && strokes[0].type === "SOLID" && Number.isFinite(weight) && weight > 0 && !((_c = n.dashPattern) == null ? void 0 : _c.length) && ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"].every((key) => n[key] === void 0 || n[key] === weight);
+    const solidStroke = geometry && strokes.length === 1 && strokes[0].type === "SOLID" && Number.isFinite(weight) && weight > 0 && !((_d = n.dashPattern) == null ? void 0 : _d.length) && ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"].every((key) => n[key] === void 0 || n[key] === weight);
     const supported = geometry && simplePaint && !(n.effects || []).some((e) => e.visible !== false) && (!strokes.length || solidStroke) && !n.isMask && !visible(n).some((c) => c.isMask) && Math.abs(n.rotation || 0) < 1e-3;
     if (parent && (photoLayer(n) || !dynamic(n) && !inButton && !supported)) {
       const photo = photoLayer(n);
@@ -236,7 +265,7 @@ async function exportFlow(frame, site) {
       if (role === "button" && n.type === "INSTANCE") {
         const main = await n.getMainComponentAsync();
         if (!main) throw Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043A\u043E\u043C\u043F\u043E\u043D\u0435\u043D\u0442 \xAB" + n.name + "\xBB.");
-        if (((_d = main.parent) == null ? void 0 : _d.type) === "COMPONENT_SET") {
+        if (((_e = main.parent) == null ? void 0 : _e.type) === "COMPONENT_SET") {
           const states = ["default", "hover", "pressed"];
           const props = main.variantProperties || {};
           const axis = Object.keys(props).find((k) => states.includes(String(props[k]).toLowerCase()));

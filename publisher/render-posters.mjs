@@ -1,7 +1,7 @@
 import {posterPixels} from './poster-pixels.mjs';
 
 import {customSet,fillCustom,sizes} from './template-library.mjs';
-import {posterParticipants,soloPosterRow,formatPosterTimes} from '../sheet-values.mjs';
+import {posterParticipants,usesFourPortraits,soloPosterRow,formatPosterTimes} from '../sheet-values.mjs';
 import {readFile,mkdir,access,writeFile,rename,rm} from 'node:fs/promises';
 import {join,basename} from 'node:path';
 
@@ -59,7 +59,7 @@ export async function posterDocument(row,template,format){
   const extra=custom?.extra?.find(app=>app.key===format);
   if(!extra&&(!Object.hasOwn(sizes,format)||(custom&&!custom[format])))throw Error('Формат отсутствует в шаблоне.');
   const html=await renderVariant(template,format,row,custom);
-  return {html,size:extra?.size||sizes[format],participants:posterParticipants(row.participants,custom?.textLayout||template)};
+  return {html,size:extra?.size||sizes[format],participants:posterParticipants(row.participants,custom?.textLayout||template,usesFourPortraits(html))};
 }
 export async function preparePosterJob(input,id){
   let formats=posterFormats(input.scope);
@@ -83,7 +83,10 @@ export async function preparePosterJob(input,id){
   if(refreshPhoto&&!needsPhoto)throw Error('В выбранном шаблоне нет сменной фотографии.');
   if(!input.photoOnly&&!input.exportOnly)throw Error('Выберите обновление фото или выгрузку на Диск.');
   if(input.photoOnly&&!refreshPhoto)throw Error('Подтвердите обновление фото.');
-  const participants=posterParticipants(row.participants,custom?.textLayout||template);
+  const four=variants.some(usesFourPortraits);
+  const participants=posterParticipants(row.participants,custom?.textLayout||template,four);
+  if(four && (participants.length!==4 || new Set(participants.map(normalizeName)).size!==4))
+    throw Error('Выберите четырёх разных комиков для четырёх слотов афиши.');
   return {id,streamExport:true,separateKey:row.separateKey,row,template,sessionId:row.row,name:row.name,date:row.date,time:row.time,photoTimes:row.photoTimes,
     scope:input.scope,formats,labels,photoOnly:input.photoOnly===true,exportOnly:input.exportOnly===true,needsPhoto,refreshPhoto,participants};
 }

@@ -20,7 +20,7 @@ async function loadOrCreate(names,key,keys,refresh,hooks,template){
       if(saved){await hooks.save(saved);return saved;}
     }
   }
-  const photo=await editPortrait(await renderSource(names),hooks.submitting,template);
+  const photo=await editPortrait(await renderSource(names),hooks.submitting,template,names.length===4);
   await hooks.save(photo);
   await mkdir(folder,{recursive:true});
   const temp=file+'.'+randomUUID()+'.tmp';

@@ -1,3 +1,4 @@
+import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
 import {webDocument,webPolicy,siteArtwork} from '../web-template.mjs';
 import http from 'node:http';
@@ -12,7 +13,8 @@ import {backupSchedule} from './schedule-backup.mjs';
 import {initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {livePoster,eventPosterInput} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
-import {prepareSource} from './photo-source.mjs';
+import {usesFourPortraits} from '../sheet-values.mjs';
+import {prepareSource,sampleContactSheet} from './photo-source.mjs';
 import {listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
 
 import {beginPoster,pluginRequest} from './figma-jobs.mjs';
@@ -41,6 +43,7 @@ const limit=15*1024*1024;
 let busy=false;
 const rendering=new Set();
 initializeSchedule();
+await installBundledTemplates();
 if(panelOrigin==='https://panel.stage.tomediya.ru'){
   const {importPodkaty}=await import('./staging/import-podkaty.mjs');
   await importPodkaty();
@@ -97,7 +100,7 @@ http.createServer(async(req,res)=>{
       const layout=['site','important'].includes(format)&&(await customSet(key))?.web?.[format];
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
-      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,{name:key,date:'25 ноября',time:'20:00',description:'Стендап в Томедии'},'/event-cards/comedian.png'));
+      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,{name:key,date:'25 ноября',time:'20:00',description:'Стендап в Томедии'},usesFourPortraits(layout.html)?await sampleContactSheet():'/event-cards/comedian.png'));
     }
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
@@ -107,7 +110,7 @@ http.createServer(async(req,res)=>{
       let html=await renderVariant(template.key,app.key);
       if(html.includes('{{PHOTO}}')){
         const names=await listComedians();
-        const photo=names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        const photo=usesFourPortraits(html)?await sampleContactSheet():names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
         html=html.replaceAll('{{PHOTO}}',photo);
       }
       return sendPosterHtml(html);

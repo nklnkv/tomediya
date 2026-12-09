@@ -77,6 +77,10 @@ function renderSiteFlow(root,card,fields) {
       el.style.pointerEvents='none';
       el.setAttribute('aria-hidden','true');
     }
+    if(/^[1-4]$/.test(node.dataset.portraitSlot) && /^polygon\([0-9.,%\s-]+\)$/.test(node.style.clipPath)){
+      el.dataset.portraitSlot=node.dataset.portraitSlot;
+      el.style.clipPath=node.style.clipPath;
+    }
     const radius=Number(node.dataset.outline);
     if (radius>0 && radius<=32) {
       const defs=document.createElementNS('http://www.w3.org/2000/svg','svg');

@@ -1,3 +1,4 @@
+import {usesFourPortraits} from '../sheet-values.mjs';
 import {siteArtwork} from '../web-template.mjs';
 import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
@@ -66,7 +67,7 @@ export async function listTemplatesWithPhotoFormats(){
       const source=custom?(custom[format]??custom.extra?.find(a=>a.key===format)?.html):await builtinHtml(entry,format);
       if(source.includes('{{PHOTO}}'))photoFormats.push(format);
     }
-    return {...entry,applications,photoFormats};
+    return {...entry,applications,photoFormats,portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
   }));
 }
 export async function saveTemplate({type,variant,mode,files,textLayout,engine}){

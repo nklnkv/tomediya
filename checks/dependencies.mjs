@@ -87,7 +87,17 @@ test('panel writes → preview, export and public website read the same data acr
     }else if(req.method==='POST'&&url.pathname==='/v1/images/edits'){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
-      edits++;result={data:[{b64_json:processed.toString('base64')}]};
+      edits++;
+      let edited=processed;
+      const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
+      if(String(form.get('prompt')).includes('2 by 2')){
+        edited=Buffer.from(await form.get('image[]').arrayBuffer());
+        for(const [i,expected] of [[18,68,136],[255,0,0],[0,255,0],[0,0,255]].entries()){
+          const pixel=await sharp(edited).extract({left:(i%2)*1024+512,top:Math.floor(i/2)*1024+768,width:1,height:1}).removeAlpha().raw().toBuffer();
+          assert.deepEqual([...pixel],expected);
+        }
+      }
+      result={data:[{b64_json:edited.toString('base64')}]};
     }else{res.writeHead(404);return res.end();}
     res.setHeader('content-type','application/json');res.end(JSON.stringify(result));
   });
@@ -268,6 +278,28 @@ test('panel writes → preview, export and public website read the same data acr
     }
     for(const origin of [panel,site])assert.ok((await bytes(origin,'/MartianGrotesk.ttf')).length>1000);
     assert.equal(edits,1);
+    const four='пьяные комики',lineup=[name,'Второй','Третий','Четвёртый'];
+    const packaged=(await json(panel,'/api/templates')).find(t=>t.key===four);
+    assert.deepEqual(new Set(packaged.webFormats),new Set(['site','important']));
+    const select=async(mode,changes)=>json(panel,'/api/schedule-save',{id:2,mode,
+      revision:(await json(panel,'/api/schedule-record?id=2')).revision,changes});
+    await select('template',{template:four});
+    const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true};
+    await assert.rejects(json(panel,'/api/render-posters',fourInput),/четырёх/);
+    for(const [i,n] of lineup.slice(1).entries()){
+      const face=await sharp({create:{width:64,height:64,channels:3,background:['#ff0000','#00ff00','#0000ff'][i]}}).png().toBuffer();
+      await json(panel,'/api/comedians',{name:n,bytes:face.toString('base64')});
+    }
+    await select('session',{participants:lineup});
+    await json(panel,'/api/render-posters',fourInput);
+    assert.equal(edits,2);
+    const withFour=await publicCard();assert.ok(withFour.photo);
+    const layout=await (await request(site,withFour.webLayouts.site)).text();
+    for(let i=1;i<=4;i++)assert.ok(layout.includes('data-portrait-slot="'+i+'"'));
+    const output=await bytes(panel,'/api/export-poster',{...fourInput,format:'post'});
+    assert.equal((await sharp(output).metadata()).width,1080);
+    await select('session',{participants:[...lineup].reverse()});
+    assert.equal((await publicCard()).photo,null);
     assert.deepEqual(await readdir(panelCwd),[]);
     assert.deepEqual(await readdir(siteCwd),[]);
     assert.ok((await readdir(join(data,'.publisher','backups'))).some(file=>file.endsWith('.sqlite')));

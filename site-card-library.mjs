@@ -3,7 +3,7 @@ import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {participantColumns,participantsFromRow,posterParticipants,posterPhotoKeys,soloPosterRow} from './sheet-values.mjs';
+import {participantColumns,participantsFromRow,posterParticipants,usesFourPortraits,posterPhotoKeys,soloPosterRow} from './sheet-values.mjs';
 import {layouts} from './public/event-cards/card.js';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 
@@ -74,17 +74,19 @@ export function applyCardLibrary(events,library){
     const important=importantIds.has(eventId)||(!linkedNames.has(name)&&importantNames.has(name));
     const options=byEvent.get(eventId);
     const template=row?.template||(options?.size===1?[...options][0]:null);
-    const variant=layouts[template],names=posterParticipants(row?.participants||[],template);
+    const variant=layouts[template];
     const keys=eventTemplates.get(eventId);
     const web=library?.webTemplates?.get(row?.templateKey||(keys?.size===1?[...keys][0]:''));
+    const four=usesFourPortraits(web?.layouts.site?.html);
+    const names=posterParticipants(row?.participants||[],template,four);
     let file;
     if(variant==='best'||variant==='solo'||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
       const people=names.length?names:variant==='solo'?[event.title]:[];
       const lineupKey=people.map(n=>norm(n).replaceAll('ё','е')).join('|');
       const keys=row?posterPhotoKeys(row,lineupKey):[lineupKey];
       const photoKey=keys.map(key=>hash(key)+'.png').find(key=>library.photos.includes(key));
-      if(people.length&&photoKey)file=join(posterPhotoDirectory,photoKey);
-      else if(people.length===1){
+      if((!four||people.length===4)&&people.length&&photoKey)file=join(posterPhotoDirectory,photoKey);
+      else if(!four&&people.length===1){
         const original=library.portraits.find(p=>norm(p)===norm(people[0])+'.png');
         if(original)file=join(portraitDirectory(),original);
       }

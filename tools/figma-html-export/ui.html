@@ -51,6 +51,16 @@ function makeDocument(file,changePhoto){
     function append(parent, node) {
       const el=doc.createElement(node.role==='image'?'img':'div');
       el.dataset.flowRole=node.role;
+      if(node.slot){
+        el.dataset.portraitSlot=node.slot;
+        const path=document.createElementNS(ns,'path');path.setAttribute('d',node.mask.path);
+        const length=path.getTotalLength(),points=[];
+        for(let i=0;i<160;i++){
+          const point=path.getPointAtLength(length*i/160);
+          points.push((point.x*100/node.mask.w).toFixed(3)+'% '+(point.y*100/node.mask.h).toFixed(3)+'%');
+        }
+        el.style.clipPath='polygon('+points.join(',')+')';
+      }
       if(node.buttonState)el.dataset.buttonState=node.buttonState;
       if (['name','description','time','date'].includes(node.role)) el.dataset.field=node.role;
       if (node.text) el.textContent=node.text;

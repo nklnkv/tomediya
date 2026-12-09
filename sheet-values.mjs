@@ -43,7 +43,9 @@ export function posterPhotoKeys(session,lineupKey){
 export function participantsFromRow(row,columns){
   return columns.map(i=>String(row[i]??'').trim()).filter(Boolean);
 }
-export function posterParticipants(names,template){
+export function usesFourPortraits(html=''){return html.includes('data-portrait-slot="4"');}
+export function posterParticipants(names,template,four=false){
+  if(four)return names;
   const solo=isSoloTemplate(template);
   return !solo&&names.length===3?names:names.slice(0,1);
 }

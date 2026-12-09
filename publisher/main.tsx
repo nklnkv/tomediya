@@ -194,6 +194,8 @@ function App(){
     const preparing=Boolean(posterJobs[sessionKey])||related.some(j=>!['done','uncertain','failed'].includes(j.phase));
     const photoVersion=related.filter(j=>j.phase==='done').map(j=>j.id).join('-');
     const sessionPhoto=normalize(g.title)==='лучший стендап';
+    const slots=templates.find(t=>t.key===template)?.portraitSlots;
+    const missingSlots=Boolean(slots && r.participants?.length!==slots);
     const usesPhoto=(!sessionPhoto||!ticketPoster)&&templates.find(t=>t.key===template)?.photoFormats?.some(f=>sessionPhoto?f!=='site':ticketPoster?f==='qtickets':f!=='site'&&f!=='qtickets');
     const apps=templates.find(t=>t.key===template)?.applications?.filter(a=>ticketPoster?a.key==='qtickets':uniqueCovers||a.key!=='qtickets')||[];
     async function refreshPhoto(){
@@ -209,10 +211,11 @@ function App(){
     }
     return <>
       {scope==='qtickets'&&publishButton&&<div className="tools">{publishButton}</div>}
+      {usesPhoto&&missingSlots&&<Text variant="caption-2">Выберите четырёх комиков в составе сеанса, затем обновите фото.</Text>}
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={g.editRevision+photoVersion}/>
-        {usesPhoto&&<Tooltip content="Обновить фото"><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing}
+        {usesPhoto&&<Tooltip content="Обновить фото"><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;

@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import catalogHashes from './figma-portrait-hashes.json' with {type:'json'};
 import {listComedians,readComedian} from './comedians.mjs';
 import {loadSheet} from './sources.mjs';
-import {posterParticipants,soloPosterRow} from '../sheet-values.mjs';
+import {customSet} from './template-library.mjs';
+import {usesFourPortraits,posterParticipants,soloPosterRow} from '../sheet-values.mjs';
 
 // Figma frames 4536:3486 and 4536:3396, in back-to-front order.
 const layouts={
@@ -33,8 +34,22 @@ async function clearCatalogCanvas(bytes){
   }
   return sharp(data,{raw:{width,height,channels:4}}).png().toBuffer();
 }
+async function contactSheet(names,source,cellSize){
+  const cells=[];
+  for(const [i,name] of names.entries()){
+    const input=await sharp(await source(name)).resize(cellSize,cellSize,{fit:'cover'}).png().toBuffer();
+    cells.push({input,left:(i%2)*cellSize,top:Math.floor(i/2)*cellSize});
+  }
+  return sharp({create:{width:cellSize*2,height:cellSize*2,channels:3,background:'#181819'}}).composite(cells).png().toBuffer();
+}
+export async function sampleContactSheet(){
+  const names=(await listComedians()).slice(0,4);
+  if(!names.length)return '';
+  return 'data:image/png;base64,'+(await contactSheet(names,readComedian,256)).toString('base64');
+}
 export async function renderSource(participants){
   const people=participants.filter(Boolean);
+  if(people.length===4)return contactSheet(people,name=>renderSource([name]),1024);
   const slots=layouts[people.length];
   if(!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
   const library=await listComedians();
@@ -60,7 +75,10 @@ export async function prepareSource(input){
   const {rows}=await loadSheet();
   const row=rows.find(r=>r.row===input.row&&r.name===input.title&&r.date===input.date&&r.time===input.time);
   if(!row)throw Error('Сеанс изменился. Обновите панель.');
-  const participants=posterParticipants(soloPosterRow(row,rows).participants,row.template);
+  const set=row.template && await customSet(row.template);
+  const four=usesFourPortraits(set?.web?.site?.html);
+  const participants=posterParticipants(soloPosterRow(row,rows).participants,row.template,four);
+  if(four && participants.length!==4)throw Error('Выберите четырёх комиков для предпросмотра.');
   const bytes=await renderSource(participants);
   return {url:'data:image/png;base64,'+bytes.toString('base64'),participants};
 }
