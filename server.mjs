@@ -188,7 +188,7 @@ Object.assign(files,{'/booking.js':['booking.js','text/javascript; charset=utf-8
 files['/booking-wave.webp'] = ['booking-wave.webp','image/webp'];
 files['/booking-close.svg'] = ['booking-close.svg','image/svg+xml'];
 files['/event-hall.webp'] = ['event-hall.webp','image/webp'];
-for (const name of ['tomediya', 'return-icon', 'calendar-next', 'playbill-pattern']) {
+for (const name of ['tomediya', 'return-icon', 'calendar-next']) {
   files['/' + name + '.svg'] = [name + '.svg', 'image/svg+xml'];
 }
 files['/MartianGrotesk.ttf'] = ['../assets/poster-templates/MartianGrotesk.ttf', 'font/ttf'];
