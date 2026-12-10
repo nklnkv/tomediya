@@ -1,3 +1,6 @@
+import {join} from 'node:path';
+import {posterPhotoDirectory} from '../card-data-paths.mjs';
+import {frameSoloTicketPhoto} from './solo-ticket-crop.mjs';
 import {posterDocument} from './render-posters.mjs';
 import {existingPhoto,previewPhotoFile} from './poster-photo.mjs';
 import {capture,launchRenderer} from './html-posters.mjs';
@@ -32,7 +35,8 @@ export async function posterForRow(row,input,exportPng,renderer){
     const photo=usesFourPortraits(html) && participants.length!==4 ? null : exportPng?await existingPhoto(participants,session):await previewPhotoFile(participants,session);
     if(photo){
       const src=exportPng?'data:image/png;base64,'+photo.toString('base64'):'/preview-photo/'+photo+'?v='+encodeURIComponent(input.v||'');
-      page=html.replaceAll('{{PHOTO}}',src);
+      page=await frameSoloTicketPhoto(html,exportPng?photo:join(posterPhotoDirectory,photo));
+      page=page.replaceAll('{{PHOTO}}',src);
     }else{
       if(exportPng)throw Error('Для этой афиши требуется фото. Нажмите «Обновить фото» в карточке сеанса.');
       page=html.replaceAll('{{PHOTO}}','data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')

@@ -1,3 +1,4 @@
+import {frameSoloTicketPhoto} from './solo-ticket-crop.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 
 import {customSet,fillCustom,sizes} from './template-library.mjs';
@@ -98,7 +99,8 @@ export async function finishPosterJob(job,progress,{root=output,launch=launchRen
       const file=join(stage,format+'.png');
       if(!await access(file).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e;})){
         const html=await readFile(join(stage,format+'.html'),'utf8');
-        const full=photo?html.replaceAll('photo.png','data:image/png;base64,'+photo.toString('base64')):html;
+        const framed=photo?await frameSoloTicketPhoto(html,photo):html;
+        const full=photo?framed.replaceAll('photo.png','data:image/png;base64,'+photo.toString('base64')):framed;
         browser??=await launch();
         const layout=job.dimensions[format];
         const target=posterPixels[format]||layout;
