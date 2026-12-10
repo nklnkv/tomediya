@@ -197,7 +197,7 @@ const cardAssets = {
   'text/javascript; charset=utf-8': ['card.js','preview.js'],
   'text/css; charset=utf-8': ['cards.css'],
   'image/svg+xml': ['caterpillar.svg','cats.svg','champaigne.svg','finger.svg','stars.svg','stool.svg','friday.svg','ruler.svg'],
-  'image/png': ['comedian.png','property1site.png']
+  'image/png': ['comedian.png','property1site.png','ruler.png']
 };
 for (const [mime,names] of Object.entries(cardAssets)) {
   for (const name of names) files['/event-cards/'+name] = ['event-cards/'+name,mime];

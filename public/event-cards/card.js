@@ -123,18 +123,6 @@ const illustrationFiles = {
   night:'stars.svg', cats:'cats.svg', finger:'finger.svg', mic:'stool.svg',
 };
 
-let nextRulerPattern = 0;
-function eventRuler() {
-  const strip = element('span','event-illustration event-ruler');
-  const svg = svgNode('svg',{viewBox:'0 0 57 100',preserveAspectRatio:'xMinYMax meet','aria-hidden':'true'});
-  const id = 'event-ruler-' + ++nextRulerPattern;
-  const pattern = svgNode('pattern',{id,width:57,height:100,patternUnits:'userSpaceOnUse'});
-  pattern.append(svgNode('image',{href:'/event-cards/ruler.svg',width:57,height:100}));
-  svg.append(pattern,svgNode('rect',{width:'100%',height:100,fill:'url(#'+id+')'}));
-  strip.append(svg);
-  return strip;
-}
-
 export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, artworkHtml, siteFlow, flowRoot, fieldColors, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
@@ -146,7 +134,7 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
     art.draggable = false;
     card.append(art);
   } else if (!webLayout && variant === 'long') {
-    card.append(eventRuler());
+    card.append(element('span','event-illustration event-ruler'));
   }
   if ((variant === 'best' || variant === 'night') && !document.getElementById('event-title-outside')) {
     // Subtract the glyph itself from its expanded silhouette.
@@ -321,15 +309,7 @@ export function importantArtwork({template,photoUrl,webLayout,artworkHtml,import
     art.append(illustration);
   }
   if (!webLayout && variant === 'long') {
-    const strip = element('span','story-ruler');
-    // Four 57px tiles cover the 140px icon at its original horizontal offset.
-    for (let i=0; i<4; i++) {
-      const tile = document.createElement('img');
-      tile.alt = '';
-      tile.src = '/event-cards/ruler.svg';
-      strip.append(tile);
-    }
-    art.append(strip);
+    art.append(element('span','story-ruler'));
   }
   if (photoUrl && ['best','solo','basic'].includes(variant)) {
     const photo = document.createElement('img');

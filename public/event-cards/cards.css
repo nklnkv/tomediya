@@ -22,8 +22,9 @@ article.event-card { border-radius:8px }
 .event-card[data-layout=new] { --x:calc(var(--unit) * 24); --y:7.09%; --w:calc(var(--unit) * 200); --h:40.58% }
 .event-card[data-layout=beer] { background:linear-gradient(to bottom,var(--paper) 29.524%,var(--yellow) 29.524%) }
 .event-card[data-layout=friday] { --x:calc(var(--unit) * 16); --y:7.619%; --w:calc(var(--unit) * 192); --h:33.333% }
-.event-ruler { overflow:hidden; background:var(--yellow) }
-.event-ruler svg { position:absolute; bottom:0; width:100%; height:calc(var(--unit) * 100) }
+.event-ruler,.story-ruler { background-color:var(--yellow); overflow:hidden }
+.event-ruler::after,.story-ruler::after { content:""; position:absolute; inset:auto 0 0 var(--ruler-inset); height:var(--ruler-band); background:url(ruler.png) left bottom / var(--ruler-pitch) auto repeat-x }
+.event-ruler { --ruler-inset:calc(10 * var(--unit)); --ruler-band:calc(25 * var(--unit)); --ruler-pitch:calc(57 * var(--unit)) }
 .event-card[data-layout=saturday] { --x:calc(50% - var(--unit) * 129); --y:8.571%; --w:calc(var(--unit) * 258); --h:37.143% }
 .event-card[data-layout=long] { --x:0; --y:0; --w:100%; --h:34.286% }
 .event-card[data-layout=night] { color:var(--paper); --x:calc(50% - var(--unit) * 105); --y:10.476%; --w:calc(var(--unit) * 210); --h:34.286% }
@@ -161,9 +162,7 @@ article.event-card { border-radius:8px }
 .story-art[data-layout=mic] { --story-color:#27e9d2; --story-size:154px; --story-top:-21px }
 .story-art[data-layout=beer] { background:linear-gradient(to bottom,var(--text) 46px,var(--yellow) 46px) }
 .story-art[data-layout=long] { background:var(--text) }
-.story-ruler { position:absolute; inset:0 0 auto; height:46px; display:flex; align-items:flex-end; overflow:hidden; background:var(--yellow) }
-.story-ruler img { flex:none; width:57px; height:100px }
-.story-ruler img:first-child { margin-left:-35px }
+.story-ruler { position:absolute; inset:0 0 auto; height:46px; --ruler-inset:22px; --ruler-band:32px; --ruler-pitch:42.75px }
 .story-title { text-align:center; font-size:10px; line-height:12px; text-box:trim-both cap alphabetic; overflow-wrap:anywhere }
 
 .card-preview.important-preview { --bg:#181819; --text:#f0eee3; --yellow:#ffdd34; background:var(--bg); color:var(--text); font:500 14px/1.35 Martian,Arial,sans-serif }
