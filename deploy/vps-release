@@ -1,12 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ ! ${SSH_ORIGINAL_COMMAND:-} =~ ^(check|deploy)\ ([0-9a-f]{40})$ ]]; then
+if [[ -z ${SSH_ORIGINAL_COMMAND:-} && $# == 1 && $1 == --prune-current ]]; then
+  mode=prune
+elif [[ ${SSH_ORIGINAL_COMMAND:-} =~ ^(check|deploy)\ ([0-9a-f]{40})$ ]]; then
+  mode=${BASH_REMATCH[1]}
+  sha=${BASH_REMATCH[2]}
+else
   echo 'Expected check or deploy followed by a full commit SHA' >&2
   exit 2
 fi
-mode=${BASH_REMATCH[1]}
-sha=${BASH_REMATCH[2]}
 # Administrator-owned settings for the existing production Compose project.
 source /etc/tomediya-release.conf
 cd "${APP_DIR:?}"
@@ -14,6 +17,57 @@ cd "${APP_DIR:?}"
 export COMPOSE_PROJECT_NAME
 exec 9>"$SOURCE_REPO/release.lock"
 flock -n 9
+export COMPOSE_FILE
+compose=(docker compose --project-directory "$APP_DIR")
+
+prune_old_releases() {
+  local service container ref image tag active= images failure=0
+  for service in website publisher; do
+    container=$("${compose[@]}" ps -q "$service")
+    ref=$(docker inspect --format '{{.Config.Image}}' "$container")
+    tag=${ref##*:}
+    if [[ $ref != "tomediya-$service:$tag" || ! $tag =~ ^[0-9a-f]{40}$ ||
+          ( -n $active && $tag != "$active" ) || ( $mode == deploy && $tag != "${sha:-}" ) ]]; then
+      echo "Cannot confirm a single production release: $service uses $ref" >&2
+      return 1
+    fi
+    image=$(docker inspect --format '{{.Image}}' "$container")
+    [[ $(docker image inspect --format '{{.Id}}' "$ref") == "$image" ]] || return 1
+    active=$tag
+    # Some production Compose configurations have no healthcheck. Probe the
+    # actual application in each running container before discarding rollback tags.
+    local attempt
+    for attempt in {1..10}; do
+      if docker exec "$container" node -e '
+        const panel = process.argv[1] === "publisher";
+        const port = panel ? process.env.PUBLISHER_PORT || 3010 : process.env.PORT || 3000;
+        const origin = new URL((panel && process.env.PUBLISHER_ORIGIN) || "http://127.0.0.1:" + port);
+        const path = panel && origin.protocol === "https:" ? "/account/login" : "/";
+        require("node:http").get({hostname:"127.0.0.1", port, path, headers:{host:origin.host},
+          signal:AbortSignal.timeout(3000)}, res => {res.resume(); process.exitCode = res.statusCode === 200 ? 0 : 1;})
+          .on("error", () => {process.exitCode = 1;});
+      ' "$service"; then break; fi
+      if (( attempt == 10 )); then echo "$service failed its HTTP check; keeping previous images." >&2; return 1; fi
+      sleep 1
+    done
+  done
+  images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
+  while IFS= read -r ref; do
+    [[ $ref =~ ^tomediya-(website|publisher):([0-9a-f]{40})$ ]] || continue
+    [[ ${BASH_REMATCH[2]} != "$active" ]] || continue
+    docker image rm --no-prune "$ref" || failure=1
+  done <<< "$images"
+  if (( failure )); then
+    echo "Production $active is running, but some old image tags could not be removed." >&2
+    return 1
+  fi
+  echo "Retained production release $active (website and publisher)."
+}
+
+if [[ $mode == prune ]]; then
+  prune_old_releases
+  exit
+fi
 git --git-dir="$SOURCE_REPO" fetch --no-tags origin refs/heads/main
 [[ $(git --git-dir="$SOURCE_REPO" rev-parse FETCH_HEAD) == "$sha" ]] || {
   echo 'Requested commit differs from origin/main' >&2
@@ -22,22 +76,33 @@ git --git-dir="$SOURCE_REPO" fetch --no-tags origin refs/heads/main
 test -f .env
 test -f .publisher/schedule.sqlite
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+tag=$sha
+check_images=()
+cleanup() {
+  local status=$? ref
+  for ref in "${check_images[@]}"; do docker image rm --no-prune "$ref" || status=1; done
+  rm -rf "$tmp"
+  exit "$status"
+}
+trap cleanup EXIT
+if [[ $mode == check ]]; then tag=check-${tmp##*/}; fi
 mkdir "$tmp/src"
 git --git-dir="$SOURCE_REPO" archive "$sha" | tar -x -C "$tmp/src"
 for service in website publisher; do
-  docker build --target "$service" -t "tomediya-$service:$sha" "$tmp/src"
+  ref="tomediya-$service:$tag"
+  docker build --target "$service" -t "$ref" "$tmp/src"
+  if [[ $mode == check ]]; then check_images+=("$ref"); fi
 done
 cat > "$tmp/images.yaml" <<YAML
 services:
   website:
-    image: tomediya-website:$sha
+    image: tomediya-website:$tag
   publisher:
-    image: tomediya-publisher:$sha
+    image: tomediya-publisher:$tag
 YAML
 export COMPOSE_FILE="$COMPOSE_FILE:$tmp/images.yaml"
-compose=(docker compose --project-directory "$APP_DIR")
 "${compose[@]}" config --quiet
 if [[ $mode == deploy ]]; then
   "${compose[@]}" up -d --no-deps --no-build --pull never --wait website publisher
+  prune_old_releases
 fi
