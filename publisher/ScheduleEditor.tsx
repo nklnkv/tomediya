@@ -4,7 +4,7 @@ import {Choice} from './Choice';
 import {api} from './api';
 
 export type EditTarget={mode:'new'|'add'|'event'|'session';id?:number};
-const common:Record<string,string>={name:'Название',template:'Шаблон афиши',venue:'Площадка',address:'Адрес',description:'Описание',scheme:'Схема',front:'Первый ряд, ₽',other:'Второй ряд, ₽',bar:'Бар, ₽',general:'Место в зале, ₽',quantity:'Количество билетов',website:'Страница продаж',notes:'Уточнения',age:'Возраст',city:'Город',currency:'Валюта',payment:'Получатель платежей',gateway:'Передача по шлюзу',fee:'Сервисный сбор'};
+const common:Record<string,string>={name:'Название',template:'Шаблон афиши',venue:'Площадка',address:'Адрес',description:'Описание',disclaimer:'Дисклеймер',scheme:'Схема',front:'Первый ряд, ₽',other:'Второй ряд, ₽',bar:'Бар, ₽',general:'Место в зале, ₽',quantity:'Количество билетов',website:'Страница продаж',notes:'Уточнения',age:'Возраст',city:'Город',currency:'Валюта',payment:'Получатель платежей',gateway:'Передача по шлюзу',fee:'Сервисный сбор'};
 const session:Record<string,string>={date:'Дата',time:'Начало по Томску',participants:'Участники по порядку'};
 const initial:Record<string,string>={city:'Томск',currency:'RUB',age:'18+',payment:'ИП Николаенков А.В.',gateway:'Все билеты',fee:'10%',scheme:'Место в зале',quantity:'50'};
 export function ScheduleEditor({target,templates,close,saved}:{target:EditTarget;templates:string[];close:()=>void;saved:(key:string)=>void}){
@@ -59,7 +59,7 @@ export function ScheduleEditor({target,templates,close,saved}:{target:EditTarget
             options={[...new Set([...options,value])].map(v=>({value:v,content:v||'Не выбран'}))} onChange={onUpdate}/>;
         }
         return <label key={field}>{label}
-          {['description','notes'].includes(field)?<TextArea value={value} onUpdate={onUpdate} disabled={loading||saving} minRows={2}/>:
+          {['description','disclaimer','notes'].includes(field)?<TextArea value={value} onUpdate={onUpdate} disabled={loading||saving} minRows={2}/>:
           (field==='date'||field==='time')?<input type={field} value={value} disabled={loading||saving} onChange={e=>onUpdate(e.target.value)}/>:<TextInput value={value} onUpdate={onUpdate} disabled={loading||saving}/>}
         </label>;
       })}

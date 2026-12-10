@@ -1,3 +1,4 @@
+import {eventPhotos} from './public/event-photos.js';
 import {webDocument,webPolicy} from './web-template.mjs';
 import http from 'node:http';
 import https from 'node:https';
@@ -82,7 +83,7 @@ function stagingEvents(remote) {
     if (start < Date.now()) { events.delete(id); continue; }
     const published = events.get(id);
     events.set(id, {id,
-      title: row.name, description: row.description, start: new Date(start).toISOString(),
+      title: row.name, description: row.description, disclaimer: row.disclaimer, start: new Date(start).toISOString(),
       venue: row.venue, address: row.address, poster: published?.poster ?? null, price: published?.price ?? null, currency: published?.currency || 'RUB', url: null });
   }
   return [...events.values()].sort((left, right) => left.start.localeCompare(right.start));
@@ -155,8 +156,10 @@ function loadSeatmap(eventId, showId) {
 }
 const files = { '/': ['index.html','text/html; charset=utf-8'], '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
 Object.assign(files,{'/booking.js':['booking.js','text/javascript; charset=utf-8'],'/event.js':['event.js','text/javascript; charset=utf-8'],'/event.css':['event.css','text/css; charset=utf-8'],'/event-best.png':['event-best.png','image/png'],'/event-back.svg':['event-back.svg','image/svg+xml']});
+files['/event-photos.js'] = ['event-photos.js','text/javascript; charset=utf-8'];
+for (const path of eventPhotos) files[path] = [path.slice(1),'image/webp'];
 files['/event-hall.webp'] = ['event-hall.webp','image/webp'];
-for (const name of ['tomediya', 'return-icon', 'calendar-next']) {
+for (const name of ['tomediya', 'return-icon', 'calendar-next','event-caution']) {
   files['/' + name + '.svg'] = [name + '.svg', 'image/svg+xml'];
 }
 files['/MartianGrotesk.ttf'] = ['../assets/poster-templates/MartianGrotesk.ttf', 'font/ttf'];

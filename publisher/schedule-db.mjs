@@ -1,3 +1,4 @@
+import {splitDescription,normalizeDisclaimer,joinDescription} from '../lib.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync,mkdirSync} from 'node:fs';
 import {dirname} from 'node:path';
@@ -9,7 +10,7 @@ const quote=name=>'"'+name.replaceAll('"','""')+'"';
 const columns={
   eventType:'Тип мероприятия',important:'Важное мероприятие',name:'Название',date:'Дата',time:'Начало',template:'Шаблон афиши',caption:'Короткий текст для афиши',
   scheme:'Схема',front:'Первый ряд, ₽',other:'Второй ряд, ₽',bar:'Бар, ₽',general:'Место в зале, ₽',
-  venue:'Площадка',address:'Адрес',description:'Описание',poster:'Афиша — ссылка',website:'Страница продаж',
+  venue:'Площадка',address:'Адрес',description:'Описание',disclaimer:'Дисклеймер',poster:'Афиша — ссылка',website:'Страница продаж',
   quantity:'Количество билетов',notes:'Уточнения',city:'Город',age:'Возраст',currency:'Валюта',
   payment:'Получатель платежей',gateway:'Передача по шлюзу',fee:'Сервисный сбор'
 };
@@ -39,7 +40,7 @@ export function initializeSchedule(){
 }
 export function importSchedule(values,file=scheduleFile){
   const rows=fromSheet(values),headers=values[0].map(h=>h.trim());
-  if(!rows.length||new Set(headers).size!==headers.length||[...Object.values(columns).filter(h=>h!==columns.eventType&&h!==columns.important),...participantNames,'ID мероприятия Qtickets','ID сеанса Qtickets','Ссылка Qtickets'].some(h=>!headers.includes(h)))throw Error('Проверьте заголовки и строки исходной афиши.');
+  if(!rows.length||new Set(headers).size!==headers.length||[...Object.values(columns).filter(h=>h!==columns.disclaimer&&h!==columns.eventType&&h!==columns.important),...participantNames,'ID мероприятия Qtickets','ID сеанса Qtickets','Ссылка Qtickets'].some(h=>!headers.includes(h)))throw Error('Проверьте заголовки и строки исходной афиши.');
   mkdirSync(dirname(file),{recursive:true});
   const db=new DatabaseSync(file);
   try{transaction(db,()=>{
@@ -70,6 +71,14 @@ export function readSchedule(){
 }
 function ensureEventColumns(db){
   const headers=db.prepare('PRAGMA table_info(sessions)').all().map(c=>c.name);
+  if(!headers.includes(columns.disclaimer)){
+    db.exec(`ALTER TABLE sessions ADD COLUMN "Дисклеймер" TEXT NOT NULL DEFAULT ''`);
+    const save=db.prepare('UPDATE sessions SET "Описание"=?, "Дисклеймер"=? WHERE id=?');
+    for(const row of db.prepare('SELECT id, "Описание" AS text FROM sessions').all()){
+      const {description,disclaimer}=splitDescription(row.text);
+      if(disclaimer)save.run(description,disclaimer,row.id);
+    }
+  }
   if(!headers.includes('Ключ карточки'))db.exec("ALTER TABLE sessions ADD COLUMN \"Ключ карточки\" TEXT NOT NULL DEFAULT ''");
   if(!headers.includes(columns.eventType))
     db.exec(`ALTER TABLE sessions ADD COLUMN "Тип мероприятия" TEXT NOT NULL DEFAULT 'Стендап'`);
@@ -92,14 +101,14 @@ function importedFields(event,show,base){
   const seated=tables&&String(tables.disabled)!=='1';
   const data={
     name:event.name,eventType:Number(event.event_type_id)===25?'Юмор':'Стендап',venue:event.place_name,address:event.place_address,
-    description:event.description,website:event.site_url,notes:event.place_description,city:event.city?.name,
+    ...splitDescription(event.description),website:event.site_url,notes:event.place_description,city:event.city?.name,
     currency:event.currency_id,age:event.age,payment:event.payments?.map(p=>p.name).join('\n'),
     poster:event.poster?.url,scheme:seated?'Рассадка':general?'Место в зале':'',
     front:price(tables?.rows?.[1]?.price_id??tables?.price_id),other:price(tables?.price_id),bar:price(zones.BAR?.price_id),
     general:price(general?.price_id),quantity:show.scheme_properties?.seats?.['mesto-v-zale-1;1']?.max_quantity
   };
   // A new show inherits editorial settings, never another show's lineup.
-  if(base)for(const key of ['name','eventType','venue','address','description','website','notes','city','currency','age','payment','template','caption','important','gateway','fee'])data[key]=base[key];
+  if(base)for(const key of ['name','eventType','venue','address','description','disclaimer','website','notes','city','currency','age','payment','template','caption','important','gateway','fee'])data[key]=base[key];
   return Object.fromEntries(Object.entries(data).map(([k,v])=>[columns[k],String(v??'')]));
 }
 export function importQticketsShows(events,now=Date.now()){
@@ -222,8 +231,16 @@ export function editSchedule({mode,id,revision,fieldRevision,changes={}},matched
       if(k==='participants'){
         if(!Array.isArray(v)||v.length>8||v.some(x=>typeof x!=='string'))throw Error('Можно выбрать до восьми участников.');
         participantNames.forEach((h,i)=>fields[h]=(v[i]||'').trim());
-      }else if(Object.hasOwn(columns,k)&&typeof v==='string')fields[columns[k]]=v.trim();
+      }else if(Object.hasOwn(columns,k)&&typeof v==='string')fields[columns[k]]=k==='disclaimer'?normalizeDisclaimer(v):v.trim();
       else throw Error('Неизвестное поле расписания.');
+    }
+    if ('description' in changes || 'disclaimer' in changes) {
+      if ('description' in changes && splitDescription(changes.description).disclaimer)
+        throw Error('Перенесите текст с «Важно!» в поле «Дисклеймер».');
+      for (const row of group.length ? group : [{}]) {
+        if (joinDescription(changes.description ?? row.description, changes.disclaimer ?? row.disclaimer).length > 1000)
+          throw Error('Описание и дисклеймер вместе с разделителем должны помещаться в 1000 символов Qtickets.');
+      }
     }
     const name=fields['Название']??base?.name;
     if(!name)throw Error('Укажите название мероприятия.');

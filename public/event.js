@@ -1,4 +1,5 @@
 import {openBooking} from '/booking.js';
+import {eventPhotos} from '/event-photos.js';
 ﻿const id=location.pathname.split('/')[2];
 const select=s=>document.querySelector(s);
 const status=select('#detail-status');
@@ -8,6 +9,40 @@ if(document.referrer && new URL(document.referrer).origin===location.origin && n
 }
 select('#year').textContent=new Intl.DateTimeFormat('ru',{timeZone:'Asia/Tomsk',year:'numeric'}).format(new Date());
 
+
+async function playPhotos(container) {
+  let deck=[], current=null;
+  const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+  const available=[...eventPhotos];
+  while(container.isConnected && available.length){
+    if (!deck.length) {
+      deck=[...available];
+      for(let i=deck.length-1;i>0;i--){
+        const j=Math.floor(Math.random()*(i+1));
+        [deck[i],deck[j]]=[deck[j],deck[i]];
+      }
+      if(deck.length>1 && deck.at(-1)===current?.getAttribute('src'))
+        [deck[0],deck[deck.length-1]]=[deck.at(-1),deck[0]];
+    }
+    const url=deck.pop(), next=new Image();
+    next.alt='';
+    next.src=url;
+    try {
+      await Promise.all([next.decode(),current ? wait(3000) : Promise.resolve()]);
+    } catch {
+      available.splice(available.indexOf(url),1);
+      continue;
+    }
+    container.append(next);
+    if(current){
+      if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        await next.animate([{opacity:0},{opacity:1}],{duration:300,easing:'linear'}).finished;
+      current.remove();
+    }
+    current=next;
+    if(available.length===1)break;
+  }
+}
 
 try{
   const response=await fetch('/api/events');
@@ -21,8 +56,13 @@ try{
     const start=new Date(event.start), date=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',month:'long',day:'numeric'}).format(start);
     const time=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',hour:'2-digit',minute:'2-digit'}).format(start);
     select('h1').textContent=event.title;
-    select('time').textContent=date+' в '+time;select('time').dateTime=event.start;
+    select('time').textContent=date+' '+time;select('time').dateTime=event.start;
     select('.description').textContent=event.description||event.caption||'';
+    if(event.disclaimer){
+      select('.disclaimer p').textContent=event.disclaimer;
+      select('.disclaimer').hidden=false;
+    }
+    void playPhotos(select('.detail-photos'));
     status.hidden=true;select('#detail').hidden=false;
     select('.buy-tickets').onclick=()=>openBooking(event.id.split('-')[1]);
   }
