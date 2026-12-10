@@ -275,6 +275,17 @@ export function importantArtwork({template,photoUrl,webLayout,artworkHtml,import
     illustration.src = '/event-cards/' + storyIllustrations[variant];
     art.append(illustration);
   }
+  if (!webLayout && variant === 'long') {
+    const strip = element('span','story-ruler');
+    // Four 57px tiles cover the 140px icon at its original horizontal offset.
+    for (let i=0; i<4; i++) {
+      const tile = document.createElement('img');
+      tile.alt = '';
+      tile.src = '/event-cards/ruler.svg';
+      strip.append(tile);
+    }
+    art.append(strip);
+  }
   if (photoUrl && ['best','solo','basic'].includes(variant)) {
     const photo = document.createElement('img');
     photo.src = photoUrl;

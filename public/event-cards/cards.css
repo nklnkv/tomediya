@@ -159,7 +159,9 @@ article.event-card { border-radius:8px }
 .story-art[data-layout=mic] { --story-color:#27e9d2; --story-size:154px; --story-top:-21px }
 .story-art[data-layout=beer] { background:linear-gradient(to bottom,var(--text) 46px,var(--yellow) 46px) }
 .story-art[data-layout=long] { background:var(--text) }
-.story-art[data-layout=long]::before { content:""; position:absolute; inset:0 0 auto; height:46px; background:var(--yellow) url(/event-cards/ruler.svg) 22px bottom / 57px 100px repeat-x }
+.story-ruler { position:absolute; inset:0 0 auto; height:46px; display:flex; align-items:flex-end; overflow:hidden; background:var(--yellow) }
+.story-ruler img { flex:none; width:57px; height:100px }
+.story-ruler img:first-child { margin-left:-35px }
 .story-title { text-align:center; font-size:10px; line-height:12px; text-box:trim-both cap alphabetic; overflow-wrap:anywhere }
 
 .card-preview.important-preview { --bg:#181819; --text:#f0eee3; --yellow:#ffdd34; background:var(--bg); color:var(--text); font:500 14px/1.35 Martian,Arial,sans-serif }
