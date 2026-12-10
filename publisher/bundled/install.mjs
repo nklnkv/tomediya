@@ -5,7 +5,10 @@ import {listTemplates,manageTemplate} from '../template-library.mjs';
 
 // Install once per data volume. Later uploads, renames and deletions belong to the editor.
 export async function installBundledTemplates({restoreFourComedians=false}={}){
-  if(!restoreFourComedians)await install('битва','battle.zip','.installed-battle-v1');
+  if(!restoreFourComedians){
+    await install('битва','battle.zip','.installed-battle-v1');
+    await install('шоу для женщин','womens-show.zip','.installed-womens-show-v1');
+  }
   await install('пьяные комики','four-comedians.zip',restoreFourComedians?'.restored-four-comedians-stage-20261209':'.installed-four-comedians-v1');
 }
 async function install(name,filename,markerName){
