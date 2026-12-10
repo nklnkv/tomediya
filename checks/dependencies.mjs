@@ -468,19 +468,21 @@ test('calendar review reads Google and OpenAI, edits a draft, adds a session and
     const url=new URL(req.url,'http://fixture');
     const send=json=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(json));};
     if(url.pathname.startsWith('/api/rest/v1/'))return send({data:[],paging:{total:0}});
-    if(url.pathname.endsWith('/calendarList'))return send({items:[{id:'shows@calendar',summary:'Афиша',primary:true}]});
-    if(url.pathname==='/calendar/v3/calendars/shows%40calendar/events'){
-      assert.equal(url.searchParams.get('singleEvents'),'true');
-      assert.equal(url.searchParams.get('timeMin'),'2099-01-02T17:00:00.000Z');
-      assert.equal(url.searchParams.get('timeMax'),'2099-01-04T17:00:00.000Z');
-      if(url.searchParams.get('pageToken'))return send({items:[{id:'series_instance',summary:existing,start:{date:'2099-01-04'}}]});
-      return send({nextPageToken:'next',items:[{id:'new',summary:'Премьера',location:'Клуб',description:'<p>Анонс.</p><p>Важно! Вход с 18 лет.</p>',start:{dateTime:'2099-01-02T18:35:00Z'}},{id:'cancelled',status:'cancelled'}]});
+    if(url.pathname==='/calendar/ical/shows%40calendar/private-fixture/basic.ics'){
+      res.setHeader('content-type','text/calendar');
+      return res.end(['BEGIN:VCALENDAR','VERSION:2.0','X-WR-CALNAME:Афиша',
+        'BEGIN:VEVENT','UID:new@google.com','DTSTART:20990102T183500Z','SUMMARY:Премьера','LOCATION:Клуб',
+        'DESCRIPTION:Анонс.\\nВажно! Вход с 18 лет.','END:VEVENT',
+        'BEGIN:VEVENT','UID:show@google.com','DTSTART;VALUE=DATE:20990104','SUMMARY:'+existing,'END:VEVENT',
+        'BEGIN:VEVENT','UID:outside','DTSTART:20990104T170000Z','SUMMARY:За пределами периода','END:VEVENT',
+        'BEGIN:VEVENT','UID:cancel','DTSTART:20990104T102000Z','STATUS:CANCELLED','END:VEVENT','END:VCALENDAR'].join('\r\n'));
     }
     if(url.pathname==='/v1/chat/completions'){
       calls++;
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const payload=JSON.parse(Buffer.concat(chunks));
       const data=JSON.parse(payload.messages[1].content);
+      assert.ok(!JSON.stringify(payload).includes('private-fixture'));
       assert.equal(data.events.length,2);
       assert.equal(data.events[0].date,'2099-01-03');assert.equal(data.events[0].time,'01:35');
       assert.equal(data.events[0].text,'Анонс.\nВажно! Вход с 18 лет.');
@@ -501,17 +503,16 @@ test('calendar review reads Google and OpenAI, edits a draft, adds a session and
     const env={PATH:process.env.PATH,TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',OPENAI_API_KEY:'fixture'};
     const service=await startService('publisher/server.mjs',cwd,env);services.push(service);
     const panel=service.origin;
-    assert.equal((await json(panel,'/api/calendar-status')).configured,false);
-    await json(panel,'/api/calendar-client',{web:{client_id:'fixture.apps.googleusercontent.com',client_secret:'fixture'}});
-    const consent=new URL((await json(panel,'/api/calendar-connect',{})).url);
-    assert.equal(consent.searchParams.get('redirect_uri'),panel+'/oauth/calendar/callback');
-    assert.match(consent.searchParams.get('scope'),/calendar.events.readonly/);
-    const token='calendar-token-'+createHash('sha256').update('local').digest('hex')+'.json';
-    await writeFile(join(data,'.publisher',token),JSON.stringify({access_token:'fixture',expiry_date:Date.now()+3600000,refresh_token:'fixture'}));
+    assert.deepEqual(await json(panel,'/api/calendar-status'),{connected:false,name:''});
+    await assert.rejects(json(panel,'/api/calendar-feed',{url:'http://localhost/private.ics'}),/адрес iCal/);
     browser=await launchRenderer();
     const page=await browser.newPage();await page.goto(panel);
     await page.getByRole('button',{name:'Импорт из Google Календаря'}).click();
     const dialog=page.getByRole('dialog');
+    await dialog.getByLabel('Ссылка iCal').fill('https://calendar.google.com/calendar/ical/shows%40calendar/private-fixture/basic.ics');
+    await dialog.getByRole('button',{name:'Подключить календарь'}).click();
+    await dialog.getByText('Афиша',{exact:true}).waitFor();
+    assert.deepEqual(await json(panel,'/api/calendar-status'),{connected:true,name:'Афиша'});
     await dialog.locator('input[type=date]').nth(0).fill('2099-01-03');
     await dialog.locator('input[type=date]').nth(1).fill('2099-01-04');
     await dialog.getByRole('button',{name:'Разобрать события'}).click();
@@ -540,7 +541,7 @@ test('calendar review reads Google and OpenAI, edits a draft, adds a session and
     const draft=groups.find(g=>g.title==='Проверенная премьера'),session=groups.find(g=>g.title===existing);
     assert.equal(draft.local.time,'01:35');assert.equal(draft.local.disclaimer,'Важно! Вход с 18 лет.');
     assert.equal(session.records.length,2);assert.equal(session.local.description,'Исходное описание.');
-    const repeated=await json(panel,'/api/calendar-review',{calendarId:'shows@calendar',from:'2099-01-03',to:'2099-01-04'});
+    const repeated=await json(panel,'/api/calendar-review',{from:'2099-01-03',to:'2099-01-04'});
     assert.deepEqual([repeated.total,repeated.skipped],[0,2]);
   }finally{
     await browser?.close();

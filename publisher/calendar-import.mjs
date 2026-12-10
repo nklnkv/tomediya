@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import {parseFragment} from 'parse5';
-import {calendarReader} from './calendar-google.mjs';
+import {readCalendarPeriod} from './calendar-ical.mjs';
 import {calendarImportedIds,readSchedule,saveCalendarSessions} from './schedule-db.mjs';
 import {digest,groupKey,normalizeName} from './model.mjs';
 import {listTemplates} from './template-library.mjs';
@@ -33,27 +33,22 @@ function plainText(html){
   }
   return visit(parseFragment(html||'')).trim();
 }
-export async function beginReview(owner,{calendarId,from,to}){
-  if(typeof calendarId!=='string'||!calendarId.trim()||calendarId==='primary')throw Error('Выберите календарь.');
+export async function beginReview(owner,{from,to}){
   const start=midnight(from),end=midnight(to)+86400000;
   if(end<=start)throw Error('Конец периода должен быть не раньше начала.');
-  const read=await calendarReader(owner);
-  const records=await read('calendars/'+encodeURIComponent(calendarId)+'/events',{
-    timeMin:new Date(start).toISOString(),timeMax:new Date(end).toISOString(),timeZone:'Asia/Tomsk',singleEvents:'true',orderBy:'startTime',maxResults:'250',
-    fields:'nextPageToken,items(id,status,summary,description,location,start,end,attendees(displayName))'
-  });
+  const {calendarId,records}=await readCalendarPeriod(owner,{start,end,from,to});
   const imported=calendarImportedIds(calendarId), sources=[];
   let skipped=0;
   for(const record of records){
-    if(record.status==='cancelled')continue;
     const instant=record.start?.dateTime;
     const date=instant?localDay.format(new Date(instant)):record.start?.date;
     if(!date||date<from||date>to)continue;
     if(imported.has(record.id)){skipped++;continue;}
     sources.push({id:record.id,title:record.summary||'',date,time:instant?localTime.format(new Date(instant)):'',
-      end:record.end?.dateTime||record.end?.date||'',location:record.location||'',text:plainText(record.description),
+      end:record.end?.dateTime||record.end?.date||'',location:record.location||'',text:plainText(record.description),url:record.url,
       guests:(record.attendees??[]).map(a=>a.displayName).filter(Boolean)});
   }
+  sources.sort((a,b)=>a.date.localeCompare(b.date)||a.time.localeCompare(b.time));
   const groups=Map.groupBy(readSchedule().rows,groupKey);
   const targets=Array.from(groups,([key,rows])=>({key,name:rows[0].name,revision:digest(rows),
     sessions:rows.map(r=>r.date+' '+r.time)}));

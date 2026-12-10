@@ -11,7 +11,7 @@ const states=new Map();
 const scope=['https://www.googleapis.com/auth/drive.file'];
 const folderType='application/vnd.google-apps.folder';
 export const panelOrigin=process.env.PUBLISHER_ORIGIN||'http://127.0.0.1:'+(process.env.PUBLISHER_PORT||3010);
-export async function driveClientConfig(){
+async function driveClientConfig(){
   const file=process.env.DRIVE_OAUTH_CLIENT_FILE||join(dataDir,'drive-client.json');
   let config;
   try{config=JSON.parse(await readFile(file,'utf8')).web;}catch(e){if(e.code!=='ENOENT')throw e;}

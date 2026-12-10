@@ -6,7 +6,7 @@ import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
 import {customSet,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
-import {calendarCallback,calendarConnect,calendarSetup,calendarStatus,finishCalendarConnect,listCalendars} from './calendar-google.mjs';
+import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
 import {analyzeBatch,beginReview,commitReview} from './calendar-import.mjs';
 import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
@@ -132,11 +132,6 @@ http.createServer(async(req,res)=>{
     }
     const owner=member?.name??'local';
     if(req.method==='GET'&&path==='/api/calendar-status')return json(200,await calendarStatus(owner));
-    if(req.method==='GET'&&path==='/api/calendar-list')return json(200,await listCalendars(owner));
-    if(req.method==='GET'&&path===calendarCallback){
-      await finishCalendarConnect(owner,new URL(req.url,panelOrigin).searchParams,req.headers.cookie||'');
-      res.writeHead(303,{Location:'/#calendar', 'Cache-Control':'no-store'});return res.end();
-    }
     if(req.method==='GET'&&path==='/api/drive-status')return json(200,{connected:await connected()});
     if(req.method==='GET'&&path==='/oauth/drive/callback'){
       await callback(new URL(req.url,panelOrigin).searchParams,req.headers.cookie||'');
@@ -195,6 +190,7 @@ http.createServer(async(req,res)=>{
           (path==='/api/delete-session' && input.showId!==undefined))){
         return json(403,{error:'На стенде доступно только чтение из Qtickets.'});
       }
+      if(path==='/api/calendar-feed')return json(200,await setCalendarFeed(owner,input.url));
       if(path==='/api/calendar-review')return json(200,await beginReview(owner,input));
       if(path==='/api/calendar-analyze')return json(200,await analyzeBatch(owner,input));
       if(path==='/api/week-assets'){
@@ -209,13 +205,6 @@ http.createServer(async(req,res)=>{
         rendering.add(sessionKey);
       }else busy=true;
       try{
-        if(path==='/api/calendar-client'){await calendarSetup(input.web);return json(200,{ok:true});}
-        if(path==='/api/calendar-connect'){
-          if(origin!==panelOrigin)throw Error('Для подключения откройте '+panelOrigin);
-          const flow=await calendarConnect(owner);
-          res.setHeader('Set-Cookie','calendar_state='+flow.state+'; Path='+calendarCallback+'; HttpOnly; SameSite=Lax; Max-Age=600'+(origin.startsWith('https:')?'; Secure':''));
-          return json(200,{url:flow.url});
-        }
         if(path==='/api/calendar-save')return json(200,await commitReview(owner,input));
         if(path==='/api/important-order')return json(200,saveImportantOrder(input));
         if(path==='/api/binding-review'||path==='/api/binding-save'){
