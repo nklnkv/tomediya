@@ -118,10 +118,36 @@ function renderSiteFlow(root,card,fields,unit) {
   card.replaceChildren(content);
 }
 
+const illustrationFiles = {
+  new:'caterpillar.svg', friday:'friday.svg', saturday:'champaigne.svg',
+  night:'stars.svg', cats:'cats.svg', finger:'finger.svg', mic:'stool.svg',
+};
+
+let nextRulerPattern = 0;
+function eventRuler() {
+  const strip = element('span','event-illustration event-ruler');
+  const svg = svgNode('svg',{viewBox:'0 0 57 100',preserveAspectRatio:'xMinYMax meet','aria-hidden':'true'});
+  const id = 'event-ruler-' + ++nextRulerPattern;
+  const pattern = svgNode('pattern',{id,width:57,height:100,patternUnits:'userSpaceOnUse'});
+  pattern.append(svgNode('image',{href:'/event-cards/ruler.svg',width:57,height:100}));
+  svg.append(pattern,svgNode('rect',{width:'100%',height:100,fill:'url(#'+id+')'}));
+  strip.append(svg);
+  return strip;
+}
+
 export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, artworkHtml, siteFlow, flowRoot, fieldColors, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
   card.dataset.layout = variant;
+  if (!webLayout && illustrationFiles[variant]) {
+    const art = element('img','event-illustration');
+    art.src = '/event-cards/' + illustrationFiles[variant];
+    art.alt = '';
+    art.draggable = false;
+    card.append(art);
+  } else if (!webLayout && variant === 'long') {
+    card.append(eventRuler());
+  }
   if ((variant === 'best' || variant === 'night') && !document.getElementById('event-title-outside')) {
     // Subtract the glyph itself from its expanded silhouette.
     const defs = document.createElement('template');
@@ -281,20 +307,17 @@ function frameStory(icon, art) {
   icon.append(art,svg,rim);
 }
 
-const storyIllustrations = {
-  new:'caterpillar.svg', friday:'friday.svg', saturday:'champaigne.svg',
-  night:'stars.svg', cats:'cats.svg', finger:'finger.svg', mic:'stool.svg',
-};
+
 
 export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1}) {
   const art = element('span','story-art');
   const variant = layouts[(template || '').trim().toLocaleLowerCase('ru')] || 'basic';
   art.dataset.layout = variant;
   art.style.setProperty('--story-fallback',['#ff4980','#ffdd34','#27e9d2'][colorIndex % 3]);
-  if (!webLayout && storyIllustrations[variant]) {
+  if (!webLayout && illustrationFiles[variant]) {
     const illustration = element('img','story-illustration');
     illustration.alt = '';
-    illustration.src = '/event-cards/' + storyIllustrations[variant];
+    illustration.src = '/event-cards/' + illustrationFiles[variant];
     art.append(illustration);
   }
   if (!webLayout && variant === 'long') {
