@@ -296,14 +296,15 @@ export function importantCard(options) {
   const icon = element('span','story-icon');
   icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
   const face = element('span','story-face');
+  const rim = element('span','story-rim');
   const gap = element('span','story-gap');
   const poses = Array.from({length:5},()=>cornerOffsets(4));
   poses.push(poses[0]);
   const duration = 14000 + Math.random()*6000;
-  shapeStoryLayer(icon,poses,10,18,duration);
+  shapeStoryLayer(rim,poses,10,18,duration);
   shapeStoryLayer(gap,poses,12,16,duration);
-  const art=importantArtwork(options,poses,duration);
-  icon.append(gap,art);
+  const art=importantArtwork(options,poses,matchMedia('(pointer:coarse)').matches ? 0 : duration);
+  icon.append(rim,gap,art);
   face.append(date,icon,element('span','story-title',title));
   link.append(face);
   return link;
