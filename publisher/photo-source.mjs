@@ -1,4 +1,5 @@
 import sharp from 'sharp';
+import {soloPhotoSource} from './solo-photo-source.mjs';
 import {capture,launchRenderer} from './html-posters.mjs';
 import {createHash} from 'node:crypto';
 import catalogHashes from './figma-portrait-hashes.json' with {type:'json'};
@@ -7,9 +8,8 @@ import {loadSheet} from './sources.mjs';
 import {customSet} from './template-library.mjs';
 import {usesGroupPhoto,usesFourPortraits,posterParticipants,sessionPosterRow} from '../sheet-values.mjs';
 
-// Figma frames 4536:3486 and 4536:3396, in back-to-front order.
+// Group frame 4536:3396, in back-to-front order.
 const layouts={
-  1:[[-177,594,2403,2340]],
   3:[[-412,668,2084,2030],[-18,668,2084,2030],[376,668,2084,2030]],
   // Figma 4699:3013, pool at y=668, children in paint order.
   4:[[-609,668,2084,2030],[-215,668,2084,2030],[179,668,2084,2030],[573,668,2084,2030]]
@@ -48,7 +48,7 @@ export async function renderSource(participants,groupPhoto=false){
   const people=participants.filter(Boolean);
   if(people.length===4&&!groupPhoto)return contactSheet(people,name=>renderSource([name]),1024);
   const slots=layouts[people.length];
-  if(!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
+  if(people.length!==1&&!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
   const library=await listComedians();
   const layers=[];
   for(const [index,person] of people.entries()){
@@ -56,12 +56,19 @@ export async function renderSource(participants,groupPhoto=false){
     const name=library.includes(person)?person:matches.length===1?matches[0]:null;
     if(!name)throw Error('Проверьте имя и портрет в разделе «Комики»: '+person);
     let bytes=await readComedian(name);
-    const original=catalogHashes[name]===createHash('sha256').update(bytes).digest('hex');
+    const digest=createHash('sha256').update(bytes).digest('hex');
+    const catalogName=Object.keys(catalogHashes).find(key=>catalogHashes[key]===digest);
+    const original=Boolean(catalogName);
+    const rawHash=people.length===1?createHash('sha1').update(bytes).digest('hex'):null;
     if(original)bytes=await clearCatalogCanvas(bytes);
     const meta=await sharp(bytes).metadata();
+    if(people.length===1){
+      layers.push(soloPhotoSource({name:catalogName||name,width:meta.width,height:meta.height,hash:rawHash,src:'data:image/png;base64,'+bytes.toString('base64')}));
+      continue;
+    }
     const [x,y,w,h]=slots[index],width=h*meta.width/meta.height;
     // The asymmetric Medvedev component has a fixed -40 px center constraint.
-    const offset=original&&name==='Вася Медведев'?40*(h/1200-1):0;
+    const offset=catalogName==='Вася Медведев'?40*(h/1200-1):0;
     layers.push('<div style="position:absolute;overflow:hidden;left:'+x+'px;top:'+y+'px;width:'+w+'px;height:'+h+'px"><img style="position:absolute;left:'+((w-width)/2+offset)+'px;width:'+width+'px;height:'+h+'px" src="data:image/png;base64,'+bytes.toString('base64')+'"></div>');
   }
   const html='<!doctype html><body style="margin:0;background:#181819;overflow:hidden">'+layers.join('')+'</body>';
