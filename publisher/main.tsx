@@ -84,7 +84,7 @@ function App(){
   const [tab,setTab]=useState("schedule");
   const [comedians,setComedians]=useState<string[]>([]);
   useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
-  const [scheduleView,setScheduleView]=useState<'all'|'missing'|'important'>(()=>location.hash==='#important'?'important':'all');
+  const [scheduleView,setScheduleView]=useState<string>(()=>location.hash==='#important'?'important':'all');
   const missingOnly=scheduleView==='missing';
   useEffect(()=>{
     function openSection(){
@@ -94,7 +94,7 @@ function App(){
     window.addEventListener('hashchange',openSection);
     return ()=>window.removeEventListener('hashchange',openSection);
   },[]);
-  function chooseView(view:'all'|'missing'|'important'){
+  function chooseView(view:string){
     setScheduleView(view);
     history.replaceState(null,'',location.pathname+location.search+(view==='important'?'#important':''));
   }
@@ -279,12 +279,16 @@ function App(){
         <Button view="flat" disabled={busy} onClick={()=>setBinding(undefined)}>Отмена</Button>
       </div></Dialog.Body>
     </Dialog>}
-    <div className="tools" role="group" aria-label="Вид расписания">
-      <Button view={scheduleView==='all'?'normal':'flat'} aria-pressed={scheduleView==='all'} onClick={()=>chooseView('all')}>Все мероприятия</Button>
-      <Button disabled={offline||!data} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>chooseView('missing')}>Нет в Qtickets {data&&!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
-      <Button view={scheduleView==='important'?'normal':'flat'} aria-pressed={scheduleView==='important'} onClick={()=>chooseView('important')}>Важные мероприятия</Button>
-    </div>
-    {scheduleView==='important'&&<ImportantOrder onRemoved={()=>void reload().catch(e=>setError(e.message))}/>}
+    <TabProvider value={scheduleView} onUpdate={chooseView}>
+    <TabList aria-label="Вид расписания" size="m" contentOverflow="wrap">
+      <Tab value="all">Все мероприятия</Tab>
+      <Tab value="missing" disabled={offline||!data} counter={data&&!offline?data.unpublished.length:undefined}>Нет в Qtickets</Tab>
+      <Tab value="important">Важные мероприятия</Tab>
+    </TabList>
+    <TabPanel value="important">
+      {scheduleView==='important'&&<ImportantOrder onRemoved={()=>void reload().catch(e=>setError(e.message))}/>}
+    </TabPanel>
+    <TabPanel value="missing">
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
       <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
         setBatch(data);setApproveRows(false);
@@ -316,6 +320,7 @@ function App(){
           onClick={()=>{const g=data.groups.find(g=>g.key===r.key);if(g)setRemoving({...r,revision:g.editRevision});}}><Icon data={TrashBin}/></Button>
       </div>)}
     </section>}
+    </TabPanel>
       {removing&&<Dialog open onOpenChange={open=>{if(!open&&!busy)setRemoving(undefined);}} aria-labelledby="remove-session-title">
         <Dialog.Header id="remove-session-title" caption={removing.draft?'Удалить черновик мероприятия?':'Удалить сеанс из расписания?'}/>
         <Dialog.Body><div className="confirm"><Text>{[removing.title,removing.date,removing.time].filter(Boolean).join(' · ')}</Text>
@@ -329,6 +334,7 @@ function App(){
             await reload();setMessage(target.draft?'Черновик удалён.':target.showId?'Сеанс отключён в Qtickets и удалён из расписания.':'Сеанс удалён из расписания.');
           })}/>
       </Dialog>}
+    <TabPanel value="all">
     {data&&scheduleView==='all'&&<div className="workspace"><Card className="event-picker" type="container" view="outlined" role="region" aria-label="Мероприятия">
       <Button view="action" size="l" width="max" disabled={busy} onClick={()=>void task(async()=>{
         const result=await api('schedule-save',{mode:'draft'});setSelected(result.key);await reload();
@@ -411,6 +417,8 @@ function App(){
             await reload();
           })}/></Dialog>}
       </article></div>}</div>}
+    </TabPanel>
+    </TabProvider>
     </div>
     </TabPanel>
     <TabPanel value="comedians"><Comedians/></TabPanel>

@@ -181,7 +181,15 @@ test('panel writes → preview, export and public website read the same data acr
       const refreshed=(await json(panel,'/api/preview')).groups.find(g=>g.key===result.request().postDataJSON().key);
       assert.deepEqual([refreshed.local.description,refreshed.local.disclaimer],['Текст из Qtickets.','Важно! Строго 18+.']);
       assert.ok(!refreshed.differences.some(d=>d.field==='description'));
-      await schedulePage.getByRole('button',{name:'Важные мероприятия',exact:true}).click();
+      const viewTabs=schedulePage.getByRole('tablist',{name:'Вид расписания'});
+      for(const width of [375,1400]){
+        await schedulePage.setViewportSize({width,height:737});
+        assert.ok(await viewTabs.evaluate(el=>el.getBoundingClientRect().right<=innerWidth&&el.scrollWidth<=el.clientWidth+1));
+      }
+      await viewTabs.getByRole('tab',{name:/Нет в Qtickets/}).click();
+      await schedulePage.getByRole('tabpanel',{name:/Нет в Qtickets/}).waitFor();
+      await viewTabs.getByRole('tab',{name:'Важные мероприятия',exact:true}).click();
+      await schedulePage.getByRole('tabpanel',{name:'Важные мероприятия',exact:true}).waitFor();
       assert.equal(new URL(schedulePage.url()).hash,'#important');
       await schedulePage.route('**/api/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Qtickets unavailable"}'}));
       await schedulePage.reload();
