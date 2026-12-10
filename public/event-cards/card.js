@@ -62,7 +62,7 @@ function renderSiteFlow(root,card,fields,unit) {
     for (const key of node.style) {
       if (!flowStyles.has(key) && !/^(?:flex-(?:basis|grow)|border-(?:(?:top|right|bottom|left)-(?:color|style|width)|(?:top|bottom)-(?:left|right)-radius)|background-(?:color|image|size|position(?:-[xy])?|repeat|origin|clip)|column-gap|margin-(?:top|bottom|left|right))$/.test(key)) continue;
       let value=node.style.getPropertyValue(key);
-      if(key==='background-image' && /^url\(["']?data:image\/png;base64,[A-Za-z0-9+/=]+["']?\)$/i.test(value)) {
+      if(key==='background-image' && /^url\(["']?data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]+["']?\)$/i.test(value)) {
         el.style.backgroundImage=value;
         continue;
       }
