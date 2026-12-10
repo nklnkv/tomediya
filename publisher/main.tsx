@@ -210,7 +210,7 @@ function App(){
   })}>Обновить афишу в Qtickets</Button>:null;
   function posterControls(g:Group,r:Row,scope:'session'|'session-qtickets'|'qtickets'){
     const ticketPoster=scope!=='session';
-    const solo=['сольный концерт','сольный стендап'].includes(normalize(template));
+    const solo=['сольный концерт','сольный стендап','съёмка сольника'].includes(normalize(template));
     const sessionKey=JSON.stringify([g.key,r.date,solo?'':r.time]);
     const related=queue.filter(j=>(j.separateKey||normalize(j.name))===g.key&&((j.date===r.date&&(solo||j.time===r.time))||(!solo&&scope==='qtickets'&&j.scope===scope)));
     const job=related.filter(j=>j.scope===scope).sort((a,b)=>b.created-a.created)[0];

@@ -3,7 +3,7 @@ import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,usesFourPortraits,posterPhotoKeys,soloPosterRow} from './sheet-values.mjs';
+import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,usesFourPortraits,posterPhotoKeys,soloPosterRow,isSoloTemplate} from './sheet-values.mjs';
 import {layouts} from './public/event-cards/card.js';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 
@@ -46,8 +46,9 @@ export function applyCardLibrary(events,library){
     const participants=participantColumns(header);
     for(const row of library.values.slice(1)){
       const id=String(row[event]||'').trim();
-      const template=library.templates.get(norm(row[layout]));
       const templateKey=norm(row[layout]);
+      const importedSolo=isSoloTemplate(templateKey)&&library.webTemplates?.has(templateKey);
+      const template=library.templates.get(templateKey)||(importedSolo?templateKey:null);
       if(id&&templateKey){
         if(!eventTemplates.has(id))eventTemplates.set(id,new Set());
         eventTemplates.get(id).add(templateKey);

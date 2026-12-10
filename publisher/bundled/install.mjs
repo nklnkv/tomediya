@@ -8,6 +8,7 @@ export async function installBundledTemplates({restoreFourComedians=false}={}){
   if(!restoreFourComedians){
     await install('битва','battle.zip','.installed-battle-v1');
     await install('шоу для женщин','womens-show.zip','.installed-womens-show-v1');
+    await install('съёмка сольника','solo-recording.zip','.installed-solo-recording-v1');
     await install('денежный стендап','money-standup.zip','.installed-money-standup-v1');
   }
   await install('пьяные комики','four-comedians.zip',restoreFourComedians?'.restored-four-comedians-stage-20261209':'.installed-four-comedians-v1');

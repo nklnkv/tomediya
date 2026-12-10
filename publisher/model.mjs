@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {posterUrl,splitDescription,joinDescription,normalizeDisclaimer} from '../lib.mjs';
-import {participantColumns,participantsFromRow} from '../sheet-values.mjs';
+import {participantColumns,participantsFromRow,isSoloTemplate} from '../sheet-values.mjs';
 import cities from './qtickets-cities.json' with {type:'json'};
 import form from './qtickets-form.json' with {type:'json'};
 
@@ -13,9 +13,8 @@ export function paymentIds(value=''){
 export const normalizeName = value => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru');
 export const groupKey = row => row.separateKey || normalizeName(row.name);
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const lineupFormats=new Set(['лучший стендап','сольный стендап','сольный концерт']);
 export function requiresLineup(row){
-  return [row.name,row.template].some(value=>lineupFormats.has(normalizeName(value||'')));
+  return [row.name,row.template].some(value=>normalizeName(value||'')==='лучший стендап'||isSoloTemplate(value));
 }
 export function checkLineup(row){
   if(requiresLineup(row)&&!row.participants?.some(name=>name.trim()))

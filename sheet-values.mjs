@@ -21,7 +21,7 @@ export function sessionPhotoKey({name,date,time,separateKey},lineupKey){
 }
 const normalizeTitle=value=>String(value??'').trim().normalize('NFC').replace(/\s+/g,' ').toLocaleLowerCase('ru');
 export function isSoloTemplate(template){
-  return ['сольный концерт','сольный стендап'].includes(normalizeTitle(template));
+  return ['сольный концерт','сольный стендап','съёмка сольника'].includes(normalizeTitle(template));
 }
 export function formatPosterTimes(times=[]){
   return times.join(times.length===2?' и ':' · ');
