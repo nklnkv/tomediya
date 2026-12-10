@@ -22,11 +22,13 @@ compose=(docker compose --project-directory "$APP_DIR")
 
 prune_old_releases() {
   local service container ref image tag active= images failure=0
+  local release_tag='^([0-9a-f]{40}|latest|before-[0-9]{8}-[0-9]{6})$'
   for service in website publisher; do
     container=$("${compose[@]}" ps -q "$service")
     ref=$(docker inspect --format '{{.Config.Image}}' "$container")
+    if [[ $ref == "tomediya-$service" ]]; then ref+=:latest; fi
     tag=${ref##*:}
-    if [[ $ref != "tomediya-$service:$tag" || ! $tag =~ ^[0-9a-f]{40}$ ||
+    if [[ $ref != "tomediya-$service:$tag" || ! $tag =~ $release_tag ||
           ( -n $active && $tag != "$active" ) || ( $mode == deploy && $tag != "${sha:-}" ) ]]; then
       echo "Cannot confirm a single production release: $service uses $ref" >&2
       return 1
@@ -53,8 +55,9 @@ prune_old_releases() {
   done
   images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
   while IFS= read -r ref; do
-    [[ $ref =~ ^tomediya-(website|publisher):([0-9a-f]{40})$ ]] || continue
-    [[ ${BASH_REMATCH[2]} != "$active" ]] || continue
+    case ${ref%:*} in tomediya-website|tomediya-publisher) ;; *) continue ;; esac
+    tag=${ref##*:}
+    [[ $tag =~ $release_tag && $tag != "$active" ]] || continue
     docker image rm --no-prune "$ref" || failure=1
   done <<< "$images"
   if (( failure )); then
