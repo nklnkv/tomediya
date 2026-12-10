@@ -15,6 +15,11 @@
 .description { font-size:clamp(10px,2.667cqw,14px); line-height:1.4; margin:24px 0 0 }
 .description:empty { display:none }
 .disclaimer { position:relative; margin:44px 0 0; border:2px solid var(--yellow); border-radius:8px; padding:22px; color:var(--yellow); text-align:center; font-size:clamp(8px,2.14cqw,12px); line-height:1.4 }
+.disclaimer-outline { position:absolute; left:-1px; top:-1px; width:calc(100% + 2px); height:calc(100% + 2px); overflow:visible; pointer-events:none; visibility:hidden; fill:none; stroke:currentColor; stroke-width:2 }
+@media (prefers-reduced-motion:no-preference) {
+  .disclaimer.has-outline { border-color:transparent }
+  .disclaimer.has-outline .disclaimer-outline { visibility:visible }
+}
 .disclaimer img { position:absolute; left:50%; top:-15px; transform:translateX(-50%) }
 .disclaimer p { margin:0 }
 html:has(> .detail-page) { background:var(--bg) }

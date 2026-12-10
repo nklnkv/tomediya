@@ -10,6 +10,43 @@ if(document.referrer && new URL(document.referrer).origin===location.origin && n
 select('#year').textContent=new Intl.DateTimeFormat('ru',{timeZone:'Asia/Tomsk',year:'numeric'}).format(new Date());
 
 
+function animateDisclaimer(box) {
+  const svg = box.querySelector('.disclaimer-outline');
+  const animation = svg.querySelector('animate');
+  const motion = matchMedia('(prefers-reduced-motion: no-preference)');
+  const offsets = [[0,-4], [4,0], [0,4], [-4,0]];
+  const observer = new ResizeObserver(([entry]) => {
+    const {width, height} = entry.contentRect;
+    if (!width || !height || !motion.matches) return;
+    const frames = offsets.map((_, phase) => {
+      const corners = [[0,0], [width,0], [width,height], [0,height]];
+      const [topLeft, topRight, bottomRight, bottomLeft] = corners.map(([x,y], i) => {
+        const [dx,dy] = offsets[(i + phase) % offsets.length];
+        return [x + dx, y + dy];
+      });
+      // Keep each 8px corner round as its two adjacent edges follow it.
+      const point = ([x,y], dx = 0, dy = 0) => `${x + dx} ${y + dy}`;
+      return `M ${point(topLeft,8)} L ${point(topRight,-8)} Q ${point(topRight)} ${point(topRight,0,8)}
+        L ${point(bottomRight,0,-8)} Q ${point(bottomRight)} ${point(bottomRight,-8)}
+        L ${point(bottomLeft,8)} Q ${point(bottomLeft)} ${point(bottomLeft,0,-8)}
+        L ${point(topLeft,0,8)} Q ${point(topLeft)} ${point(topLeft,8)} Z`;
+    });
+    animation.setAttribute('values', [...frames, frames[0]].join(';'));
+    animation.beginElement();
+    box.classList.add('has-outline');
+  });
+  function updateMotion() {
+    if (motion.matches) observer.observe(svg);
+    else {
+      observer.disconnect();
+      box.classList.remove('has-outline');
+      animation.endElement();
+    }
+  }
+  motion.addEventListener('change', updateMotion);
+  updateMotion();
+}
+
 async function playPhotos(container) {
   let deck=[], current=null;
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -60,7 +97,9 @@ try{
     select('.description').textContent=event.description||event.caption||'';
     if(event.disclaimer){
       select('.disclaimer p').textContent=event.disclaimer;
-      select('.disclaimer').hidden=false;
+      const box=select('.disclaimer');
+      box.hidden=false;
+      animateDisclaimer(box);
     }
     void playPhotos(select('.detail-photos'));
     status.hidden=true;select('#detail').hidden=false;
