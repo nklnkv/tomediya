@@ -16,6 +16,9 @@ test('solo Qtickets strip follows an off-centre portrait in the existing Figma f
   const offset = Number(framed.match(/#image0_4506_2383" transform="matrix\([^)]* (-?[\d.]+)\)"/)[1]);
   const top = -offset * 122 / 592 * 256;
   assert.ok(top <= subject.top && top + 122 / 592 * 256 >= subject.top + 24);
+  const brightShirt = await sharp({create:{width:256, height:256, channels:3, background:'#181819'}})
+    .composite([{...subject, top:159}]).png().toBuffer();
+  assert.equal(await frameSoloTicketPhoto(html, brightShirt), html);
   for (const format of ['post','story']) {
     const other = await renderVariant('сольный концерт', format, event, null);
     assert.equal(await frameSoloTicketPhoto(other, photo), other);
