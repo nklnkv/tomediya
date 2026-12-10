@@ -33,8 +33,6 @@ for (const type of ['touchmove','wheel','keydown']) {
   }, {passive:true});
 }
 const posterEdgeMotion = matchMedia('(prefers-reduced-motion:no-preference)');
-const posterTilt = matchMedia('(pointer:fine)');
-posterTilt.addEventListener('change',queueVisibilityUpdate);
 posterEdgeMotion.addEventListener('change',queueVisibilityUpdate);
 function queueVisibilityUpdate() {
   if (visibilityFrame) return;
@@ -78,7 +76,6 @@ function queueVisibilityUpdate() {
       item.classList.add('at-scroll-edge');
       const eased = visible * visible * (3 - 2 * visible);
       item.style.opacity = String(0.1 + 0.9 * eased);
-      if (!posterTilt.matches) continue;
       const tilt = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
       // Recede along the drum and keep even the nearer edge behind its front plane.
       const depth = Math.max(wheelRadius * (1 - Math.cos(tilt)), halfHeight * Math.abs(Math.sin(tilt)));
