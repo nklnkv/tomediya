@@ -23,7 +23,7 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
   prepare=preparePosterJob,finish=finishPosterJob,photo=photoFor,driveConnected=connected,upload=uploadPosters}={}){
   await mkdir(directory,{recursive:true});
   const jobs=new Map(),active=new Set();
-  let uploads=Promise.resolve();
+  let uploads=Promise.resolve(),admissions=Promise.resolve();
   for(const file of await readdir(directory)){
     if(file.endsWith('.json')){
       const job=JSON.parse(await readFile(join(directory,file),'utf8'));
@@ -87,23 +87,32 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
       if(initial)throw Error(terminal.has(phase)?message:'Сборка сохранена. Панель продолжит автоматически.');
     }finally{active.delete(job.id);}
   }
+  async function register(input){
+    const related=[...jobs.values()].filter(j=>matches(j,input));
+    if(related.some(j=>!terminal.has(j.phase)))throw Error('Для этого сеанса уже выполняется задача. Ход работы виден в карточке.');
+    const uncertain=related.filter(j=>j.phase==='uncertain');
+    if(uncertain.some(j=>!input.confirmUncertain?.includes(j.id)))throw Error('Возможное списание за предыдущий запрос. Подтвердите новый запуск в карточке сеанса.');
+    const id=randomUUID(),toDrive=!input.photoOnly&&await driveConnected();
+    if(input.exportOnly&&!toDrive)throw Error('Подключите Google Диск.');
+    const job=await prepare(input,id);
+    if(job.streamExport&&input.exportOnly&&job.needsPhoto&&!await existingPhoto(job.participants,job))
+      throw Error('Сначала подготовьте фото сеанса.');
+    const phase=job.streamExport&&input.exportOnly?'upload':job.needsPhoto?'photo':'render';
+    await save(job,{toDrive,created:Date.now(),completed:0,phase});
+    for(const old of uncertain)await save(old,{phase:'replaced'});
+    jobs.set(id,job);
+    return job;
+  }
   return {
     async start(input){
-      const related=[...jobs.values()].filter(j=>matches(j,input));
-      if(related.some(j=>!terminal.has(j.phase)))throw Error('Для этого сеанса уже выполняется задача. Ход работы виден в карточке.');
-      const uncertain=related.filter(j=>j.phase==='uncertain');
-      if(uncertain.some(j=>!input.confirmUncertain?.includes(j.id)))throw Error('Возможное списание за предыдущий запрос. Подтвердите новый запуск в карточке сеанса.');
-      const id=randomUUID(),toDrive=!input.photoOnly&&await driveConnected();
-      if(input.exportOnly&&!toDrive)throw Error('Подключите Google Диск.');
-      const job=await prepare(input,id);
-      if(job.streamExport&&input.exportOnly&&job.needsPhoto&&!await existingPhoto(job.participants,job))
-        throw Error('Сначала подготовьте фото сеанса.');
-      const phase=job.streamExport&&input.exportOnly?'upload':job.needsPhoto?'photo':'render';
-      await save(job,{toDrive,created:Date.now(),completed:0,phase});
-      for(const old of uncertain)await save(old,{phase:'replaced'});
-      jobs.set(id,job);
-      await run(job,true);
-      return {id,formats:job.formats,labels:job.labels,layoutFormat:'html',...job.result};
+      // Serialize conflict checks and registration, then run independent jobs concurrently.
+      const admission=admissions.then(()=>register(input));
+      admissions=admission.catch(()=>{});
+      const job=await admission;
+      if(input.background===true&&job.photoOnly){
+        void run(job,true).catch(error=>console.error('Обработка портретов:',error.message));
+      }else await run(job,true);
+      return {id:job.id,formats:job.formats,labels:job.labels,layoutFormat:'html',...job.result};
     },
     async recover(){
       await Promise.all([...jobs.values()].filter(j=>!terminal.has(j.phase)).map(j=>run(j)));

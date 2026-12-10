@@ -6,29 +6,56 @@ const selected = params.get('template');
 if (selected) document.body.classList.add('single-card');
 const imported=params.get('imported');
 const webLayout=imported?'/api/web-template?'+new URLSearchParams({key:imported,format:params.get('format')==='important'?'important':'site'}):undefined;
+// Fetch inside the signed-in panel before displaying the isolated artwork.
+let artworkHtml;
+let flowRoot;
+let fieldColors;
+if (webLayout) {
+  try {
+    const response = await fetch(webLayout, {cache:'no-store'});
+    if (!response.ok) throw Error(String(response.status));
+    const markup = await response.text();
+    const doc = new DOMParser().parseFromString(markup, 'text/html');
+    if (!doc.querySelector('#card-art')) throw Error('Нет оформления');
+    flowRoot=doc.querySelector('main[data-site-flow="1"]');
+    if (params.get('format') === 'important') flowRoot = doc.querySelector('[data-photo-composition="group-four"]')?.closest('main');
+    fieldColors = {};
+    for (const field of doc.querySelectorAll('[data-field]')) {
+      fieldColors[field.dataset.field] = field.style.color;
+      if (!flowRoot && params.get('format') !== 'important') field.style.visibility = 'hidden';
+    }
+    const policy = doc.createElement('meta');
+    policy.httpEquiv = 'Content-Security-Policy';
+    policy.content = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'";
+    doc.head.prepend(policy);
+    artworkHtml = '<!doctype html>' + doc.documentElement.outerHTML;
+  } catch (error) {
+    gallery.textContent = 'Не удалось загрузить оформление «' + imported + '» (' + error.message + ').';
+    throw error;
+  }
+}
 const photos = {best:'property1site.png', solo:'comedian.png'};
 if (params.get('format')==='important') {
   document.body.classList.add('important-preview');
   const photo=photos[layouts[selected]];
-  const card=importantCard({webLayout,template:selected,title:params.get('title')||selected,dateLabel:'25 ноября',
+  const card=importantCard({webLayout,artworkHtml,flowRoot,template:selected,title:params.get('title')||selected,dateLabel:'25 ноября',
     dateKey:'2026-11-25',photoUrl:photo && '/event-cards/'+photo});
   gallery.append(card);
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   function syncMotion(){
-    for (const animation of card.getAnimations({subtree:true})) {
-      if (document.hidden||reduced.matches) animation.pause(); else animation.play();
-    }
+    const outline=card.querySelector('.story-outline');
+    if (document.hidden||reduced.matches) outline.pauseAnimations(); else outline.unpauseAnimations();
   }
   reduced.addEventListener('change',syncMotion);
   document.addEventListener('visibilitychange',syncMotion);
   syncMotion();
-} else for (const [template,variant] of Object.entries(selected==='basic'?{basic:'basic'}:layouts)) {
+} else for (const [template,variant] of Object.entries(selected ? {[selected]: layouts[selected] || 'basic'} : layouts)) {
   if (selected && template !== selected) continue;
   gallery.append(eventCard({
-    template,webLayout,
-    title: variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template,
-    caption: 'Три опытных комика\nс лучшим материалом',
-    time: '20:00',
+    template,webLayout,artworkHtml,fieldColors,flowRoot,
+    title: flowRoot?.querySelector('[data-field="name"]')?.textContent || imported || params.get('title') || (variant === 'best' ? 'Бест оф зе бест' : variant === 'finger' ? 'Шоу #2' : template),
+    caption: flowRoot ? (flowRoot.querySelector('[data-field="description"]')?.textContent || '') : 'Три опытных комика\nс лучшим материалом',
+    time: flowRoot?.querySelector('[data-field="time"]')?.textContent || '20:00',
     photo: photos[variant] && '/event-cards/'+photos[variant],
     preview: true
   }));

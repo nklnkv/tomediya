@@ -1,0 +1,95 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import {readFile} from 'node:fs/promises';
+
+test('installed Figma plugin keeps nested flow, dynamic title and ticket component',async()=>{
+  const text=(name,characters,width)=>({
+    type:'TEXT',name,characters,width,height:20,visible:true,fontName:{family:'Martian Grotesk'},
+    fontSize:14,lineHeight:{unit:'PIXELS',value:16},textAlignHorizontal:'LEFT',
+    layoutSizingHorizontal:'FILL',layoutSizingVertical:'HUG',absoluteBoundingBox:{x:0,y:0,width,height:20}
+  });
+  const group=(name,mode,children,width,height)=>({
+    type:'FRAME',name,width,height,visible:true,layoutMode:mode,children,
+    paddingTop:4,paddingRight:8,paddingBottom:4,paddingLeft:8,itemSpacing:6,
+    primaryAxisAlignItems:'MIN',counterAxisAlignItems:'CENTER',absoluteBoundingBox:{x:0,y:0,width,height},
+    async getCSSAsync(){return {background:'#123456'};},
+    async exportAsync(){return '<svg xmlns="http://www.w3.org/2000/svg"/>';},
+    findAll(fn){return children.flatMap(c=>[...(fn(c)?[c]:[]),...(c.findAll?.(fn)||[])]);}
+  });
+  const button=group('buttonAlternate','HORIZONTAL',[text('label','Купить',62)],80,28);
+  button.type='INSTANCE';
+  const variants=['default','hover','pressed'].map(state=>({
+    ...button,id:state,name:'state='+state,type:'COMPONENT',variantProperties:{state},
+    opacity:state==='pressed'?0.5:1
+  }));
+  const set={type:'COMPONENT_SET',children:variants};
+  for(const variant of variants)variant.parent=set;
+  button.getMainComponentAsync=async()=>variants[0];
+  button.layoutSizingHorizontal='HUG';
+  const frame=group('site','HORIZONTAL',[text('name','Название',200),button],375,210);
+  frame.strokes=[{type:'SOLID',color:{r:1,g:0,b:0}}];
+  frame.strokeAlign='CENTER';frame.strokeWeight=4;
+  function parents(n){for(const c of n.children||[]){c.parent=n;parents(c);}}
+  parents(frame);frame.parent={type:'PAGE'};
+  let result;
+  const figma={mixed:Symbol(),currentPage:{selection:[frame]},showUI(){},ui:{postMessage(msg){result=msg;}}};
+  vm.runInNewContext(await readFile(new URL('plugin.js',import.meta.url),'utf8'),{figma,__html__:''});
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const [title,buy]=result.files[0].flow.children;
+  const root=result.files[0].flow;
+  assert.match(root.css['box-shadow'],/^0 0 0 2px/);
+  assert.equal(root.children.at(-1).role,'stroke');
+  assert.match(root.children.at(-1).css['box-shadow'],/^inset 0 0 0 2px/);
+  assert.equal(title.role,'name');
+  assert.equal(title.css.flex,'1 1 0%');
+  assert.equal(buy.role,'button');
+  assert.equal(buy.css.width,'fit-content');
+  assert.deepEqual(Array.from(buy.children,c=>c.buttonState),['default','hover','pressed']);
+  assert.equal(buy.children[2].css.opacity,0.5);
+  assert.equal(buy.children[0].css.padding,'4px 8px 4px 8px');
+  assert.equal(buy.children[0].children[0].text,'Купить');
+
+  const icon=group('icon','NONE',[],140,140);
+  const border=group('border','NONE',[],124,124);
+  const inner=group('inner','NONE',[],112,112);
+  inner.absoluteBoundingBox={x:14,y:14,width:112,height:112};
+  inner.constraints={horizontal:'STRETCH',vertical:'STRETCH'};
+  const photo=group('Ellipse 209','NONE',[],112,112);
+  photo.type='VECTOR';photo.fills=[{type:'IMAGE',scaleMode:'FILL'}];
+  photo.vectorPaths=[{data:'M0 0 L112 0 L56 112 Z'}];photo.exportAsync=async()=>new Uint8Array();
+  figma.base64Encode=()=>'';
+  inner.children=[photo];icon.children=[border,inner];
+  const important=group('Property 1=Important','VERTICAL',[icon],140,186);
+  important.type='COMPONENT';important.findOne=()=>icon;
+  important.parent={type:'COMPONENT_SET',name:'битва'};parents(important);
+  figma.currentPage.selection=[important];
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const file=result.files[0];assert.equal(file.width,140);assert.equal(file.size[1],186);
+  assert.equal(file.flow.children.length,1);
+  const exported=file.flow.children[0];assert.equal(exported.css.left,'14px');assert.equal(exported.css.right,'14px');
+  const portrait=exported.children[0];assert.equal(portrait.groupPhoto,true);
+  assert.equal(portrait.mask.path,photo.vectorPaths[0].data);
+  assert.equal(portrait.children[0].photo,true);
+  assert.equal(portrait.children[0].css['object-fit'],'cover');
+
+  const smoke=group('smoke','NONE',[],112,112);
+  const cyan={r:0,g:1,b:1,a:1},pink={r:1,g:0,b:0.5,a:1};
+  Object.assign(smoke,{type:'VECTOR',opacity:1,strokes:[],effects:[],
+    fillGeometry:[{windingRule:'EVENODD',data:'M0 0h112v112z'}],
+    fills:[{type:'GRADIENT_ANGULAR',opacity:1,blendMode:'NORMAL',gradientTransform:[[1,0,0],[0,1,0]],
+      gradientStops:[{position:0,color:cyan},{position:0.5,color:cyan},{position:0.5001,color:pink},{position:1,color:pink}]}]});
+  smoke.exportAsync=async()=>{throw Error('unexpected raster export');};
+  figma.base64Encode=bytes=>Buffer.from(bytes).toString('base64');
+  inner.children.push(smoke);parents(important);
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const artwork=result.files[0].flow.children[0].children[1].children[0].src;
+  assert.ok(artwork.startsWith('data:image/svg+xml;base64,'));
+  const svg=Buffer.from(artwork.split(',')[1],'base64').toString();
+  assert.match(svg,/clip-rule="evenodd" d="M0 0h112v112z"/);
+  assert.match(svg,/#ff0080/);
+
+});

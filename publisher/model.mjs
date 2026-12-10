@@ -1,6 +1,6 @@
 import {createHash} from 'node:crypto';
 import {posterUrl,splitDescription,joinDescription,normalizeDisclaimer} from '../lib.mjs';
-import {participantColumns,participantsFromRow} from '../sheet-values.mjs';
+import {participantColumns,participantsFromRow,isSoloTemplate,previousLineupSession,startAt} from '../sheet-values.mjs';
 import cities from './qtickets-cities.json' with {type:'json'};
 import form from './qtickets-form.json' with {type:'json'};
 
@@ -13,9 +13,8 @@ export function paymentIds(value=''){
 export const normalizeName = value => value.trim().replace(/\s+/g, ' ').toLocaleLowerCase('ru');
 export const groupKey = row => row.separateKey || normalizeName(row.name);
 export const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const lineupFormats=new Set(['лучший стендап','сольный стендап','сольный концерт']);
 export function requiresLineup(row){
-  return [row.name,row.template].some(value=>lineupFormats.has(normalizeName(value||'')));
+  return [row.name,row.template].some(value=>normalizeName(value||'')==='лучший стендап'||isSoloTemplate(value));
 }
 export function checkLineup(row){
   if(requiresLineup(row)&&!row.participants?.some(name=>name.trim()))
@@ -44,6 +43,7 @@ export function fromSheet(values) {
     ...(disclaimerIndex<0 ? splitDescription(cells[descriptionIndex]) : {disclaimer:normalizeDisclaimer(String(cells[disclaimerIndex]??''))}),
     eventId:String(cells[header.indexOf('ID мероприятия Qtickets')]??'').trim(),
     eventType:String(cells[header.indexOf('Тип мероприятия')]||'Стендап'),
+    importantRank:Number(cells[header.indexOf('Порядок важных мероприятий')])||null,
     important:cells[header.indexOf('Важное мероприятие')]==='1'?'1':'0',
     showId:String(cells[header.indexOf('ID сеанса Qtickets')]??'').trim(),
     template:String(cells[header.indexOf('Шаблон афиши')]??'').trim(),
@@ -51,14 +51,7 @@ export function fromSheet(values) {
     participants:participantsFromRow(cells,participantIndices)
   })).filter(r=>r.name && values[r.row-1][header.indexOf('Статус')]!=='Пример');
 }
-export function startAt(row) {
-  const d=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(row.date);
-  const h=/^(\d{1,2}):(\d{2})(?::00)?$/.exec(row.time);
-  if(!d || !h || +h[1]>23 || +h[2]>59) throw Error('Проверьте дату и время начала.');
-  const local=Date.UTC(+d[3],+d[2]-1,+d[1],+h[1],+h[2]);
-  if(new Date(local).getUTCMonth()!==+d[2]-1 || new Date(local).getUTCDate()!==+d[1]) throw Error('Несуществующая дата.');
-  return local-7*3600000;
-}
+export {startAt};
 function number(value,label) {
   const raw=value.replace(/[\s₽]/g,'').replace(',','.');
   if(!/^\d+(?:\.\d{1,2})?$/.test(raw)||!Number.isSafeInteger(Math.round(Number(raw)*100))||Number(raw)<=0) throw Error('Укажите «'+label+'».');
@@ -144,7 +137,7 @@ export function preview(rows,events,now=Date.now(),selectedRow) {
     const records=selectedRow===undefined?eventRows:eventRows.filter(r=>r.row===selectedRow);
     const group={key,title:records[0].name,records:records.map(r=>({
       row:r.row,showId:r.showId?Number(r.showId):undefined,date:r.date,time:r.time,template:r.template,
-      requiresLineup:requiresLineup(r),participants:(r.participants||[]).filter(Boolean)
+      requiresLineup:requiresLineup(r)&&!previousLineupSession({...r,participants:[]},rows),participants:(r.participants||[]).filter(Boolean)
     })),kind:'new',issues:[],shows:[],existing:[]};
     const ids=new Set(eventRows.map(r=>String(r.eventId||'')).filter(Boolean));
     const matches=events.filter(e=>ids.size?ids.has(String(e.id)):normalizeName(e.name)===key);
@@ -165,7 +158,7 @@ export function preview(rows,events,now=Date.now(),selectedRow) {
       for(const r of records){
         if(existingRows.has(r.row))continue;
         const start=startAt(r);
-        checkLineup(r);
+        checkLineup(previousLineupSession(r,rows)||r);
         if(r.showId)throw Error('В таблице указан ID сеанса, но отсутствует среди актуальных. Проверьте дату и название.');
         if(!event){
           const fields=eventFields(r),tickets=ticketSettings(r);

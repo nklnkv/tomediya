@@ -17,7 +17,7 @@ const project=resolve(import.meta.dirname,'..');
 const headers=['Название','Дата','Начало','Схема','Первый ряд, ₽','Второй ряд, ₽','Бар, ₽','Место в зале, ₽','Описание','Афиша — ссылка','Площадка','Адрес','Страница продаж','Уточнения','Город','Возраст','Валюта','Получатель платежей','Передача по шлюзу','Количество билетов','Сервисный сбор','Шаблон афиши','Короткий текст для афиши','Ссылка Qtickets','ID мероприятия Qtickets','ID сеанса Qtickets',...Array.from({length:8},(_,i)=>'Участник '+(i+1))];
 const solo='сольный концерт',name='Тестовый артист';
 const show={id:202,event_id:101,is_active:1,start_date:'2099-01-02T18:00:00+07:00',prices:[]};
-const event={id:101,is_active:1,name,url:'https://example.org/tickets',currency_id:'RUB'};
+const event={id:101,is_active:1,name,description:'Текст из Qtickets.\nВажно! Строго 18+.',url:'https://example.org/tickets',currency_id:'RUB'};
 async function listen(server){
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -60,8 +60,11 @@ test('panel writes → preview, export and public website read the same data acr
   const services=[];
   const portrait=await sharp({create:{width:64,height:64,channels:3,background:'#124488'}}).png().toBuffer();
   const processed=await sharp({create:{width:2048,height:2048,channels:3,background:'#bc2348'}}).png().toBuffer();
-  let edits=0;
+  let edits=0,soloPrompt;
+  const colors=[[18,68,136],[255,0,0],[0,255,0],[0,0,255]];
+  const outputColors=[[188,35,72],[56,76,96],[80,40,120],[120,90,60]];
   const uploaded=[];
+  const soloResponse=Promise.withResolvers();
   const upstream=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://fixture');
     let result;
@@ -87,7 +90,31 @@ test('panel writes → preview, export and public website read the same data acr
     }else if(req.method==='POST'&&url.pathname==='/v1/images/edits'){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
-      edits++;result={data:[{b64_json:processed.toString('base64')}]};
+      edits++;
+      if(edits===1)await Promise.race([soloResponse.promise,delay(8000)]);
+
+      const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
+      const prompt=form.get('prompt');
+      const source=Buffer.from(await form.get('image[]').arrayBuffer());
+      if(edits===6){
+        assert.match(prompt,/four selected comedians together/);
+        assert.doesNotMatch(prompt,/SOLO PORTRAIT/);
+        for(const [x,y,expected] of [[100,300,[24,24,25]],[100,1300,colors[1]],[400,1300,colors[2]],[900,1300,colors[3]]]){
+          const pixel=await sharp(source).extract({left:x,top:y,width:1,height:1}).removeAlpha().raw().toBuffer();
+          assert.deepEqual([...pixel],expected);
+        }
+        result={data:[{b64_json:processed.toString('base64')}]};
+      }else{
+        if(edits===1)soloPrompt=prompt;
+        assert.match(prompt,/SOLO PORTRAIT/);
+        assert.equal(prompt,soloPrompt);
+        const i=Math.max(0,edits-2);
+        const pixel=await sharp(source).extract({left:1024,top:1536,width:1,height:1}).removeAlpha().raw().toBuffer();
+        assert.deepEqual([...pixel],colors[i]);
+        const [r,g,b]=outputColors[i];
+        const output=i===0?processed:await sharp({create:{width:2048,height:2048,channels:3,background:{r,g,b}}}).png().toBuffer();
+        result={data:[{b64_json:output.toString('base64')}]};
+      }
     }else{res.writeHead(404);return res.end();}
     res.setHeader('content-type','application/json');res.end(JSON.stringify(result));
   });
@@ -117,8 +144,18 @@ test('panel writes → preview, export and public website read the same data acr
     const publicCard=async()=>{const {events}=await json(site,'/api/events');assert.equal(events.length,2);return events.find(e=>e.id==='101-202');};
     const before=await publicCard();
     assert.deepEqual([before.important,before.template,before.caption],[true,solo,'Новая подпись']);
-    const job=await json(panel,'/api/render-posters',{...input,scope:'session',refreshPhoto:true,photoOnly:true});
-    assert.equal((await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
+    const photoInput={...input,scope:'session',refreshPhoto:true,photoOnly:true,background:true};
+    const job=await json(panel,'/api/render-posters',photoInput);
+    const soloPhase=async()=>(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase;
+    try{
+      for(let i=0;i<100&&!edits;i++)await delay(30);
+      assert.equal(await soloPhase(),'submitted');
+      const current=await json(panel,'/api/schedule-record?id=2');
+      await json(panel,'/api/schedule-save',{mode:'event',id:2,revision:current.revision,changes:{caption:'Подпись во время обработки'}});
+      await assert.rejects(json(panel,'/api/render-posters',photoInput),/уже выполняется задача/);
+    }finally{soloResponse.resolve();}
+    for(let i=0;i<100&&await soloPhase()!=='done';i++)await delay(50);
+    assert.equal(await soloPhase(),'done');
     const html=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
     const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
     assert.ok(image,'The rendered poster must reference a processed photo');
@@ -140,8 +177,60 @@ test('panel writes → preview, export and public website read the same data acr
     assert.equal((await sharp(uploaded[0]).metadata()).width,1080);
     assert.equal((await json(panel,'/api/schedule-record?id=2')).record.poster,'https://drive.google.com/file/d/poster/view');
     const browser=await launchRenderer();
-    let archive;
+    let archive,flowArchive;
     try{
+      const secondRecord=await json(panel,'/api/schedule-record?id=3');
+      await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
+      const initialOrder=await json(panel,'/api/important-order');
+      assert.deepEqual(initialOrder.items.map(item=>item.key),['id:101','id:103']);
+      const schedulePage=await browser.newPage();
+      await schedulePage.goto(panel);
+      await schedulePage.locator('.qt-differences summary').click();
+      const imported=schedulePage.waitForResponse(r=>r.url().endsWith('/api/import-event-description')&&r.request().method()==='POST');
+      await schedulePage.getByRole('button',{name:'Загрузить из Qtickets',exact:true}).click();
+      const result=await imported;
+      assert.equal(result.status(),200);
+      const refreshed=(await json(panel,'/api/preview')).groups.find(g=>g.key===result.request().postDataJSON().key);
+      assert.deepEqual([refreshed.local.description,refreshed.local.disclaimer],['Текст из Qtickets.','Важно! Строго 18+.']);
+      assert.ok(!refreshed.differences.some(d=>d.field==='description'));
+      const viewTabs=schedulePage.getByRole('tablist',{name:'Вид расписания'});
+      for(const width of [375,1400]){
+        await schedulePage.setViewportSize({width,height:737});
+        assert.ok(await viewTabs.evaluate(el=>el.getBoundingClientRect().right<=innerWidth&&el.scrollWidth<=el.clientWidth+1));
+      }
+      await viewTabs.getByRole('tab',{name:/Нет в Qtickets/}).click();
+      await schedulePage.getByRole('tabpanel',{name:/Нет в Qtickets/}).waitFor();
+      await viewTabs.getByRole('tab',{name:'Важные мероприятия',exact:true}).click();
+      await schedulePage.getByRole('tabpanel',{name:'Важные мероприятия',exact:true}).waitFor();
+      assert.equal(new URL(schedulePage.url()).hash,'#important');
+      await schedulePage.route('**/api/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Qtickets unavailable"}'}));
+      await schedulePage.reload();
+      const handles=schedulePage.locator('.order-grip');
+      await handles.nth(1).waitFor();
+      const firstHandle=await handles.first().boundingBox(),secondHandle=await handles.nth(1).boundingBox();
+      const saved=schedulePage.waitForResponse(r=>r.url().endsWith('/api/important-order')&&r.request().method()==='POST');
+      await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+15);
+      await schedulePage.mouse.down();
+      await schedulePage.mouse.move(firstHandle.x+15,firstHandle.y+5,{steps:10});
+      await schedulePage.mouse.up();
+      assert.equal((await saved).status(),200);
+      const reordered=await json(panel,'/api/important-order');
+      assert.deepEqual(reordered.items.map(item=>item.key),['id:103','id:101']);
+      await assert.rejects(json(panel,'/api/important-order',{revision:initialOrder.revision,keys:['id:101','id:103']}),/изменился/);
+      await schedulePage.goto(site);
+      const links=schedulePage.locator('#important-events .story-link');
+      await links.nth(1).waitFor();
+      assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/103-204','/events/101-202']);
+      await schedulePage.goto(panel+'/#important');
+      await schedulePage.getByRole('button',{name:'Убрать из важных: Другой артист'}).click();
+      await schedulePage.waitForFunction(()=>document.querySelector('.important-order ol')?.getAttribute('aria-busy')==='false');
+      assert.deepEqual((await json(panel,'/api/important-order')).items.map(item=>item.key),['id:101']);
+      const afterRemoval=(await json(site,'/api/events')).events.find(event=>event.id==='103-204');
+      assert.equal(afterRemoval.important,false);
+      await schedulePage.goto(site);
+      await links.first().waitFor();
+      assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/101-202']);
+      await schedulePage.close();
       const plugin=unzipSync(await bytes(panel,'/figma-template-plugin.zip'));
       const page=await browser.newPage();
       await page.setContent(strFromU8(plugin['ui.html']));
@@ -155,6 +244,21 @@ test('panel writes → preview, export and public website read the same data acr
         window.onmessage({data:{pluginMessage:{files,title:'Сольный концерт'}}});
         const link=document.querySelector('#downloads a');
         if(!link)throw Error(document.querySelector('#status').textContent);
+        const blob=await (await fetch(link.href)).blob();
+        return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob);});
+      });
+      flowArchive=await page.evaluate(async()=>{
+        const css={position:'relative',display:'flex',width:'100%',height:'100%',gap:'12px','align-items':'flex-end'};
+        const flow={role:'group',css,children:[
+          {role:'group',css:{position:'absolute',top:'4px',right:'4px',bottom:'4px',left:'4px'}},
+          {role:'name',text:'Заголовок',css:{flex:'1 1 0%','min-width':'0','overflow-wrap':'anywhere'}},
+          {role:'button',css:{display:'flex',background:'#ff3366',padding:'8px','flex-shrink':'0'},
+            children:[{role:'text',text:'Купить билет',css:{}}]}
+        ]};
+        const file={name:'site',label:'site',format:'site',width:375,height:210,size:[375,210],flow,
+          svg:'<svg xmlns="http://www.w3.org/2000/svg"/>'};
+        window.onmessage({data:{pluginMessage:{files:[file],title:'Тест Auto Layout'}}});
+        const link=document.querySelector('#downloads a:last-child');
         const blob=await (await fetch(link.href)).blob();
         return new Promise(resolve=>{const r=new FileReader();r.onload=()=>resolve(r.result.split(',')[1]);r.readAsDataURL(blob);});
       });
@@ -185,6 +289,60 @@ test('panel writes → preview, export and public website read the same data acr
         const center=(Math.floor(image.info.height/2)*image.info.width+Math.floor(image.info.width/2))*image.info.channels;
         assert.deepEqual([...image.data.subarray(center,center+3)],[18,52,86]);
       }
+      for (const format of ['site','important']) {
+        await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo,format}));
+        const art=page.locator('.catalog-artwork');
+        await art.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached',timeout:5000});
+        const screenshot=sharp(await art.screenshot());
+        const {width,height}=await screenshot.metadata();
+        const pixel=await screenshot.extract({left:Math.floor(width/2),top:Math.floor(height/2),width:1,height:1}).removeAlpha().raw().toBuffer();
+        assert.deepEqual([...pixel],[18,52,86]);
+        if (format==='site') assert.equal(await page.locator('.event-title').textContent(),solo);
+      }
+      const update={...bundle,archive:flowArchive};
+      const nextPlan=await json(panel,'/api/template-manage',update);
+      await json(panel,'/api/template-manage',{...update,apply:true,revision:nextPlan.revision});
+      for (const url of [site,panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo})]) {
+        await page.goto(url);
+        const card=page.locator('.event-card:has(.site-flow)').first();
+        const button=card.locator('.event-buy');
+        await button.waitFor({timeout:5000});
+        assert.equal(await button.textContent(),'Купить билет');
+        assert.equal(await button.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 51, 102)');
+        for (const width of [375,820]) {
+          await page.setViewportSize({width,height:800});
+          const title=card.locator('.event-title');
+          await title.evaluate(el=>el.textContent='Длинное название мероприятия '.repeat(3));
+          const titleBox=await title.boundingBox(),buttonBox=await button.boundingBox();
+          assert.ok(titleBox.width>0 && titleBox.height>0 && titleBox.x+titleBox.width<=buttonBox.x);
+        }
+      }
+      for(const width of [375,820]){
+        await page.setViewportSize({width,height:700});
+        const margins=await page.locator('.site-flow').evaluate(flow=>{
+          const bg=flow.firstElementChild,outer=flow.getBoundingClientRect(),inner=bg.getBoundingClientRect();
+          return [inner.left-outer.left,outer.right-inner.right,inner.top-outer.top,outer.bottom-inner.bottom]
+            .map(distance=>distance*210/outer.height);
+        });
+        assert.ok(margins.every(value=>Math.abs(value-4)<0.05),'Figma STRETCH must preserve all four background insets');
+      }
+      const podkaty={...bundle,archive:await readFile(join(project,'publisher/staging/podkaty.zip'),'base64')};
+      const statePlan=await json(panel,'/api/template-manage',podkaty);
+      await json(panel,'/api/template-manage',{...podkaty,apply:true,revision:statePlan.revision});
+      await page.goto(panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:solo}));
+      const buy=page.locator('.site-flow .event-buy');
+      const stroke=page.locator('.site-flow > [aria-hidden=true]').last();
+      assert.match(await stroke.evaluate(el=>getComputedStyle(el).boxShadow),/rgb\(255, 73, 128\).*inset/);
+      assert.equal(await stroke.evaluate(el=>getComputedStyle(el).pointerEvents),'none');
+      const visibleState=()=>buy.locator('[data-button-state]:visible').getAttribute('data-button-state');
+      await page.mouse.move(0,0);
+      assert.equal(await visibleState(),'default');
+      await buy.hover();
+      assert.equal(await visibleState(),'hover');
+      await page.mouse.down();
+      assert.equal(await visibleState(),'pressed');
+      await page.mouse.up();
+      assert.equal(await visibleState(),'hover');
     }finally{await viewer.close();}
     await assert.rejects(json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision}));
     assert.ok((await json(panel,'/api/templates')).find(t=>t.key===solo).applications.some(f=>f.key==='post'));
@@ -199,6 +357,104 @@ test('panel writes → preview, export and public website read the same data acr
     }
     for(const origin of [panel,site])assert.ok((await bytes(origin,'/MartianGrotesk.ttf')).length>1000);
     assert.equal(edits,1);
+    const four='пьяные комики',lineup=[name,'Второй','Третий','Четвёртый'];
+    const packaged=(await json(panel,'/api/templates')).find(t=>t.key===four);
+    assert.deepEqual(new Set(packaged.webFormats),new Set(['site','important']));
+    const select=async(mode,changes)=>json(panel,'/api/schedule-save',{id:2,mode,
+      revision:(await json(panel,'/api/schedule-record?id=2')).revision,changes});
+    await select('template',{template:four});
+    const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true};
+    await assert.rejects(json(panel,'/api/render-posters',fourInput),/четырёх/);
+    for(const [i,n] of lineup.slice(1).entries()){
+      const face=await sharp({create:{width:64,height:64,channels:3,background:['#ff0000','#00ff00','#0000ff'][i]}}).png().toBuffer();
+      await json(panel,'/api/comedians',{name:n,bytes:face.toString('base64')});
+    }
+    await select('session',{participants:lineup});
+    const fourJob=await json(panel,'/api/render-posters',{...fourInput,background:true});
+    let phase;
+    for(let i=0;i<240;i++){
+      phase=(await json(panel,'/api/poster-jobs')).find(j=>j.id===fourJob.id)?.phase;
+      if(['done','uncertain','failed'].includes(phase))break;
+      await new Promise(resolve=>setTimeout(resolve,200));
+    }
+    assert.equal(phase,'done');
+    assert.equal(edits,5);
+    const withFour=await publicCard();assert.ok(withFour.photo);
+    const renderedFour=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
+    const sheet=renderedFour.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
+    assert.ok(sheet);
+    const assembled=await bytes(panel,sheet[0]);
+    for(const path of ['/api/web-template?format=site','/api/template-preview?format=post']){
+      const preview=await (await request(panel,path+'&key='+encodeURIComponent(four))).text();
+      assert.ok(preview.includes(assembled.toString('base64')));
+    }
+    for(const photo of [assembled,await bytes(site,withFour.photo)]){
+      const samples=await sharp(photo).resize(2,2,{kernel:'nearest'}).removeAlpha().raw().toBuffer();
+      assert.ok(samples.every((v,i)=>Math.abs(v-outputColors.flat()[i])<5));
+    }
+    const layout=await (await request(site,withFour.webLayouts.site)).text();
+    for(let i=1;i<=4;i++)assert.ok(layout.includes('data-portrait-slot="'+i+'"'));
+    const output=await bytes(panel,'/api/export-poster',{...fourInput,format:'post'});
+    assert.equal((await sharp(output).metadata()).width,1080);
+    const battleInput={...fourInput,template:'битва'};
+    const battle=(await json(panel,'/api/templates')).find(t=>t.key===battleInput.template);
+    assert.deepEqual([battle.groupPhoto,battle.portraitSlots],[true,4]);
+    await select('template',{template:battle.key});
+    assert.equal((await publicCard()).photo,null);
+    await json(panel,'/api/render-posters',battleInput);
+    assert.equal(edits,6);
+    const groupCard=await publicCard();
+    assert.ok(groupCard.photo && groupCard.photo!==withFour.photo);
+    for(const url of Object.values(groupCard.webLayouts)){
+      const html=await (await request(site,url)).text();
+      assert.ok(html.includes('data-photo-composition="group-four"'));
+      assert.match(url,/\?v=[a-f0-9]{64}$/);
+      assert.ok(html.includes(groupCard.photo));
+      assert.match((await request(site,url)).headers.get('cache-control'),/immutable/);
+    }
+    const battleBrowser=await launchRenderer();
+    try{
+      const page=await battleBrowser.newPage({viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
+      for (const url of [site, panel+'/event-cards/?template=basic&imported=битва&format=important']) {
+        await page.goto(url);
+        const thumb=page.locator('.story-link').first();
+        await thumb.scrollIntoViewIfNeeded();
+        const photo=thumb.locator('.story-flow-canvas img');
+        await photo.waitFor();
+        const geometry=await photo.evaluate(async img=>{
+          await img.decode();
+          const canvas=img.closest('.story-flow-canvas');
+          const mask=img.parentElement;
+          const inner=mask.parentElement;
+          return [canvas.offsetWidth,canvas.offsetHeight,inner.offsetLeft,inner.offsetTop,inner.offsetWidth,inner.offsetHeight,mask.offsetWidth,mask.offsetHeight,
+            getComputedStyle(mask).clipPath.startsWith('polygon('),getComputedStyle(img).objectFit,
+            getComputedStyle(inner).backgroundImage.startsWith('linear-gradient(')];
+        });
+        assert.deepEqual(geometry,[140,140,14,14,112,112,82,98,true,'cover',true]);
+        assert.equal(await thumb.locator('iframe').count(),0);
+      }
+      for(const url of [panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:'битва'}),site]){
+        await page.goto(url);
+        const card=page.locator('.event-card').filter({has:page.locator('.site-flow img[style*="object-fit"]')}).first();
+        const photo=card.locator('img[style*="object-fit"]').first();
+        await photo.waitFor({timeout:5000});
+        assert.equal(await photo.evaluate(el=>getComputedStyle(el).objectFit),'cover');
+        assert.match(await photo.evaluate(el=>getComputedStyle(el.parentElement).clipPath),/^polygon\(/);
+        if(url.startsWith(panel))assert.equal(await card.locator('.event-caption').innerText(),'Комики смешно отвечают\nна вопросы');
+      }
+    }finally{await battleBrowser.close();}
+    for(const format of ['qtickets','post','story']){
+      const html=await (await request(panel,'/api/live-poster?row=2&format='+format)).text();
+      const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
+      assert.deepEqual(await bytes(panel,image[0]),processed);
+    }
+    await select('session',{participants:[...lineup].reverse()});
+    const changed=await publicCard();
+    assert.equal(changed.photo,null);
+    assert.notEqual(changed.webLayouts.important,groupCard.webLayouts.important);
+    const outdated=await fetch(site+groupCard.webLayouts.important,{redirect:'manual'});
+    assert.equal(outdated.status,302);
+    assert.equal(outdated.headers.get('location'),changed.webLayouts.important);
     assert.deepEqual(await readdir(panelCwd),[]);
     assert.deepEqual(await readdir(siteCwd),[]);
     assert.ok((await readdir(join(data,'.publisher','backups'))).some(file=>file.endsWith('.sqlite')));
@@ -206,9 +462,102 @@ test('panel writes → preview, export and public website read the same data acr
     await services.shift().stop();
     const restarted=await boot('publisher/server.mjs',siteCwd);
     assert.equal((await json(restarted,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
-    assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Новая подпись');
+    assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Подпись во время обработки');
     assert.deepEqual(await bytes(restarted,image[0]),processed);
   }finally{
+    await Promise.all(services.map(service=>service.stop()));
+    await close(upstream);
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('calendar review reads Google and OpenAI, edits a draft, adds a session and deduplicates retries',{timeout:90000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),'tomediya-calendar-'));
+  const services=[];
+  const data=join(root,'shared'),cwd=join(root,'panel');
+  let calls=0;
+  const existing='Существующее шоу';
+  const upstream=http.createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://fixture');
+    const send=json=>{res.setHeader('content-type','application/json');res.end(JSON.stringify(json));};
+    if(url.pathname.startsWith('/api/rest/v1/'))return send({data:[],paging:{total:0}});
+    if(url.pathname==='/calendar/ical/shows%40calendar/private-fixture/basic.ics'){
+      res.setHeader('content-type','text/calendar');
+      return res.end(['BEGIN:VCALENDAR','VERSION:2.0','X-WR-CALNAME:Афиша',
+        'BEGIN:VEVENT','UID:new@google.com','DTSTART:20990102T183500Z','SUMMARY:Премьера','LOCATION:Клуб',
+        'DESCRIPTION:Анонс.\\nВажно! Вход с 18 лет.','END:VEVENT',
+        'BEGIN:VEVENT','UID:show@google.com','DTSTART;VALUE=DATE:20990104','SUMMARY:'+existing,'END:VEVENT',
+        'BEGIN:VEVENT','UID:outside','DTSTART:20990104T170000Z','SUMMARY:За пределами периода','END:VEVENT',
+        'BEGIN:VEVENT','UID:cancel','DTSTART:20990104T102000Z','STATUS:CANCELLED','END:VEVENT','END:VCALENDAR'].join('\r\n'));
+    }
+    if(url.pathname==='/v1/chat/completions'){
+      calls++;
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const payload=JSON.parse(Buffer.concat(chunks));
+      const data=JSON.parse(payload.messages[1].content);
+      assert.ok(!JSON.stringify(payload).includes('private-fixture'));
+      assert.equal(data.events.length,2);
+      assert.equal(data.events[0].date,'2099-01-03');assert.equal(data.events[0].time,'01:35');
+      assert.equal(data.events[0].text,'Анонс.\nВажно! Вход с 18 лет.');
+      const fields=payload.response_format.json_schema.schema.properties.events.items.required;
+      const events=data.events.map((entry,index)=>({...Object.fromEntries(fields.map(key=>[key,''])),
+        index,relevant:true,name:entry.title,description:'Анонс.',disclaimer:'Важно! Вход с 18 лет.',
+        participants:['Тестовый комик'],venue:'Клуб',scheme:'Место в зале',general:'450',timeHint:index===1?'19:30':''}));
+      return send({choices:[{message:{content:JSON.stringify({events})}}]});
+    }
+    res.writeHead(404);res.end();
+  });
+  let browser;
+  try{
+    const fixture=await listen(upstream);
+    await mkdir(cwd);
+    const values={'Название':existing,'Дата':'02.01.2099','Начало':'18:00','ID мероприятия Qtickets':'101','Описание':'Исходное описание.'};
+    importSchedule([headers,headers.map(k=>values[k]||'')],join(data,'.publisher','schedule.sqlite'));
+    const env={PATH:process.env.PATH,TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',OPENAI_API_KEY:'fixture'};
+    const service=await startService('publisher/server.mjs',cwd,env);services.push(service);
+    const panel=service.origin;
+    assert.deepEqual(await json(panel,'/api/calendar-status'),{connected:false,name:''});
+    await assert.rejects(json(panel,'/api/calendar-feed',{url:'http://localhost/private.ics'}),/адрес iCal/);
+    browser=await launchRenderer();
+    const page=await browser.newPage();await page.goto(panel);
+    await page.getByRole('button',{name:'Импорт из Google Календаря'}).click();
+    const dialog=page.getByRole('dialog');
+    await dialog.getByLabel('Ссылка iCal').fill('https://calendar.google.com/calendar/ical/shows%40calendar/private-fixture/basic.ics');
+    await dialog.getByRole('button',{name:'Подключить календарь'}).click();
+    await dialog.getByText('Афиша',{exact:true}).waitFor();
+    assert.deepEqual(await json(panel,'/api/calendar-status'),{connected:true,name:'Афиша'});
+    await dialog.locator('input[type=date]').nth(0).fill('2099-01-03');
+    await dialog.locator('input[type=date]').nth(1).fill('2099-01-04');
+    await dialog.getByRole('button',{name:'Разобрать события'}).click();
+    const first=dialog.locator('.calendar-row').nth(0),second=dialog.locator('.calendar-row').nth(1);
+    await second.waitFor();
+    assert.equal(calls,1);
+    assert.equal((await json(panel,'/api/preview')).groups.length,1);
+    await first.getByText('Проверить и исправить').click();
+    await first.getByLabel('Название',{exact:true}).fill('Проверенная премьера');
+    await second.getByText('Проверить и исправить').click();
+    assert.equal(await second.getByLabel('Начало по Томску').inputValue(),'19:30');
+    await page.route('**/api/calendar-save',async route=>{
+      const body=route.request().postDataJSON();
+      const invalid=structuredClone(body);
+      invalid.rows[1].time='25:00';
+      await assert.rejects(json(panel,'/api/calendar-save',invalid),/время/);
+      assert.equal((await json(panel,'/api/preview')).groups.length,1);
+      await route.continue();
+    });
+    const saveResponse=page.waitForResponse(r=>r.url().endsWith('/api/calendar-save'));
+    await dialog.getByRole('button',{name:'Сохранить выбранные (2)'}).click();
+    const response=await saveResponse;
+    assert.deepEqual(await response.json(),{saved:2,skipped:0});
+    assert.deepEqual(await json(panel,'/api/calendar-save',response.request().postDataJSON()),{saved:0,skipped:2});
+    const groups=(await json(panel,'/api/preview')).groups;
+    const draft=groups.find(g=>g.title==='Проверенная премьера'),session=groups.find(g=>g.title===existing);
+    assert.equal(draft.local.time,'01:35');assert.equal(draft.local.disclaimer,'Важно! Вход с 18 лет.');
+    assert.equal(session.records.length,2);assert.equal(session.local.description,'Исходное описание.');
+    const repeated=await json(panel,'/api/calendar-review',{from:'2099-01-03',to:'2099-01-04'});
+    assert.deepEqual([repeated.total,repeated.skipped],[0,2]);
+  }finally{
+    await browser?.close();
     await Promise.all(services.map(service=>service.stop()));
     await close(upstream);
     await rm(root,{recursive:true,force:true});

@@ -1,3 +1,4 @@
+import {previousLineupSession} from '../sheet-values.mjs';
 import {splitDescription,normalizeDisclaimer,joinDescription} from '../lib.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync,mkdirSync} from 'node:fs';
@@ -82,8 +83,55 @@ function ensureEventColumns(db){
   if(!headers.includes('Ключ карточки'))db.exec("ALTER TABLE sessions ADD COLUMN \"Ключ карточки\" TEXT NOT NULL DEFAULT ''");
   if(!headers.includes(columns.eventType))
     db.exec(`ALTER TABLE sessions ADD COLUMN "Тип мероприятия" TEXT NOT NULL DEFAULT 'Стендап'`);
+  if(!headers.includes('Порядок важных мероприятий'))
+    db.exec('ALTER TABLE sessions ADD COLUMN "Порядок важных мероприятий" INTEGER');
   if(!headers.includes(columns.important))
     db.exec(`ALTER TABLE sessions ADD COLUMN "Важное мероприятие" TEXT NOT NULL DEFAULT '0'`);
+}
+function importantGroups(rows){
+  const groups=new Map();
+  const linked=new Map();
+  for(const row of rows){
+    if(row.eventId)linked.set(groupKey(row),row.eventId);
+  }
+  const now=Date.now();
+  for(const row of rows){
+    if(row.important!=='1')continue;
+    const id=row.eventId||linked.get(groupKey(row)),key=id?'id:'+id:'name:'+groupKey(row);
+    let group=groups.get(key);
+    if(!group){
+      group={key,title:row.name,rank:Infinity,next:Infinity,rows:[]};
+      groups.set(key,group);
+    }
+    group.rows.push(row.row);
+    group.rank=Math.min(group.rank,row.importantRank||Infinity);
+    try{const start=startAt(row);if(start>=now)group.next=Math.min(group.next,start);}catch{/* Undated draft. */}
+  }
+  return [...groups.values()].sort((a,b)=>a.rank-b.rank||a.next-b.next||a.key.localeCompare(b.key,'ru'));
+}
+function orderView(groups){
+  return {items:groups.map(({key,title})=>({key,title})),revision:digest(groups.map(g=>g.key))};
+}
+export function importantOrder(){
+  return orderView(importantGroups(readSchedule().rows));
+}
+export function saveImportantOrder({keys,revision,removeKey}){
+  return mutate(db=>{
+    const groups=importantGroups(fromSheet(grid(db)));
+    const byKey=new Map(groups.map(g=>[g.key,g]));
+    if(revision!==orderView(groups).revision)throw Error('Список важных мероприятий изменился. Обновите список и повторите действие.');
+    if(removeKey!==undefined){
+      const group=byKey.get(removeKey);
+      if(!group||keys!==undefined)throw Error('Выберите мероприятие из списка важных.');
+      for(const row of group.rows)update(db,row,{[columns.important]:'0','Порядок важных мероприятий':null});
+      return orderView(groups.filter(g=>g.key!==removeKey));
+    }
+    if(!Array.isArray(keys)||keys.length!==groups.length||new Set(keys).size!==keys.length||keys.some(k=>!byKey.has(k)))
+      throw Error('Проверьте список важных мероприятий.');
+    const set=db.prepare('UPDATE sessions SET "Порядок важных мероприятий"=? WHERE id=?');
+    keys.forEach((key,i)=>{for(const row of byKey.get(key).rows)set.run(i+1,row);});
+    return orderView(keys.map(key=>byKey.get(key)));
+  });
 }
 function mutate(fn){
   const db=connect(true);try{return transaction(db,()=>{ensureEventColumns(db);return fn(db);});}finally{db.close();}
@@ -201,8 +249,22 @@ export function saveBinding(input,event,old,oldShows){
     return {key};
   });
 }
-export function editSchedule({mode,id,revision,fieldRevision,changes={}},matchedEvent){
+export function importEventDescription({key,revision},event){
   return mutate(db=>{
+    const group=fromSheet(grid(db)).filter(row=>groupKey(row)===key);
+    if(!group.length||digest(group)!==revision||group.some(row=>row.eventId&&row.eventId!==String(event.id)))
+      throw Error('Расписание изменилось. Обновите сравнение.');
+    if(event.description!==null&&typeof event.description!=='string')
+      throw Error('Qtickets не вернул поле описания.');
+    const {description,disclaimer}=splitDescription(event.description);
+    for(const row of group)update(db,row.row,{[columns.description]:description,[columns.disclaimer]:disclaimer});
+    return {ok:true};
+  });
+}
+export function editSchedule(input,matchedEvent){
+  return mutate(db=>editScheduleIn(db,input,matchedEvent));
+}
+function editScheduleIn(db,{mode,id,revision,fieldRevision,changes={}},matchedEvent){
     const values=grid(db),rows=fromSheet(values),base=rows.find(r=>r.row===id);
     if(mode==='draft'){
       let name='Новое мероприятие',i=2;
@@ -242,11 +304,13 @@ export function editSchedule({mode,id,revision,fieldRevision,changes={}},matched
           throw Error('Описание и дисклеймер вместе с разделителем должны помещаться в 1000 символов Qtickets.');
       }
     }
+    if(changes.important==='0')fields['Порядок важных мероприятий']=null;
     const name=fields['Название']??base?.name;
     if(!name)throw Error('Укажите название мероприятия.');
     if(['add','new','session'].includes(mode)){
-      checkLineup({name,template:changes.template??base?.template,
-        participants:changes.participants??(mode==='session'?base?.participants:[])});
+      const session={...base,...changes,name,row:mode==='session'?id:undefined,
+        participants:changes.participants??(mode==='session'?base?.participants:[])};
+      checkLineup(previousLineupSession(session,rows)||session);
     }
     const newKey=base?.separateKey||normalizeName(name);
     if(newKey!==key&&rows.some(r=>groupKey(r)===newKey))throw Error('Мероприятие с таким названием уже есть.');
@@ -280,6 +344,53 @@ export function editSchedule({mode,id,revision,fieldRevision,changes={}},matched
       }
     }
     return {key:newKey};
+}
+export function calendarImportedIds(calendarId){
+  const db=connect();
+  try{
+    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='calendar_imports'").get())return new Set();
+    return new Set(db.prepare('SELECT event FROM calendar_imports WHERE calendar=?').all(calendarId).map(row=>row.event));
+  }finally{db.close();}
+}
+
+export function saveCalendarSessions(calendarId,items){
+  return mutate(db=>{
+    db.exec('CREATE TABLE IF NOT EXISTS calendar_imports (calendar TEXT NOT NULL,event TEXT NOT NULL,PRIMARY KEY(calendar,event))');
+    const seen=db.prepare('SELECT 1 FROM calendar_imports WHERE calendar=? AND event=?');
+    const remember=db.prepare('INSERT INTO calendar_imports VALUES (?,?)');
+    const created=new Map();
+    const initial=fromSheet(grid(db));
+    let saved=0,skipped=0;
+    for(const {sourceId,target,changes} of items){
+      if(seen.get(calendarId,sourceId)){skipped++;continue;}
+      try{
+        const rows=fromSheet(grid(db));
+        const key=target?.key??normalizeName(changes.name);
+        const group=rows.filter(row=>groupKey(row)===key);
+        const session={date:changes.date,time:changes.time,participants:changes.participants};
+        if(target){
+          if(!group.length||digest(initial.filter(row=>groupKey(row)===key))!==target.revision)
+            throw Error('Мероприятие изменилось. Повторите разбор календаря.');
+        }else if(group.length&&!created.has(key)){
+          throw Error('Название уже занято. Выберите существующее мероприятие.');
+        }
+        if(!group.length){
+          editScheduleIn(db,{mode:'new',changes});
+          created.set(key,changes);
+        }else{
+          if(!target){
+            const first=created.get(key);
+            if(Object.keys(changes).some(field=>!(field in session)&&changes[field]!==first[field]))
+              throw Error('У новых сеансов одного названия разные реквизиты. Сохраните один и добавьте остальные к нему.');
+          }
+          const base=group.find(row=>!row.date&&!row.time&&!row.showId)??group[0];
+          editScheduleIn(db,{mode:!base.date&&!base.time?'session':'add',id:base.row,revision:digest(group),changes:session});
+        }
+        remember.run(calendarId,sourceId);
+        saved++;
+      }catch(error){throw Error((changes.name||target?.name||'Сеанс')+' · '+changes.date+': '+error.message);}
+    }
+    return {saved,skipped};
   });
 }
 export function isEventDraft(rows){

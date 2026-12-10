@@ -27,12 +27,48 @@ compose=(docker compose --env-file /dev/null -p tomediya-staging -f "$config/com
 for file in fullchain.pem privkey.pem testers.htpasswd; do
   test -s "$config/tls/$file" || { echo "Missing TLS or access file: $file" >&2; exit 1; }
 done
-for service in website publisher; do
-  "${repo[@]}" archive "$STAGING_SHA" | docker build --target "$service" -t "tomediya-staging-$service:$STAGING_SHA" -
-done
 state="$SOURCE_REPO/staging-current"
 previous=''
 if [[ -f $state ]]; then read -r previous < "$state"; fi
+history_file="$SOURCE_REPO/staging-release-history"
+keep=()
+remember() {
+  local sha=$1
+  [[ $sha =~ ^[a-f0-9]{40}$ ]] || return 0
+  [[ " ${keep[*]} " != *" $sha "* ]] || return 0
+  if (( ${#keep[@]} < 3 )); then keep+=("$sha"); fi
+}
+prune_staging_images() {
+  local images image sha
+  images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
+  while IFS= read -r image; do
+    [[ $image =~ ^tomediya-staging-(website|publisher):([a-f0-9]{40})$ ]] || continue
+    sha=${BASH_REMATCH[2]}
+    [[ $sha != "$STAGING_SHA" && " ${keep[*]} " != *" $sha "* ]] || continue
+    docker image rm "$image" || echo "Could not remove $image" >&2
+  done <<< "$images"
+}
+
+if [[ -n $previous ]]; then
+  remember "$previous"
+  if [[ -f $history_file ]]; then
+    while read -r sha; do remember "$sha"; done < "$history_file"
+  else
+    # Older installs recorded only the current SHA. Seed rollback candidates
+    # from its nearest ancestors that still have both images.
+    ancestors=$("${repo[@]}" rev-list --first-parent "$previous")
+    while read -r sha; do
+      (( ${#keep[@]} < 3 )) || break
+      if docker image inspect "tomediya-staging-website:$sha" "tomediya-staging-publisher:$sha" >/dev/null 2>&1; then
+        remember "$sha"
+      fi
+    done <<< "$ancestors"
+  fi
+  prune_staging_images
+fi
+for service in website publisher; do
+  "${repo[@]}" archive "$STAGING_SHA" | docker build --target "$service" -t "tomediya-staging-$service:$STAGING_SHA" -
+done
 activate() {
   "${compose[@]}" up -d --no-build --wait --wait-timeout 120 || return 1
   local port expected path status
@@ -56,4 +92,10 @@ if ! activate; then
 fi
 printf '%s\n' "$STAGING_SHA" > "$state.tmp"
 mv "$state.tmp" "$state"
+older=("${keep[@]}")
+keep=("$STAGING_SHA")
+for sha in "${older[@]}"; do remember "$sha"; done
+printf '%s\n' "${keep[@]}" > "$history_file.tmp"
+mv "$history_file.tmp" "$history_file"
+prune_staging_images
 printf 'Staging %s @ %s\nhttps://%s:9544/\nhttps://%s:9543/\n' "$branch" "$STAGING_SHA" "$STAGING_HOST" "$STAGING_HOST"

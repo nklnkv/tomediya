@@ -7,9 +7,9 @@ import form from './qtickets-form.json';
 import {textDifference} from './text-difference';
 
 const cityNames=Object.keys(cities).sort((a,b)=>a.localeCompare(b,'ru'));
-type Change={label:string;oldValue:string;newValue:string;token:string};
+type Change={field:string;label:string;oldValue:string;newValue:string;token:string};
 export type LocalEvent=Record<string,string>;
-type Props={status:string;statusTheme:'normal'|'success';local:LocalEvent;differences:Change[];disabled:boolean;save:(key:string,value:string)=>Promise<void>;sync:(token:string)=>void};
+type Props={status:string;statusTheme:'normal'|'success';local:LocalEvent;differences:Change[];disabled:boolean;save:(key:string,value:string)=>Promise<void>;sync:(token:string)=>void;importDescription:(token:string)=>void};
 export function PosterCaption({value,save,disabled}:{value:string;save:(value:string)=>Promise<void>;disabled:boolean}){
   const [draft,setDraft]=useState<string|null>(null);
   const [saving,setSaving]=useState(false),[error,setError]=useState('');
@@ -70,7 +70,7 @@ function Difference({change}:{change:Change}){
   }
   return <><strong>{change.label}</strong><p>В Qtickets: {render(oldRuns,'old')}</p><p>В панели: {render(newRuns,'new')}</p></>;
 }
-export function EventDetails({status,statusTheme,local,differences,disabled,save,sync}:Props){
+export function EventDetails({status,statusTheme,local,differences,disabled,save,sync,importDescription}:Props){
   const [savingImportant,setSavingImportant]=useState(false),[importantError,setImportantError]=useState('');
   async function changeImportant(checked:boolean){
     setSavingImportant(true);setImportantError('');
@@ -113,7 +113,10 @@ export function EventDetails({status,statusTheme,local,differences,disabled,save
     </div></details>
     {differences.length>0&&<details className="qt-differences"><summary>Расхождения с Qtickets <CountBadge count={differences.length} attention/></summary>
       {differences.map(d=><div key={d.token}><Difference change={d}/>
-        <Button disabled={disabled} onClick={()=>sync(d.token)}>Обновить в Qtickets</Button></div>)}
+        <div className="tools">
+          <Button disabled={disabled} onClick={()=>sync(d.token)}>Обновить в Qtickets</Button>
+          {d.field==='description'&&<Button disabled={disabled} onClick={()=>importDescription(d.token)}>Загрузить из Qtickets</Button>}
+        </div></div>)}
     </details>}
   </>;
 }

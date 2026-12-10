@@ -74,7 +74,7 @@ test('отдельная публикация добавляет одну дат
 });
 test('для публикации лучшего и сольного стендапа требуется комик',async()=>{
   for(const template of ['Лучший стендап','Сольный концерт']){
-    const blank={...row,template},filled={...blank,row:3,time:'19:00',participants:['Комик']};
+    const blank={...row,template},filled={...blank,row:3,time:'23:55',participants:['Комик']};
     const {io,input,sent}=setup([blank,filled]);
     await assert.rejects(publishOne({...input,row:2},io),/одного комика/);
     await publishOne({...input,row:3},io);

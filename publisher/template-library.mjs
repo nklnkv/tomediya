@@ -1,3 +1,5 @@
+import {usesGroupPhoto,usesFourPortraits} from '../sheet-values.mjs';
+import {siteArtwork} from '../web-template.mjs';
 import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
 import {readFile,mkdir,writeFile,rename,rm} from 'node:fs/promises';
@@ -65,7 +67,7 @@ export async function listTemplatesWithPhotoFormats(){
       const source=custom?(custom[format]??custom.extra?.find(a=>a.key===format)?.html):await builtinHtml(entry,format);
       if(source.includes('{{PHOTO}}'))photoFormats.push(format);
     }
-    return {...entry,applications,photoFormats};
+    return {...entry,applications,photoFormats,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
   }));
 }
 export async function saveTemplate({type,variant,mode,files,textLayout,engine}){
@@ -154,7 +156,8 @@ export async function manageTemplate(input,syncName){
         const v=variants[i];
         if(!p.key)throw Error('Выберите назначение для '+p.label);
         if(p.key==='site'||p.key==='important'){
-          set.web={...set.web,[p.key]:{html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly}};
+          const layout={html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly};
+          set.web={...set.web,[p.key]:p.key==='site'?siteArtwork(layout):layout};
         }else if(p.key==='new'||set.extra?.some(a=>a.key===p.key)){
           const existing=set.extra?.find(a=>a.key===p.key);
           const label=existing?.label||p.label;

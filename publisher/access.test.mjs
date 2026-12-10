@@ -36,13 +36,16 @@ test('Приглашения, обязательный TOTP, права, отз�
       headers:{Origin:from,Cookie:'__Host-publisher='+key},redirect:'manual'});
   }
   assert.equal((await request('/api/preview','')).status,401);
+  assert.equal((await request('/api/web-template','')).status,401);
+  assert.equal((await request('/api/web-template',adminSession)).status,200);
+  assert.equal((await request('/figma-template-plugin.zip',adminSession)).status,200);
   const invited=await request('/account/invite',adminSession,{name:'editor'});
   assert.equal(invited.status,201);
   const key=new URL((await invited.json()).link).hash.slice(1);
   await store.enroll(key,password,seed,otp(seed,step));
   const first=store.session('editor',seed),second=store.session('editor',seed);
   assert.equal((await request('/api/schedule-save',first,{})).status,200);
-  for(const path of ['/api/publish-session','/api/publish-cover','/api/update-event-field','/api/render-posters','/api/drive-connect']){
+  for(const path of ['/api/publish-session','/api/publish-cover','/api/update-event-field','/api/import-event-description','/api/calendar-feed','/api/calendar-review','/api/calendar-analyze','/api/calendar-save','/api/render-posters','/api/drive-connect']){
     assert.equal((await request(path,first,{})).status,200);
   }
   assert.equal((await request('/api/new-unknown',first,{})).status,403);

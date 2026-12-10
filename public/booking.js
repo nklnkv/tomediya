@@ -51,23 +51,56 @@ function loadWidget() {
 }
 
 let active;
-function createBooking(showId) {
+function createBooking(showId,event,prepareOnly) {
   const template = document.createElement('template');
-  template.innerHTML = `<dialog id="booking" aria-label="Покупка билетов"><div class="booking-bar"><span>Покупка билетов</span><button type="button" autofocus aria-label="Закрыть окно покупки">×</button></div>
+  template.innerHTML = `<dialog id="booking" aria-labelledby="booking-title"><div class="booking-bar"><h2 id="booking-title" tabindex="-1" autofocus><span class="booking-name"></span></h2><time class="booking-date"></time><button type="button" aria-label="Закрыть окно покупки">×</button></div>
 <div class="booking-body"><div id="ticket-widget"></div>
-<div class="booking-fallback"><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a></div></div></dialog>`;
+<div class="booking-fallback"><p role="status">Загружаем билеты…</p><a target="_blank" rel="noopener">Открыть в Qtickets</a><div class="booking-loader"><div class="booking-wave" aria-hidden="true"></div><p>Если схема зала не загружается,<br>вы можете перейти на <a target="_blank" rel="noopener">страницу покупки билетного сервиса Qtickets</a></p></div></div></div></dialog>`;
   const dialog = template.content.firstElementChild;
+  dialog.querySelector('.booking-name').textContent = event?.title || 'Покупка билетов';
+  if (event?.start) {
+    const date = dialog.querySelector('.booking-date');
+    date.dateTime = event.start;
+    const start = new Date(event.start), zone = {timeZone:'Asia/Tomsk'};
+    date.textContent = start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'}) + ', ' +
+      start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
+  }
   const container = dialog.querySelector('#ticket-widget');
   container.id = 'ticket-widget-' + showId;
   container.className = 'ticket-widget';
   const body = dialog.querySelector('.booking-body');
   const fallback = dialog.querySelector('.booking-fallback');
   const note = fallback.querySelector('p');
-  fallback.querySelector('a').href = 'https://qtickets.ru/show/' + showId;
+  for (const link of fallback.querySelectorAll('a')) link.href = 'https://qtickets.ru/show/' + showId;
   dialog.querySelector('button').onclick = () => dialog.close();
   dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
+  if (prepareOnly) {
+    dialog.classList.add('booking-preparing');
+    dialog.inert = true;
+  }
   document.body.append(dialog);
-  dialog.showModal();
+  // The checkout fields live in Qtickets' cross-origin iframe. iOS Safari uses
+  // the top-level viewport's maximum scale when deciding whether to zoom on focus.
+  const ios = /iP(?:hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const viewport = ios && document.querySelector('meta[name="viewport"]');
+  let originalViewport;
+  function show() {
+    if (viewport && originalViewport === undefined) {
+      originalViewport = viewport.content;
+      viewport.content = originalViewport + ',maximum-scale=1';
+    }
+    dialog.classList.remove('booking-preparing');
+    dialog.inert = false;
+    dialog.showModal();
+  }
+  function restoreViewport() {
+    if (originalViewport === undefined) return;
+    viewport.content = originalViewport;
+    originalViewport = undefined;
+  }
+  dialog.addEventListener('close', () => { if (!dialog.open) restoreViewport(); });
+  if (!prepareOnly) show();
   const timer = setTimeout(() => {
     note.textContent = 'Загрузка занимает больше времени. Можно продолжить в Qtickets.';
   },12000);
@@ -75,6 +108,7 @@ function createBooking(showId) {
   function onError() {
     clearTimeout(timer);
     failed = true;
+    fallback.classList.add('booking-error');
     container.hidden = true;
     fallback.hidden = false;
     note.textContent = 'Не удалось загрузить билеты.';
@@ -96,19 +130,42 @@ function createBooking(showId) {
       requestAnimationFrame(resize);
     },error:onError}});
   }).catch(onError);
-  return {showId, dialog, get failed(){return failed;}, dispose(){
+  return {showId, show, get failed(){return failed;}, dispose(){
     clearTimeout(timer);
+    restoreViewport();
     observer.disconnect();
     instance?.destroy?.();
     dialog.remove();
   }};
 }
 
-export function openBooking(showId) {
-  if (active?.showId === showId && !active.failed) {
-    active.dialog.showModal();
+// Keep at most one speculative widget. A clicked widget belongs to the customer
+// and must never be replaced by hovering over another ticket button.
+const warmLifetime = 30_000;
+let expiryTimer;
+let preparedAt;
+export function prepareBooking(showId,event) {
+  if (!showId || !event || document.hidden || navigator.connection?.saveData) return;
+  if (active && (preparedAt === undefined || active.showId === showId)) return;
+  clearTimeout(expiryTimer);
+  active?.dispose();
+  active = createBooking(showId,event,true);
+  preparedAt = performance.now();
+  expiryTimer = setTimeout(() => {
+    active.dispose();
+    active = undefined;
+    preparedAt = undefined;
+  }, warmLifetime);
+}
+
+export function openBooking(showId,event) {
+  clearTimeout(expiryTimer);
+  const expired = preparedAt !== undefined && performance.now() - preparedAt >= warmLifetime;
+  preparedAt = undefined;
+  if (active?.showId === showId && !active.failed && !expired) {
+    active.show();
     return;
   }
   active?.dispose();
-  active = createBooking(showId);
+  active = createBooking(showId,event,false);
 }

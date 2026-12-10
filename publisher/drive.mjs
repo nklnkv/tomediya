@@ -11,10 +11,14 @@ const states=new Map();
 const scope=['https://www.googleapis.com/auth/drive.file'];
 const folderType='application/vnd.google-apps.folder';
 export const panelOrigin=process.env.PUBLISHER_ORIGIN||'http://127.0.0.1:'+(process.env.PUBLISHER_PORT||3010);
-async function client(){
+async function driveClientConfig(){
   const file=process.env.DRIVE_OAUTH_CLIENT_FILE||join(dataDir,'drive-client.json');
   let config;
   try{config=JSON.parse(await readFile(file,'utf8')).web;}catch(e){if(e.code!=='ENOENT')throw e;}
+  return config;
+}
+async function client(){
+  const config=await driveClientConfig();
   if(!config?.client_id||!config.client_secret)throw Error('Для подключения сохраните JSON веб-клиента Google OAuth в .publisher/drive-client.json.');
   return new OAuth2Client(config.client_id,config.client_secret,panelOrigin+'/oauth/drive/callback');
 }

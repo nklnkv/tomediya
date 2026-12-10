@@ -1,4 +1,4 @@
-import {openBooking} from '/booking.js';
+import * as booking from '/booking.js';
 import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
@@ -32,6 +32,8 @@ for (const type of ['touchmove','wheel','keydown']) {
     manualScroll = true;
   }, {passive:true});
 }
+const posterEdgeMotion = matchMedia('(prefers-reduced-motion:no-preference)');
+posterEdgeMotion.addEventListener('change',queueVisibilityUpdate);
 function queueVisibilityUpdate() {
   if (visibilityFrame) return;
   visibilityFrame = requestAnimationFrame(() => {
@@ -64,7 +66,7 @@ function queueVisibilityUpdate() {
         nearestRow = item;
       }
       const nextToEnter = bounds.top === above || bounds.top === below;
-      if ((visible === 0 && !nextToEnter) || visible === 1) {
+      if (!posterEdgeMotion.matches || (visible === 0 && !nextToEnter) || visible === 1) {
         if (item.classList.contains('at-scroll-edge')) {
           item.classList.remove('at-scroll-edge');
           for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
@@ -196,7 +198,7 @@ function card(event) {
   const article = eventCard({
     template:event.template||'', title:event.title, time:times.join(' · '),
     caption:event.caption||[event.venue,price].filter(Boolean).join(' · '),
-    webLayout:event.webLayouts?.site, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
+    siteFlow:event.siteFlow, webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
   posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[
@@ -223,13 +225,14 @@ const posterSizes = new ResizeObserver(entries=>{
 });
 function renderImportantEvents(upcoming) {
   const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
-  for (const event of upcoming) {
+  const ordered=upcoming.filter(event=>event.important).sort((a,b)=>(a.importantRank??Infinity)-(b.importantRank??Infinity));
+  for (const event of ordered) {
     const id = event.id.split('-')[0];
-    if (!event.important || seen.has(id)) continue;
+    if (seen.has(id)) continue;
     seen.add(id);
     const start = new Date(event.start);
     const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),
-      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
+      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,importantFlow:event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     fragment.append(link);
   }
   rail.replaceChildren(fragment);
@@ -242,9 +245,9 @@ function updateStoryMotion() {
   const maxAngle = Math.PI / 10;
   const scrollTime = reducedStoryMotion.matches ? 0 : Math.abs(storyRail.scrollLeft) * 20;
   for (const item of storyRail.children) {
-    for (const animation of item.querySelector('.story-icon').getAnimations({subtree:true})) {
-      animation.currentTime = scrollTime;
-    }
+    const outline = item.querySelector('.story-outline');
+    if (!outline.animationsPaused()) outline.pauseAnimations();
+    outline.setCurrentTime(scrollTime / 1000);
     const bounds = item.getBoundingClientRect();
     const overlap = Math.min(bounds.right,rail.right) - Math.max(bounds.left,rail.left);
     if (!bounds.width || overlap >= bounds.width || reducedStoryMotion.matches) {
@@ -264,6 +267,46 @@ function updateStoryMotion() {
     item.style.setProperty('--wheel-eye', center + 'px 50%');
   }
 }
+let wheelFrame = 0, wheelTarget = 0, wheelPosition = 0, lastWheelFrame = 0;
+function stopWheelMotion() {
+  cancelAnimationFrame(wheelFrame);
+  wheelFrame = 0;
+}
+function advanceWheelMotion(now) {
+  const remaining = wheelTarget - wheelPosition;
+  const elapsed = Math.max(0, now - lastWheelFrame);
+  lastWheelFrame = now;
+  wheelPosition += remaining * (1 - Math.exp(-elapsed / 60));
+  if (Math.abs(wheelTarget - wheelPosition) < 0.5 || reducedStoryMotion.matches) {
+    storyRail.scrollLeft = wheelTarget;
+    wheelFrame = 0;
+    return;
+  }
+  storyRail.scrollLeft = wheelPosition;
+  wheelFrame = requestAnimationFrame(advanceWheelMotion);
+}
+storyRail.addEventListener('pointerdown',stopWheelMotion);
+storyRail.addEventListener('keydown',stopWheelMotion);
+storyRail.addEventListener('wheel', event => {
+  if (!event.cancelable || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return stopWheelMotion();
+  const maxLeft = storyRail.scrollWidth - storyRail.clientWidth;
+  if (event.deltaY > 0 ? storyRail.scrollLeft >= maxLeft - 0.5 : storyRail.scrollLeft <= 0.5) return stopWheelMotion();
+  const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? storyRail.clientWidth
+    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+  event.preventDefault();
+  const left = storyRail.scrollLeft;
+  if (!wheelFrame || (wheelTarget - left) * event.deltaY < 0) {
+    wheelPosition = wheelTarget = left;
+  }
+  wheelTarget = Math.max(0, Math.min(maxLeft, wheelTarget + event.deltaY * unit));
+  if (reducedStoryMotion.matches) {
+    stopWheelMotion();
+    storyRail.scrollLeft = wheelTarget;
+  } else if (!wheelFrame) {
+    lastWheelFrame = performance.now();
+    wheelFrame = requestAnimationFrame(advanceWheelMotion);
+  }
+}, {passive:false});
 storyRail.addEventListener('scroll',updateStoryMotion,{passive:true});
 new ResizeObserver(updateStoryMotion).observe(storyRail);
 reducedStoryMotion.addEventListener('change',updateStoryMotion);
@@ -444,11 +487,33 @@ bindCalendarArrow(get('prev'),-1);
 bindCalendarArrow(get('next'),1);
 dates.onscroll = updateArrows;
 window.addEventListener('resize',() => { updateArrows(); syncSelection(); });
+const ticketSelector = '.event-buy[data-show-id]';
+let hoverTimer;
+function bookingEvent(ticket) {
+  return events.find(item => item.id.split('-')[1] === ticket.dataset.showId);
+}
+function prepareTicket(ticket) {
+  booking.prepareBooking?.(ticket.dataset.showId,bookingEvent(ticket));
+}
+list.addEventListener('pointerover', e => {
+  const ticket = e.target.closest(ticketSelector);
+  if (e.pointerType !== 'mouse' || !ticket || ticket.contains(e.relatedTarget)) return;
+  clearTimeout(hoverTimer);
+  hoverTimer = setTimeout(() => prepareTicket(ticket),250);
+});
+list.addEventListener('pointerout', e => {
+  const ticket = e.target.closest(ticketSelector);
+  if (ticket && !ticket.contains(e.relatedTarget)) clearTimeout(hoverTimer);
+});
+list.addEventListener('focusin', e => {
+  const ticket = e.target.closest(ticketSelector);
+  if (ticket) prepareTicket(ticket);
+});
 list.addEventListener('click', event => {
   const ticket = event.target.closest('.event-buy[data-show-id]');
   if (!ticket || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  openBooking(ticket.dataset.showId);
+  booking.openBooking(ticket.dataset.showId,bookingEvent(ticket));
 });
 get('retry').onclick = load;
 load();

@@ -1,3 +1,5 @@
+import {CalendarImport} from './CalendarImport';
+import {ImportantOrder} from './ImportantOrder';
 import {SessionParticipants} from './SessionParticipants';
 import {WeekList,weekOf} from './WeekList';
 import {WeekDownload} from './WeekDownload';
@@ -21,7 +23,7 @@ import {EventDetails,PosterCaption,type LocalEvent} from './EventDetails';
 import {api} from './api';
 
 type Row={bundle?:{id:string;formats:string[];labels?:Record<string,string>};coverId?:string;row:number;showId?:number;date:string;time:string;template?:string;participants?:string[];requiresLineup:boolean};
-type Group={canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
+type Group={canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{field:string;label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
 type MissingSession={row:number;title:string;key:string;date:string;time:string};
 type Conflict={name:string;id:number;oldId:number};
 type Binding=Conflict&{active:boolean;canReplace:boolean;token:string;pairs:{row:number;date:string;time:string;oldShow:string;newShow:string}[];shows:{id:string;start:string}[]};
@@ -80,10 +82,28 @@ function AddSession({group,catalog,disabled,reload,reportError}:{group:Group;cat
   </>;
 }
 function App(){
+  const [calendarOpen,setCalendarOpen]=useState(()=>location.hash==='#calendar');
+  function closeCalendar(){
+    setCalendarOpen(false);
+    if(location.hash==='#calendar')history.replaceState(null,'',location.pathname+location.search);
+  }
   const [tab,setTab]=useState("schedule");
   const [comedians,setComedians]=useState<string[]>([]);
   useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
-  const [missingOnly,setMissingOnly]=useState(false);
+  const [scheduleView,setScheduleView]=useState<string>(()=>location.hash==='#important'?'important':'all');
+  const missingOnly=scheduleView==='missing';
+  useEffect(()=>{
+    function openSection(){
+      if(location.hash==='#important'){setTab('schedule');setScheduleView('important');}
+      else setScheduleView('all');
+    }
+    window.addEventListener('hashchange',openSection);
+    return ()=>window.removeEventListener('hashchange',openSection);
+  },[]);
+  function chooseView(view:string){
+    setScheduleView(view);
+    history.replaceState(null,'',location.pathname+location.search+(view==='important'?'#important':''));
+  }
   const [preferredWeek,setPreferredWeek]=useState<string>();
   const [templates,setTemplates]=useState<Template[]>([]);
   async function refreshTemplates(){setTemplates(await api('templates'));}
@@ -158,11 +178,14 @@ function App(){
     if(failures.length)setError(failures.join(' '));
   }
   function select(g:Group){setSelected(g.key);setApproveRows(false);setConfirm(false);setMessage('');setError('');}
-  function syncChange(g:Group,token:string){
+  function syncChange(g:Group,token:string,direction:'toQtickets'|'fromQtickets'='toQtickets'){
     void task(async()=>{
-      try{await api('update-event-field',{key:g.key,eventId:g.eventId,token});}
+      try{
+        const endpoint=direction==='fromQtickets'?'import-event-description':'update-event-field';
+        await api(endpoint,{key:g.key,eventId:g.eventId,token,revision:g.editRevision});
+      }
       finally{await reload();}
-      setMessage('Изменение сохранено в Qtickets.');
+      setMessage(direction==='fromQtickets'?'Описание и дисклеймер загружены из Qtickets.':'Изменение сохранено в Qtickets.');
     });
   }
 
@@ -187,13 +210,16 @@ function App(){
   })}>Обновить афишу в Qtickets</Button>:null;
   function posterControls(g:Group,r:Row,scope:'session'|'session-qtickets'|'qtickets'){
     const ticketPoster=scope!=='session';
-    const solo=['сольный концерт','сольный стендап'].includes(normalize(template));
+    const solo=['сольный концерт','сольный стендап','съёмка сольника'].includes(normalize(template));
     const sessionKey=JSON.stringify([g.key,r.date,solo?'':r.time]);
     const related=queue.filter(j=>(j.separateKey||normalize(j.name))===g.key&&((j.date===r.date&&(solo||j.time===r.time))||(!solo&&scope==='qtickets'&&j.scope===scope)));
     const job=related.filter(j=>j.scope===scope).sort((a,b)=>b.created-a.created)[0];
     const preparing=Boolean(posterJobs[sessionKey])||related.some(j=>!['done','uncertain','failed'].includes(j.phase));
     const photoVersion=related.filter(j=>j.phase==='done').map(j=>j.id).join('-');
     const sessionPhoto=normalize(g.title)==='лучший стендап';
+    const selectedTemplate=templates.find(t=>t.key===template);
+    const slots=selectedTemplate?.portraitSlots;
+    const missingSlots=Boolean(slots && r.participants?.length!==slots);
     const usesPhoto=(!sessionPhoto||!ticketPoster)&&templates.find(t=>t.key===template)?.photoFormats?.some(f=>sessionPhoto?f!=='site':ticketPoster?f==='qtickets':f!=='site'&&f!=='qtickets');
     const apps=templates.find(t=>t.key===template)?.applications?.filter(a=>ticketPoster?a.key==='qtickets':uniqueCovers||a.key!=='qtickets')||[];
     async function refreshPhoto(){
@@ -202,17 +228,18 @@ function App(){
       const label=g.title+' · '+r.date+' '+r.time;
       setPosterJobs(prev=>({...prev,[sessionKey]:'Обновляется фото'+' · '+label}));
       try{
-        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,confirmUncertain:uncertain});
+        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain});
         setQueue(await api('poster-jobs'));
       }catch(e){setError(label+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
       finally{setPosterJobs(prev=>{const next={...prev};delete next[sessionKey];return next;});}
     }
     return <>
       {scope==='qtickets'&&publishButton&&<div className="tools">{publishButton}</div>}
+      {usesPhoto&&missingSlots&&<Text variant="caption-2">Выберите четырёх комиков в составе сеанса, затем обновите фото.</Text>}
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={g.editRevision+photoVersion}/>
-        {usesPhoto&&<Tooltip content="Обновить фото"><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing}
+        {usesPhoto&&<Tooltip content={selectedTemplate?.groupPhoto?"Обновить общее фото четырёх комиков · 1 запрос к OpenAI":slots===4?"Обновить 4 портрета · 4 запроса к OpenAI":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;
@@ -226,6 +253,10 @@ function App(){
     <TabPanel value="schedule"><div className="schedule-panel">
     <div className="schedule-intro">
     <section className="heading"><Text as="h1" variant="header-2">Публикация мероприятий</Text>
+      <Button onClick={()=>setCalendarOpen(true)}>Импорт из Google Календаря</Button>
+      {calendarOpen&&<CalendarImport close={closeCalendar} saved={message=>{
+        closeCalendar();setMessage(message);void reload().catch(e=>setError(e.message));
+      }}/>}
     </section>
     <div className="source">
       <Button view="flat" size="s" href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете OpenAI">
@@ -258,10 +289,16 @@ function App(){
         <Button view="flat" disabled={busy} onClick={()=>setBinding(undefined)}>Отмена</Button>
       </div></Dialog.Body>
     </Dialog>}
-    {data&&<div className="tools" role="group" aria-label="Вид расписания">
-      <Button view={missingOnly?'flat':'normal'} aria-pressed={!missingOnly} onClick={()=>setMissingOnly(false)}>Все мероприятия</Button>
-      <Button disabled={offline} view={missingOnly?'normal':'flat'} aria-pressed={missingOnly} onClick={()=>setMissingOnly(true)}>Нет в Qtickets {!offline&&<CountBadge count={data.unpublished.length} attention/>}</Button>
-    </div>}
+    <TabProvider value={scheduleView} onUpdate={chooseView}>
+    <TabList aria-label="Вид расписания" size="m" contentOverflow="wrap">
+      <Tab value="all">Все мероприятия</Tab>
+      <Tab value="missing" disabled={offline||!data} counter={data&&!offline?data.unpublished.length:undefined}>Нет в Qtickets</Tab>
+      <Tab value="important">Важные мероприятия</Tab>
+    </TabList>
+    <TabPanel value="important">
+      {scheduleView==='important'&&<ImportantOrder onRemoved={()=>void reload().catch(e=>setError(e.message))}/>}
+    </TabPanel>
+    <TabPanel value="missing">
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
       <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
         setBatch(data);setApproveRows(false);
@@ -281,7 +318,7 @@ function App(){
       {!offline&&data.unpublished.length===0&&<p>Все будущие сеансы из расписания есть в Qtickets.</p>}
       {data.unpublished.map(r=><div key={r.row} className="missing-item"><button type="button" className="missing-row" onClick={()=>{
           const g=data.groups.find(g=>g.key===r.key);
-          if(g){select(g);setPreferredWeek(String(weekOf(r.date)));setMissingOnly(false);requestAnimationFrame(()=>{
+          if(g){select(g);setPreferredWeek(String(weekOf(r.date)));setScheduleView('all');requestAnimationFrame(()=>{
             const target=document.getElementById('session-'+r.row);
             target?.focus({preventScroll:true});target?.scrollIntoView({block:'center'});
           });}
@@ -293,6 +330,7 @@ function App(){
           onClick={()=>{const g=data.groups.find(g=>g.key===r.key);if(g)setRemoving({...r,revision:g.editRevision});}}><Icon data={TrashBin}/></Button>
       </div>)}
     </section>}
+    </TabPanel>
       {removing&&<Dialog open onOpenChange={open=>{if(!open&&!busy)setRemoving(undefined);}} aria-labelledby="remove-session-title">
         <Dialog.Header id="remove-session-title" caption={removing.draft?'Удалить черновик мероприятия?':'Удалить сеанс из расписания?'}/>
         <Dialog.Body><div className="confirm"><Text>{[removing.title,removing.date,removing.time].filter(Boolean).join(' · ')}</Text>
@@ -306,7 +344,8 @@ function App(){
             await reload();setMessage(target.draft?'Черновик удалён.':target.showId?'Сеанс отключён в Qtickets и удалён из расписания.':'Сеанс удалён из расписания.');
           })}/>
       </Dialog>}
-    {data&&!missingOnly&&<div className="workspace"><Card className="event-picker" type="container" view="outlined" role="region" aria-label="Мероприятия">
+    <TabPanel value="all">
+    {data&&scheduleView==='all'&&<div className="workspace"><Card className="event-picker" type="container" view="outlined" role="region" aria-label="Мероприятия">
       <Button view="action" size="l" width="max" disabled={busy} onClick={()=>void task(async()=>{
         const result=await api('schedule-save',{mode:'draft'});setSelected(result.key);await reload();
       })}><Icon data={Plus} size={16}/>Добавить мероприятие</Button>
@@ -316,7 +355,7 @@ function App(){
         <div className="event-summary">
           <EventDetails statusTheme={offline?'normal':group.kind==='duplicate'?'success':'normal'} status={offline?'Статус Qtickets неизвестен':group.kind==='new'?'Новое мероприятие':group.kind==='duplicate'?'Уже в Qtickets':'Существующее мероприятие'} key={group.records[0].row} local={group.local} differences={group.differences.filter(d=>!d.row)} disabled={busy}
             save={(field,value)=>saveEventField(group,field,value)}
-            sync={token=>syncChange(group,token)}/>
+            sync={token=>syncChange(group,token)} importDescription={token=>syncChange(group,token,'fromQtickets')}/>
           {group.canDeleteDraft&&<div><Button view="flat-danger" disabled={busy} onClick={()=>setRemoving({draft:true,row:group.records[0].row,key:group.key,title:group.title,date:'',time:'',revision:group.editRevision})}><Icon data={TrashBin}/>Удалить черновик</Button></div>}
 
         </div>
@@ -388,6 +427,8 @@ function App(){
             await reload();
           })}/></Dialog>}
       </article></div>}</div>}
+    </TabPanel>
+    </TabProvider>
     </div>
     </TabPanel>
     <TabPanel value="comedians"><Comedians/></TabPanel>

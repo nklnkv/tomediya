@@ -47,6 +47,45 @@ function makeDocument(file,changePhoto){
   style.textContent='@font-face{font-family:"Martian Grotesk";src:url(data:font/ttf;base64,'+$('font').textContent.trim()+') format("truetype");font-weight:100 1000;font-stretch:75% 200%}*{box-sizing:border-box}body{margin:0}.export-poster{position:relative;overflow:hidden;isolation:isolate}.export-art{position:absolute;inset:0;width:100%;height:100%}.export-poster [data-field]:empty{display:none}';
   doc.head.append(style);
   const main=doc.createElement('main');main.className='poster export-poster';main.style.width=file.width+'px';main.style.height=file.height+'px';doc.body.append(main);
+  if (file.flow) {
+    function append(parent, node) {
+      const el=doc.createElement(node.role==='image'?'img':'div');
+      el.dataset.flowRole=node.role;
+      if(node.slot)el.dataset.portraitSlot=node.slot;
+      if(node.groupPhoto&&changePhoto)el.dataset.photoComposition="group-four";
+      if(node.mask){
+        const path=document.createElementNS(ns,'path');path.setAttribute('d',node.mask.path);
+        const length=path.getTotalLength(),points=[];
+        for(let i=0;i<160;i++){
+          const point=path.getPointAtLength(length*i/160);
+          points.push((point.x*100/node.mask.w).toFixed(3)+'% '+(point.y*100/node.mask.h).toFixed(3)+'%');
+        }
+        el.style.clipPath='polygon('+points.join(',')+')';
+      }
+      if(node.buttonState)el.dataset.buttonState=node.buttonState;
+      if (['name','description','time','date'].includes(node.role)) el.dataset.field=node.role;
+      if (node.text) el.textContent=node.text;
+      if (node.outline) {
+        const size=node.outline.radius;
+        const id='outline-'+(doc.querySelectorAll('filter').length+1);
+        const defs=doc.createElementNS(ns,'svg');
+        defs.setAttribute('width','0');defs.setAttribute('height','0');defs.style.position='absolute';
+        const filter=doc.createElementNS(ns,'filter');filter.id=id;
+        for(const [k,v] of Object.entries({x:'-25%',y:'-50%',width:'150%',height:'200%'}))filter.setAttribute(k,v);
+        const dilate=doc.createElementNS(ns,'feMorphology');dilate.setAttribute('operator','dilate');dilate.setAttribute('radius',size);
+        const diff=doc.createElementNS(ns,'feComposite');diff.setAttribute('in2','SourceGraphic');diff.setAttribute('operator','out');
+        filter.append(dilate,diff);defs.append(filter);main.append(defs);
+        el.dataset.outline=size;el.style.filter='url(#'+id+')';
+      }
+      if (node.src) el.setAttribute('src',node.photo&&changePhoto?'{{PHOTO}}':node.src);
+      for (const [key,value] of Object.entries(node.css)) el.style.setProperty(key,value);
+      parent.append(el);
+      for (const child of node.children||[]) append(el,child);
+    }
+    if(file.format==='site'||(!file.format && file.width===375 && file.height===210))main.dataset.siteFlow='1';
+    append(main,file.flow);
+    return '<!doctype html>\n'+doc.documentElement.outerHTML;
+  }
   const elements=new Map();
   for(const field of file.fields){
     const t=Array.from(svg.querySelectorAll('text')).find(n=>n.id===field.layer||n.id.trim().toLowerCase()===field.field);

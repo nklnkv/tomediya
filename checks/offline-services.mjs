@@ -5,7 +5,7 @@ import https from 'node:https';
 const mirror=new URL(process.env.TEST_SERVICE_ORIGIN);
 function fixtureUrl(input){
   const url=new URL(input);
-  if(!['qtickets.ru','api.openai.com','www.googleapis.com'].includes(url.hostname))throw Error('Unexpected external request: '+url.origin);
+  if(!['qtickets.ru','api.openai.com','www.googleapis.com','calendar.google.com'].includes(url.hostname))throw Error('Unexpected external request: '+url.origin);
   return new URL(url.pathname+url.search,mirror);
 }
 const fetchLocal=globalThis.fetch;

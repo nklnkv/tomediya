@@ -1,17 +1,21 @@
+import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
-import {webDocument,webPolicy} from '../web-template.mjs';
+import {webDocument,webPolicy,siteArtwork} from '../web-template.mjs';
 import http from 'node:http';
 import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
 import {customSet,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
+import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
+import {analyzeBatch,beginReview,commitReview} from './calendar-import.mjs';
 import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
-import {initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
-import {livePoster,eventPosterInput} from './live-posters.mjs';
+import {importantOrder,saveImportantOrder,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
+import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
+import {usesFourPortraits} from '../sheet-values.mjs';
 import {prepareSource} from './photo-source.mjs';
 import {listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
 
@@ -21,7 +25,7 @@ import {basename,extname,join} from 'node:path';
 import {posterPhotoDirectory} from '../card-data-paths.mjs';
 import {preview,unpublishedSessions,groupKey,normalizeName,digest} from './model.mjs';
 import {savedCovers,attachCovers} from './session-covers.mjs';
-import {importQticketsShows,bindingCandidates,bindingPlan,saveBinding} from './schedule-db.mjs';
+import {importEventDescription,importQticketsShows,bindingCandidates,bindingPlan,saveBinding} from './schedule-db.mjs';
 import {eventDifferences,publicDifference} from './event-differences.mjs';
 import {publishOne,reconcile,syncIds} from './publish.mjs';
 import {writeIds} from './sheet-ids.mjs';
@@ -39,8 +43,14 @@ function catalogWrite(action){
 }
 const limit=15*1024*1024;
 let busy=false;
-const rendering=new Set();
+const rendering=new Map(); // Only exports hold the panel write lock.
 initializeSchedule();
+await installBundledTemplates();
+if(panelOrigin==='https://panel.stage.tomediya.ru'){
+  await installBundledTemplates({restoreFourComedians:true});
+  const {importPodkaty}=await import('./staging/import-podkaty.mjs');
+  await importPodkaty();
+}
 const backup=()=>{try{backupSchedule();}catch(e){console.error('Резервная копия расписания:',e.message);}};
 backup();setInterval(backup,3600000).unref();
 const posterQueue=await openPosterQueue();
@@ -80,7 +90,7 @@ http.createServer(async(req,res)=>{
       const file=path==='/MartianGrotesk.ttf'?'../assets/poster-templates/MartianGrotesk.ttf':
         '../public'+(path==='/event-cards/'?path+'index.html':path);
       const bytes=await readFile(new URL(file,import.meta.url));
-      if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'self'; base-uri 'none'");
+      if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'");
       res.writeHead(200,{'Content-Type':types[extname(file)]||({'.png':'image/png','.ttf':'font/ttf'})[extname(file)]});
       return res.end(bytes);
     }
@@ -93,7 +103,7 @@ http.createServer(async(req,res)=>{
       const layout=['site','important'].includes(format)&&(await customSet(key))?.web?.[format];
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
-      return res.end(webDocument(layout,{name:key,date:'25 ноября',time:'20:00',description:'Стендап в Томедии'},'/event-cards/comedian.png'));
+      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,null,usesFourPortraits(layout.html)?await templateFourPhoto(key,layout.html):'/event-cards/comedian.png',format));
     }
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
@@ -103,7 +113,7 @@ http.createServer(async(req,res)=>{
       let html=await renderVariant(template.key,app.key);
       if(html.includes('{{PHOTO}}')){
         const names=await listComedians();
-        const photo=names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        const photo=usesFourPortraits(html)?await templateFourPhoto(template.key,html):names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
         html=html.replaceAll('{{PHOTO}}',photo);
       }
       return sendPosterHtml(html);
@@ -120,6 +130,8 @@ http.createServer(async(req,res)=>{
       const bytes=await readFile(join(posterPhotoDirectory,basename(path)));
       res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-cache'});return res.end(bytes);
     }
+    const owner=member?.name??'local';
+    if(req.method==='GET'&&path==='/api/calendar-status')return json(200,await calendarStatus(owner));
     if(req.method==='GET'&&path==='/api/drive-status')return json(200,{connected:await connected()});
     if(req.method==='GET'&&path==='/oauth/drive/callback'){
       await callback(new URL(req.url,panelOrigin).searchParams,req.headers.cookie||'');
@@ -145,6 +157,7 @@ http.createServer(async(req,res)=>{
       if(req.method!=='POST'||!/^Bearer [\w-]{24}$/.test(req.headers.authorization||''))return json(403,{error:'Введите код из панели.'});
       return json(200,await pluginRequest(path.slice(8),req.headers.authorization.slice(7),await jsonBody(req,90*1024*1024)));
     }
+    if(req.method==='GET'&&path==='/api/important-order')return json(200,importantOrder());
     if(req.method==='GET'&&path==='/api/preview'){
       const [remote,history]=await Promise.all([current().then(events=>({events})).catch(e=>({events:[],error:e.message})),io.history()]);
       const events=remote.events;
@@ -177,18 +190,23 @@ http.createServer(async(req,res)=>{
           (path==='/api/delete-session' && input.showId!==undefined))){
         return json(403,{error:'На стенде доступно только чтение из Qtickets.'});
       }
+      if(path==='/api/calendar-feed')return json(200,await setCalendarFeed(owner,input.url));
+      if(path==='/api/calendar-review')return json(200,await beginReview(owner,input));
+      if(path==='/api/calendar-analyze')return json(200,await analyzeBatch(owner,input));
       if(path==='/api/week-assets'){
         const {bytes,filename}=await weekAssets(input.week,(await loadSheet()).rows);
         res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'no-store','Content-Disposition':'attachment; filename="'+filename+'"'});
         return res.end(bytes);
       }
-      if(busy||(!render&&rendering.size))return json(409,{error:'Дождитесь окончания текущей операции.'});
+      if(busy||(!render&&[...rendering.values()].includes(true)))return json(409,{error:'Дождитесь окончания текущей операции.'});
       const sessionKey=render?JSON.stringify([String(input.title).trim().replace(/\s+/g,' ').toLocaleLowerCase('ru'),input.date,input.time]):null;
       if(render){
         if(rendering.has(sessionKey))return json(409,{error:'Афиша этого сеанса уже готовится.'});
-        rendering.add(sessionKey);
+        rendering.set(sessionKey,input.photoOnly!==true||input.exportOnly===true);
       }else busy=true;
       try{
+        if(path==='/api/calendar-save')return json(200,await commitReview(owner,input));
+        if(path==='/api/important-order')return json(200,saveImportantOrder(input));
         if(path==='/api/binding-review'||path==='/api/binding-save'){
           const events=await current();
           const event=events.find(e=>e.id===input.id);
@@ -198,7 +216,7 @@ http.createServer(async(req,res)=>{
           if(old.data?.id!==input.oldId)throw Error('Qtickets не подтвердил прежний ID.');
           return json(200,path==='/api/binding-review'?bindingPlan(rows,event,old.data,shows):saveBinding(input,event,old.data,shows));
         }
-        if(path==='/api/update-event-field'){
+        if(path==='/api/update-event-field'||path==='/api/import-event-description'){
           const {rows}=await loadSheet();
           const events=await current();
           const group=preview(rows,events).find(g=>g.key===input.key&&g.eventId===input.eventId);
@@ -207,6 +225,10 @@ http.createServer(async(req,res)=>{
           const event=events.find(e=>e.id===group.eventId);
           const change=eventDifferences(active,event).find(d=>d.token===input.token);
           if(!change)throw Error('Данные изменились. Обновите сравнение.');
+          if(path==='/api/import-event-description'){
+            if(change.field!=='description')throw Error('Выберите расхождение в описании.');
+            return json(200,importEventDescription(input,event));
+          }
           const moving=change.field==='start_date';
           if(moving){
             const target=Date.parse(change.data.start_date);

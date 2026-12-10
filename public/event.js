@@ -1,5 +1,5 @@
-import {openBooking} from '/booking.js';
 import {eventPhotos} from '/event-photos.js';
+import * as booking from '/booking.js';
 ﻿const id=location.pathname.split('/')[2];
 const select=s=>document.querySelector(s);
 const status=select('#detail-status');
@@ -99,6 +99,41 @@ async function playPhotos(container) {
   }
 }
 
+function showDaySessions(event,events){
+  const zone={timeZone:'Asia/Tomsk'};
+  const dayFormat=new Intl.DateTimeFormat('sv-SE',zone);
+  const timeFormat=new Intl.DateTimeFormat('ru-RU',{...zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const start=new Date(event.start),day=dayFormat.format(start);
+  const group=session=>session.sessionGroup??session.id.split('-')[0];
+  const sessions=events.filter(session=>group(session)===group(event)&&dayFormat.format(new Date(session.start))===day)
+    .sort((a,b)=>a.start.localeCompare(b.start));
+  const times=sessions.map(session=>timeFormat.format(new Date(session.start)));
+  const date=document.createElement('time');
+  date.dateTime=day;
+  date.textContent=new Intl.DateTimeFormat('ru-RU',{...zone,day:'numeric',month:'long'}).format(start);
+  const list=new Intl.ListFormat('ru',{type:'conjunction'}).format([...new Set(times)]);
+  select('.detail-start').replaceChildren(date,' '+list);
+
+  const container=select('.session-tickets');
+  const template=select('#session-ticket').content.firstElementChild;
+  sessions.forEach((session,index)=>{
+    const button=template.cloneNode(true);
+    if(sessions.length>1)button.querySelector('.ticket-button-label').textContent='Купить билет на '+times[index];
+    const [eventId,showId]=session.id.split('-');
+    if(eventId==='0'){
+      button.disabled=true;
+      button.title='Сеанс ещё не опубликован в Qtickets';
+    }else{
+      const prepare=()=>booking.prepareBooking?.(showId,session);
+      button.addEventListener('pointerenter',prepare);
+      button.addEventListener('focus',prepare);
+      button.onclick=()=>booking.openBooking(showId,session);
+      if(session.id===event.id)prepare();
+    }
+    container.append(button);
+  });
+}
+
 try{
   const response=await fetch('/api/events');
   if(!response.ok)throw Error();
@@ -108,10 +143,8 @@ try{
     const link=document.createElement('a');link.href='/';link.textContent='К расписанию';status.append(link);
   }else{
     document.title=event.title+' — Томедия';
-    const start=new Date(event.start), date=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',month:'long',day:'numeric'}).format(start);
-    const time=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',hour:'2-digit',minute:'2-digit'}).format(start);
     select('h1').textContent=event.title;
-    select('time').textContent=date+' '+time;select('time').dateTime=event.start;
+    showDaySessions(event,data.events);
     select('.description').textContent=event.description||event.caption||'';
     if(event.disclaimer){
       select('.disclaimer p').textContent=event.disclaimer;
@@ -121,6 +154,6 @@ try{
     }
     void playPhotos(select('.detail-photos'));
     status.hidden=true;select('#detail').hidden=false;
-    select('.buy-tickets').onclick=()=>openBooking(event.id.split('-')[1]);
+
   }
 }catch{status.textContent='Не удалось загрузить мероприятие. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}

@@ -30,12 +30,13 @@ header { -webkit-tap-highlight-color:transparent }
 #important-title { margin:0; text-align:center; font-size:12px; line-height:16px; text-box:trim-both cap alphabetic }
 main { max-width:1200px; margin:auto }
 #important-events { display:flex; gap:8px; overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scrollbar-width:none; padding:32px 24px; scroll-padding-inline:24px }
+@media (any-pointer:fine) { #important-events { scroll-snap-type:none } }
 #important-events::-webkit-scrollbar { display:none }
 .story-link:first-child { margin-inline-start:auto }
 .story-link:last-child { margin-inline-end:auto }
 #events article.event-card { border-radius:0 }
 #events .event-card[data-layout=night]::before { inset:0; border-radius:0; clip-path:var(--night-inner-shape) }
-#events { --gap:16px; display:grid; grid-template-columns:minmax(0,640px); justify-content:center; align-content:start; align-items:start; gap:var(--gap); padding:16px var(--gap) 0 }
+:is(#events,.placeholder-events) { --gap:16px; display:grid; grid-template-columns:minmax(0,640px); justify-content:center; align-content:start; align-items:start; gap:var(--gap); padding:16px var(--gap) 0 }
 #events.has-more { min-height:100vh }
 h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"wdth" 200; text-transform:uppercase }
 .event-list-item { container-type:inline-size; min-width:0; scroll-margin-top:calc(var(--safe-top) + 48px + var(--day-gap,40px)) }
@@ -47,17 +48,39 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item + .event-list-item[id] { margin-top:calc(var(--day-gap,40px) - var(--gap)) }
 .event-list-item .event-card { height:min(calc(56cqw + 17.92px),210px) }
 @media (prefers-reduced-motion:no-preference) {
-  :is(.event-list-item,.story-link).at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
+  #important-events .story-face { transition:scale 160ms ease-out, transform 140ms ease-out }
+  #important-events .story-link:active > .story-face { transform:translateY(2px) scale(.99); transition-duration:65ms }
+  .story-link.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
   .story-link.at-scroll-edge > .story-face { translate:0 0 var(--wheel-depth); rotate:y var(--wheel-tilt) }
+  .event-list-item.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
   .at-scroll-edge > .event-face { translate:0 0 var(--wheel-depth,0px); rotate:x var(--wheel-tilt,0deg) }
+}
+@media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
+  #events .event-card { transition:scale 160ms ease-out, transform 140ms ease-out }
+  #important-events .story-link:hover > .story-face,
+  #events .event-card:hover { scale:1.025 }
 }
 .btn-accent { background:var(--yellow); color:var(--bg); border-radius:4px; text-decoration:none; padding:12px 9px }
 .empty,#status,#retry,footer { text-align:center }
 #status,.empty { color:var(--muted); margin:28px 16px }
-#events-loading { display:grid; place-items:center; margin:28px 16px }
-#events-loading::before { content:""; width:28px; height:28px; border:3px solid var(--muted); border-top-color:var(--yellow); border-radius:50%; animation:events-spin .8s linear infinite }
-@keyframes events-spin { to { transform:rotate(1turn) } }
-@media (prefers-reduced-motion:reduce) { #events-loading::before { animation:none } }
+#events-loading { padding-top:40px }
+.placeholder-line,.placeholder-poster,.placeholder-stories i {
+  display:block; position:relative; overflow:hidden; background:var(--skeleton-base,#343436); border-radius:6px
+}
+.placeholder-line { width:9em; height:12px; margin:0 auto var(--gap,16px) }
+.placeholder-heading { width:10em; margin-bottom:0 }
+.placeholder-stories { display:flex; gap:36px; overflow:hidden; padding:48px 38px; justify-content:safe center }
+.placeholder-stories i { flex:0 0 112px; height:112px; border-radius:18px }
+.placeholder-event { container-type:inline-size }
+.placeholder-poster { height:min(calc(56cqw + 17.92px),210px); border-radius:8px }
+@media (min-width:720px) { .placeholder-event .placeholder-line { margin-inline:0 } }
+@media (prefers-reduced-motion:no-preference) {
+  :is(.placeholder-line,.placeholder-poster,.placeholder-stories i)::after {
+    content:""; position:absolute; inset:0; background:linear-gradient(90deg,transparent,rgb(255 255 255 / 9%),transparent);
+    animation:skeleton-sweep 1.4s ease-in-out infinite
+  }
+  @keyframes skeleton-sweep { from { transform:translateX(-100%) } to { transform:translateX(100%) } }
+}
 #retry { display:block; margin:12px auto; padding:10px }
 footer { margin:58px auto 28px; color:var(--muted); font-size:8px }
 nav { position:fixed; z-index:2; bottom:0; width:100%; padding-bottom:env(safe-area-inset-bottom); background:var(--text); color:var(--bg) }
@@ -106,11 +129,11 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
 .shortcuts button:disabled { opacity:1; color:var(--muted); -webkit-text-fill-color:currentColor; cursor:default }
 .shortcuts small { position:absolute; top:22px; left:0; width:100%; white-space:nowrap; font-size:8px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75 }
 @media (min-width:480px) {
-  #events { --gap:24px }
+  :is(#events,.placeholder-events) { --gap:24px }
   .shortcuts { --inset:24px }
 }
 @media (min-width:720px) {
-  #events { --gap:16px; grid-template-columns:repeat(2,minmax(0,1fr)); gap:40px 16px; padding:32px 40px 0 }
+  :is(#events,.placeholder-events) { --gap:16px; grid-template-columns:repeat(2,minmax(0,1fr)); gap:40px 16px; padding:32px 40px 0 }
   .event-list-item + .event-list-item[id] { margin-top:0 }
   .event-list-item h2 { display:block; text-align:left }
   .event-list-item .event-card { height:210px }
@@ -119,7 +142,7 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
   .shortcuts { --inset:40px }
 }
 @media (min-width:1200px) {
-  #events { --day-gap:64px; grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:var(--day-gap); padding-top:40px }
+  :is(#events,.placeholder-events) { --day-gap:64px; grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:var(--day-gap); padding-top:40px }
   body:has(> nav .calendar) { --calendar-height:103px }
   nav:has(> .calendar) { box-shadow:0 0 20px rgb(0 0 0 / 18%) }
   .calendar { max-width:1200px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; gap:40px; padding:24px 40px }
@@ -132,13 +155,45 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
   .shortcuts::before { inset-block:0; border-radius:4px }
 }
 body:has(#booking[open]) { overflow:hidden }
-#booking { width:min(100%,412px); height:min(90dvh,800px); max-width:100%; max-height:100dvh; padding:0; border:0; border-radius:8px; background:var(--text); color:var(--bg) }
-#booking[open] { display:flex; flex-direction:column }
-#booking::backdrop { background:rgb(0 0 0 / 70%) }
+#booking { --booking-inset:16px; position:fixed; inset:var(--booking-inset); margin:0; width:auto; height:calc(100dvh - 2 * var(--booking-inset)); max-width:none; max-height:none; padding:0; border:0; border-radius:8px; overflow:hidden; background:var(--text); color:var(--bg) }
+#booking.booking-preparing { visibility:hidden; pointer-events:none }
+#booking[open],#booking.booking-preparing { display:flex; flex-direction:column }
 .booking-bar { display:flex; align-items:center; justify-content:space-between; padding-left:16px; font-weight:700 }
 .booking-bar button { width:48px; height:44px; background:transparent; color:inherit; font-size:26px }
 .booking-body { flex:1; min-height:0; position:relative; overflow:auto }
 .ticket-widget iframe { display:block; max-width:100%; border:0 }
 .booking-fallback { position:absolute; inset:0; padding:16px; text-align:center; font-size:14px; background:var(--text) }
 .booking-fallback a { color:inherit }
-@media (max-width:480px) { #booking { width:100%; height:100dvh; border-radius:0 } }
+#booking-title { margin:0; font:inherit; outline:none }
+
+#booking::backdrop { background:rgb(0 0 0 / 80%) }
+.booking-bar { position:relative; flex:none; background:var(--yellow); text-transform:uppercase; font-variation-settings:"wdth" 200 }
+#booking-title { min-width:0; font-weight:1000 }
+.booking-name { overflow-wrap:anywhere }
+.booking-bar button { position:absolute; right:2px; width:44px; height:44px; font-size:0; background:transparent url(/booking-close.svg) center / 16px no-repeat }
+.booking-fallback:not(.booking-error) > a,.booking-error .booking-loader { display:none }
+.booking-fallback:not(.booking-error) > [role=status] { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden }
+.booking-loader { display:flex; flex-direction:column; align-items:center; position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); width:min(247px,80vw); gap:4px }
+.booking-wave { --wave-height:68px; width:163.32px; height:var(--wave-height); background:url(/booking-wave.webp) 0 0 / 100% calc(48 * var(--wave-height)) no-repeat }
+.booking-loader p { width:min(247px,100%); margin:0; font-size:10px; line-height:12px; font-weight:700; text-align:center }
+@media (prefers-reduced-motion:no-preference) {
+  .booking-wave { animation:booking-wave 2s steps(48,end) infinite }
+  @keyframes booking-wave { to { background-position-y:calc(-48 * var(--wave-height)) } }
+}
+@media (max-width:719px) {
+  .booking-bar { flex-direction:column; align-items:flex-start; justify-content:center; padding:12px 48px 12px 16px; gap:8px; min-height:48px }
+  #booking-title { font-size:12px; line-height:13px }
+  #booking-title,.booking-date { text-box:trim-both cap alphabetic }
+  .booking-date { font-size:8px; line-height:12px; font-weight:900 }
+  .booking-bar button { top:50%; transform:translateY(-50%) }
+}
+@media (min-width:720px) {
+  #booking { --booking-inset:clamp(24px,5.556vw,80px); border-radius:16px }
+  .booking-bar { min-height:64px; justify-content:flex-start; padding:20px 68px 20px 20px; gap:16px; font-size:16px; line-height:1 }
+  #booking-title { text-align:left }
+  .booking-name { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
+  .booking-date { flex:none; font-weight:700 }
+  .booking-bar button { right:8px; width:48px; height:48px; background-size:24px }
+  .booking-loader { width:260px; gap:1px; align-items:flex-end }
+  .booking-wave { --wave-height:108px; width:260px }
+}
