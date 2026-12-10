@@ -260,8 +260,10 @@ export function importEventDescription({key,revision},event){
     return {ok:true};
   });
 }
-export function editSchedule({mode,id,revision,fieldRevision,changes={}},matchedEvent){
-  return mutate(db=>{
+export function editSchedule(input,matchedEvent){
+  return mutate(db=>editScheduleIn(db,input,matchedEvent));
+}
+function editScheduleIn(db,{mode,id,revision,fieldRevision,changes={}},matchedEvent){
     const values=grid(db),rows=fromSheet(values),base=rows.find(r=>r.row===id);
     if(mode==='draft'){
       let name='Новое мероприятие',i=2;
@@ -340,6 +342,53 @@ export function editSchedule({mode,id,revision,fieldRevision,changes={}},matched
       }
     }
     return {key:newKey};
+}
+export function calendarImportedIds(calendarId){
+  const db=connect();
+  try{
+    if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='calendar_imports'").get())return new Set();
+    return new Set(db.prepare('SELECT event FROM calendar_imports WHERE calendar=?').all(calendarId).map(row=>row.event));
+  }finally{db.close();}
+}
+
+export function saveCalendarSessions(calendarId,items){
+  return mutate(db=>{
+    db.exec('CREATE TABLE IF NOT EXISTS calendar_imports (calendar TEXT NOT NULL,event TEXT NOT NULL,PRIMARY KEY(calendar,event))');
+    const seen=db.prepare('SELECT 1 FROM calendar_imports WHERE calendar=? AND event=?');
+    const remember=db.prepare('INSERT INTO calendar_imports VALUES (?,?)');
+    const created=new Map();
+    const initial=fromSheet(grid(db));
+    let saved=0,skipped=0;
+    for(const {sourceId,target,changes} of items){
+      if(seen.get(calendarId,sourceId)){skipped++;continue;}
+      try{
+        const rows=fromSheet(grid(db));
+        const key=target?.key??normalizeName(changes.name);
+        const group=rows.filter(row=>groupKey(row)===key);
+        const session={date:changes.date,time:changes.time,participants:changes.participants};
+        if(target){
+          if(!group.length||digest(initial.filter(row=>groupKey(row)===key))!==target.revision)
+            throw Error('Мероприятие изменилось. Повторите разбор календаря.');
+        }else if(group.length&&!created.has(key)){
+          throw Error('Название уже занято. Выберите существующее мероприятие.');
+        }
+        if(!group.length){
+          editScheduleIn(db,{mode:'new',changes});
+          created.set(key,changes);
+        }else{
+          if(!target){
+            const first=created.get(key);
+            if(Object.keys(changes).some(field=>!(field in session)&&changes[field]!==first[field]))
+              throw Error('У новых сеансов одного названия разные реквизиты. Сохраните один и добавьте остальные к нему.');
+          }
+          const base=group.find(row=>!row.date&&!row.time&&!row.showId)??group[0];
+          editScheduleIn(db,{mode:!base.date&&!base.time?'session':'add',id:base.row,revision:digest(group),changes:session});
+        }
+        remember.run(calendarId,sourceId);
+        saved++;
+      }catch(error){throw Error((changes.name||target?.name||'Сеанс')+' · '+changes.date+': '+error.message);}
+    }
+    return {saved,skipped};
   });
 }
 export function isEventDraft(rows){

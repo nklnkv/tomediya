@@ -23,11 +23,11 @@ async function fields(req){
 }
 const writes=new Set([
   'important-order','binding-review','binding-save',
-  'schedule-save','delete-draft','delete-session','templates','template-manage','comedians','replace-portrait','export-poster',
+  'calendar-client','calendar-connect','calendar-review','calendar-analyze','calendar-save','schedule-save','delete-draft','delete-session','templates','template-manage','comedians','replace-portrait','export-poster',
   'week-assets','photo-source','drive-upload','publish','publish-session','publish-cover','update-event-field','import-event-description','reconcile',
   'sync-ids','result','render-posters','drive-connect'
 ].map(path=>'/api/'+path));
-const reads=new Set(['important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','drive-status','comedians','preview'].map(p=>'/api/'+p));
+const reads=new Set(['calendar-status','calendar-list','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','drive-status','comedians','preview'].map(p=>'/api/'+p));
 export function accountGate(store,origin){
   return async function gate(req,res,path){
     const key=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
@@ -97,7 +97,7 @@ export function accountGate(store,origin){
     }
     if(!who){if(path==='/')return redirect('/account/login');return reject(401,'Сеанс завершён. Войдите в панель.');}
     if(req.method==='GET'){
-      if(path==='/oauth/drive/callback'){store.log(actor,path);return who;}
+      if(path==='/oauth/drive/callback'||path==='/oauth/calendar/callback'){store.log(actor,path);return who;}
       if(reads.has(path)||path==='/figma-template-plugin.zip'||path==='/'||/^\/[\w.-]+\.(?:js|css|woff2?|svg|html)$/.test(path)||/^\/(?:event-cards|portraits|rendered|preview-photo)\//.test(path)||path==='/MartianGrotesk.ttf')return who;
     }
     if(req.method==='POST'&&writes.has(path)&&req.headers.origin===origin)return who;

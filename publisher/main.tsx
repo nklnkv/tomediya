@@ -1,3 +1,4 @@
+import {CalendarImport} from './CalendarImport';
 import {ImportantOrder} from './ImportantOrder';
 import {SessionParticipants} from './SessionParticipants';
 import {WeekList,weekOf} from './WeekList';
@@ -81,6 +82,11 @@ function AddSession({group,catalog,disabled,reload,reportError}:{group:Group;cat
   </>;
 }
 function App(){
+  const [calendarOpen,setCalendarOpen]=useState(()=>location.hash==='#calendar');
+  function closeCalendar(){
+    setCalendarOpen(false);
+    if(location.hash==='#calendar')history.replaceState(null,'',location.pathname+location.search);
+  }
   const [tab,setTab]=useState("schedule");
   const [comedians,setComedians]=useState<string[]>([]);
   useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
@@ -247,6 +253,10 @@ function App(){
     <TabPanel value="schedule"><div className="schedule-panel">
     <div className="schedule-intro">
     <section className="heading"><Text as="h1" variant="header-2">Публикация мероприятий</Text>
+      <Button onClick={()=>setCalendarOpen(true)}>Импорт из Google Календаря</Button>
+      {calendarOpen&&<CalendarImport close={closeCalendar} saved={message=>{
+        closeCalendar();setMessage(message);void reload().catch(e=>setError(e.message));
+      }}/>}
     </section>
     <div className="source">
       <Button view="flat" size="s" href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете OpenAI">
