@@ -99,23 +99,39 @@ async function playPhotos(container) {
   }
 }
 
-function showSessionTimes(event,events){
+function showDaySessions(event,events){
   const zone={timeZone:'Asia/Tomsk'};
   const dayFormat=new Intl.DateTimeFormat('sv-SE',zone);
   const timeFormat=new Intl.DateTimeFormat('ru-RU',{...zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
   const start=new Date(event.start),day=dayFormat.format(start);
   const group=session=>session.sessionGroup??session.id.split('-')[0];
-  const times=new Set();
-  for(const session of events){
-    if(group(session)!==group(event))continue;
-    const instant=new Date(session.start);
-    if(dayFormat.format(instant)===day)times.add(timeFormat.format(instant));
-  }
+  const sessions=events.filter(session=>group(session)===group(event)&&dayFormat.format(new Date(session.start))===day)
+    .sort((a,b)=>a.start.localeCompare(b.start));
+  const times=sessions.map(session=>timeFormat.format(new Date(session.start)));
   const date=document.createElement('time');
   date.dateTime=day;
   date.textContent=new Intl.DateTimeFormat('ru-RU',{...zone,day:'numeric',month:'long'}).format(start);
-  const list=new Intl.ListFormat('ru',{type:'conjunction'}).format([...times].sort());
+  const list=new Intl.ListFormat('ru',{type:'conjunction'}).format([...new Set(times)]);
   select('.detail-start').replaceChildren(date,' '+list);
+
+  const container=select('.session-tickets');
+  const template=select('#session-ticket').content.firstElementChild;
+  sessions.forEach((session,index)=>{
+    const button=template.cloneNode(true);
+    if(sessions.length>1)button.querySelector('.ticket-button-label').textContent='Купить билет на '+times[index];
+    const [eventId,showId]=session.id.split('-');
+    if(eventId==='0'){
+      button.disabled=true;
+      button.title='Сеанс ещё не опубликован в Qtickets';
+    }else{
+      const prepare=()=>booking.prepareBooking?.(showId,session);
+      button.addEventListener('pointerenter',prepare);
+      button.addEventListener('focus',prepare);
+      button.onclick=()=>booking.openBooking(showId,session);
+      if(session.id===event.id)prepare();
+    }
+    container.append(button);
+  });
 }
 
 try{
@@ -128,7 +144,7 @@ try{
   }else{
     document.title=event.title+' — Томедия';
     select('h1').textContent=event.title;
-    showSessionTimes(event,data.events);
+    showDaySessions(event,data.events);
     select('.description').textContent=event.description||event.caption||'';
     if(event.disclaimer){
       select('.disclaimer p').textContent=event.disclaimer;
@@ -138,12 +154,6 @@ try{
     }
     void playPhotos(select('.detail-photos'));
     status.hidden=true;select('#detail').hidden=false;
-    const showId=event.id.split('-')[1];
-    const buy=select('.buy-tickets');
-    const prepare=()=>booking.prepareBooking?.(showId,event);
-    buy.addEventListener('pointerenter',prepare);
-    buy.addEventListener('focus',prepare);
-    buy.onclick=()=>booking.openBooking(showId,event);
-    prepare();
+
   }
 }catch{status.textContent='Не удалось загрузить мероприятие. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}
