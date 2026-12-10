@@ -228,7 +228,7 @@ function App(){
       const label=g.title+' · '+r.date+' '+r.time;
       setPosterJobs(prev=>({...prev,[sessionKey]:'Обновляется фото'+' · '+label}));
       try{
-        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:slots===4,confirmUncertain:uncertain});
+        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain});
         setQueue(await api('poster-jobs'));
       }catch(e){setError(label+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
       finally{setPosterJobs(prev=>{const next={...prev};delete next[sessionKey];return next;});}

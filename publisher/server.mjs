@@ -43,7 +43,7 @@ function catalogWrite(action){
 }
 const limit=15*1024*1024;
 let busy=false;
-const rendering=new Set();
+const rendering=new Map(); // Only exports hold the panel write lock.
 initializeSchedule();
 await installBundledTemplates();
 if(panelOrigin==='https://panel.stage.tomediya.ru'){
@@ -198,11 +198,11 @@ http.createServer(async(req,res)=>{
         res.writeHead(200,{'Content-Type':'application/zip','Cache-Control':'no-store','Content-Disposition':'attachment; filename="'+filename+'"'});
         return res.end(bytes);
       }
-      if(busy||(!render&&rendering.size))return json(409,{error:'Дождитесь окончания текущей операции.'});
+      if(busy||(!render&&[...rendering.values()].includes(true)))return json(409,{error:'Дождитесь окончания текущей операции.'});
       const sessionKey=render?JSON.stringify([String(input.title).trim().replace(/\s+/g,' ').toLocaleLowerCase('ru'),input.date,input.time]):null;
       if(render){
         if(rendering.has(sessionKey))return json(409,{error:'Афиша этого сеанса уже готовится.'});
-        rendering.add(sessionKey);
+        rendering.set(sessionKey,input.photoOnly!==true||input.exportOnly===true);
       }else busy=true;
       try{
         if(path==='/api/calendar-save')return json(200,await commitReview(owner,input));

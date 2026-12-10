@@ -64,6 +64,7 @@ test('panel writes → preview, export and public website read the same data acr
   const colors=[[18,68,136],[255,0,0],[0,255,0],[0,0,255]];
   const outputColors=[[188,35,72],[56,76,96],[80,40,120],[120,90,60]];
   const uploaded=[];
+  const soloResponse=Promise.withResolvers();
   const upstream=http.createServer(async(req,res)=>{
     const url=new URL(req.url,'http://fixture');
     let result;
@@ -90,6 +91,7 @@ test('panel writes → preview, export and public website read the same data acr
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
       edits++;
+      if(edits===1)await Promise.race([soloResponse.promise,delay(8000)]);
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
       const prompt=form.get('prompt');
@@ -142,8 +144,18 @@ test('panel writes → preview, export and public website read the same data acr
     const publicCard=async()=>{const {events}=await json(site,'/api/events');assert.equal(events.length,2);return events.find(e=>e.id==='101-202');};
     const before=await publicCard();
     assert.deepEqual([before.important,before.template,before.caption],[true,solo,'Новая подпись']);
-    const job=await json(panel,'/api/render-posters',{...input,scope:'session',refreshPhoto:true,photoOnly:true});
-    assert.equal((await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
+    const photoInput={...input,scope:'session',refreshPhoto:true,photoOnly:true,background:true};
+    const job=await json(panel,'/api/render-posters',photoInput);
+    const soloPhase=async()=>(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase;
+    try{
+      for(let i=0;i<100&&!edits;i++)await delay(30);
+      assert.equal(await soloPhase(),'submitted');
+      const current=await json(panel,'/api/schedule-record?id=2');
+      await json(panel,'/api/schedule-save',{mode:'event',id:2,revision:current.revision,changes:{caption:'Подпись во время обработки'}});
+      await assert.rejects(json(panel,'/api/render-posters',photoInput),/уже выполняется задача/);
+    }finally{soloResponse.resolve();}
+    for(let i=0;i<100&&await soloPhase()!=='done';i++)await delay(50);
+    assert.equal(await soloPhase(),'done');
     const html=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
     const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
     assert.ok(image,'The rendered poster must reference a processed photo');
@@ -449,7 +461,7 @@ test('panel writes → preview, export and public website read the same data acr
     await services.shift().stop();
     const restarted=await boot('publisher/server.mjs',siteCwd);
     assert.equal((await json(restarted,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
-    assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Новая подпись');
+    assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Подпись во время обработки');
     assert.deepEqual(await bytes(restarted,image[0]),processed);
   }finally{
     await Promise.all(services.map(service=>service.stop()));
