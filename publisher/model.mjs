@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {posterUrl} from '../lib.mjs';
+import {posterUrl,splitDescription,joinDescription,normalizeDisclaimer} from '../lib.mjs';
 import {participantColumns,participantsFromRow} from '../sheet-values.mjs';
 import cities from './qtickets-cities.json' with {type:'json'};
 import form from './qtickets-form.json' with {type:'json'};
@@ -36,9 +36,12 @@ export function fromSheet(values) {
     if(index<0 || header.lastIndexOf(name)!==index) throw Error('Проверьте заголовок столбца «'+name+'» на листе «Афиша».');
     return [key,index];
   });
+  const disclaimerIndex=header.indexOf('Дисклеймер');
+  const descriptionIndex=header.indexOf(columns.description);
   const participantIndices=participantColumns(header);
   return values.slice(1).map((cells,i)=>({
     row:i+2,separateKey:String(cells[header.indexOf('Ключ карточки')]||''),...Object.fromEntries(fields.map(([key,index])=>[key,String(cells[index]??'').trim()])),
+    ...(disclaimerIndex<0 ? splitDescription(cells[descriptionIndex]) : {disclaimer:normalizeDisclaimer(String(cells[disclaimerIndex]??''))}),
     eventId:String(cells[header.indexOf('ID мероприятия Qtickets')]??'').trim(),
     eventType:String(cells[header.indexOf('Тип мероприятия')]||'Стендап'),
     importantRank:Number(cells[header.indexOf('Порядок важных мероприятий')])||null,
@@ -82,7 +85,8 @@ export function ticketSettings(r) {
 }
 export function eventFields(r) {
   for(const key of ['venue','address','poster','description']) if(!r[key]&&!(key==='poster'&&r.template?.trim())) throw Error('Заполните «'+columns[key]+'».');
-  if(r.description.length>1000) throw Error('Описание длиннее 1000 символов.');
+  const description=joinDescription(r.description,r.disclaimer);
+  if(description.length>1000) throw Error('Описание длиннее 1000 символов.');
   if(!Object.hasOwn(cities,r.city)||r.currency!=='RUB')throw Error('Проверьте город и валюту мероприятия.');
   if(r.age&&!form.ages.includes(r.age))throw Error('Выберите возрастное ограничение Qtickets.');
   if(r.gateway!=='Все билеты'||!/^10(?:[.,]0+)?\s*%?$/.test(r.fee)) throw Error('Для публикации через API используются все билеты и сбор аккаунта 10%. Индивидуальный сбор задаётся в кабинете Qtickets.');
@@ -91,7 +95,7 @@ export function eventFields(r) {
     name:r.name,is_active:true,event_type_id:r.eventType==='Юмор'?25:18,city_id:cities[r.city],age:r.age||'18+',
     currency_id:r.currency,payments:paymentIds(r.payment),mail_template_id:31,ticket_id:35,
     scheme_id:r.scheme==='Рассадка'?57942:25207,place_name:r.venue,place_address:r.address,
-    place_description:r.notes,description:r.description,site_url:r.website||null
+    place_description:r.notes,description,site_url:r.website||null
   };
 }
 export function showTimes(start) {

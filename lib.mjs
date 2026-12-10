@@ -1,3 +1,20 @@
+export function splitDescription(value = '') {
+  const text = String(value ?? '').replace(/\r\n?/g, '\n').trim();
+  const marker = /(?<![\p{L}\p{N}_])Важно!/iu.exec(text);
+  if (!marker) return {description:text, disclaimer:''};
+  return {description:text.slice(0,marker.index).trimEnd(), disclaimer:'Важно!' + text.slice(marker.index + marker[0].length)};
+}
+
+export function normalizeDisclaimer(value = '') {
+  const text = value.trim();
+  if (!text) return '';
+  return /^Важно!/iu.test(text) ? 'Важно!' + text.slice(6) : 'Важно! ' + text;
+}
+
+export function joinDescription(description, disclaimer) {
+  return [(description || '').trim(), normalizeDisclaimer(disclaimer)].filter(Boolean).join('\n\n');
+}
+
 export function safeUrl(value) {
   try { const u = new URL(value); return ['https:', 'http:'].includes(u.protocol) ? u.href : null; } catch { return null; }
 }
@@ -33,7 +50,7 @@ export function normalize(events, now = Date.now()) {
       const poster = typeof event.poster === 'string' ? event.poster : event.poster?.url || event.poster?.path;
       items.set(`${event.id}-${show.id}`, {
         id: `${event.id}-${show.id}`, title: String(event.name || 'Стендап'),
-        description: String(event.description || ''), start: new Date(start).toISOString(), venue: String(event.place_name || 'Томедия'),
+        ...splitDescription(event.description), start: new Date(start).toISOString(), venue: String(event.place_name || 'Томедия'),
         address: String(event.place_address || ''), poster: posterUrl(poster),
         price: prices.length ? Math.min(...prices) : null,
         currency: event.currency_id || 'RUB', url: safeUrl(event.url) || safeUrl(event.site_url)

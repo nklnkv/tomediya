@@ -99,6 +99,7 @@ export function EventDetails({status,statusTheme,local,differences,disabled,save
     </div>
     <details className="event-properties"><summary>Описание и реквизиты</summary><div className="extra-fields">
       <div className="description-fact"><small>Описание</small>{field('description','Описание',{multiline:true,placeholder:'Добавить описание'})}</div>
+      <div className="description-fact"><small>Дисклеймер</small>{field('disclaimer','Дисклеймер',{multiline:true,placeholder:'Важно!'})}</div>
       <div><small>Адрес</small>{field('address','Адрес')}</div>
       <div><small>Возраст</small>{field('age','Возраст',{choices:form.ages})}</div>
       <div><small>Страница продаж</small>{field('website','Страница продаж',{url:true,placeholder:'https://…'})}</div>

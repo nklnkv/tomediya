@@ -1,3 +1,4 @@
+import {joinDescription} from '../lib.mjs';
 import {digest,startAt,paymentIds,linkedShow} from './model.mjs';
 import cities from './qtickets-cities.json' with {type:'json'};
 
@@ -18,7 +19,7 @@ export function eventDifferences(rows,event){
       token:digest([event.id,path,field,oldValue,newValue,data])});
   }
   for(const [local,remote,label] of fields){
-    const value=rows[0][local]??'',old=event[remote]??'';
+    const value=local==='description'?joinDescription(rows[0].description,rows[0].disclaimer):rows[0][local]??'',old=event[remote]??'';
     const target=local==='eventType'?(value==='Юмор'?25:18):value;
     if(String(old).trim()!==String(target).trim()){
       const typeLabel=id=>({18:'Стендап',25:'Юмор'})[id]||String(id);
