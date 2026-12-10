@@ -248,6 +248,18 @@ export function saveBinding(input,event,old,oldShows){
     return {key};
   });
 }
+export function importEventDescription({key,revision},event){
+  return mutate(db=>{
+    const group=fromSheet(grid(db)).filter(row=>groupKey(row)===key);
+    if(!group.length||digest(group)!==revision||group.some(row=>row.eventId&&row.eventId!==String(event.id)))
+      throw Error('Расписание изменилось. Обновите сравнение.');
+    if(event.description!==null&&typeof event.description!=='string')
+      throw Error('Qtickets не вернул поле описания.');
+    const {description,disclaimer}=splitDescription(event.description);
+    for(const row of group)update(db,row.row,{[columns.description]:description,[columns.disclaimer]:disclaimer});
+    return {ok:true};
+  });
+}
 export function editSchedule({mode,id,revision,fieldRevision,changes={}},matchedEvent){
   return mutate(db=>{
     const values=grid(db),rows=fromSheet(values),base=rows.find(r=>r.row===id);

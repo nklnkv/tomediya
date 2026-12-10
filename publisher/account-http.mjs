@@ -24,7 +24,7 @@ async function fields(req){
 const writes=new Set([
   'important-order','binding-review','binding-save',
   'schedule-save','delete-draft','delete-session','templates','template-manage','comedians','replace-portrait','export-poster',
-  'week-assets','photo-source','drive-upload','publish','publish-session','publish-cover','update-event-field','reconcile',
+  'week-assets','photo-source','drive-upload','publish','publish-session','publish-cover','update-event-field','import-event-description','reconcile',
   'sync-ids','result','render-posters','drive-connect'
 ].map(path=>'/api/'+path));
 const reads=new Set(['important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','drive-status','comedians','preview'].map(p=>'/api/'+p));

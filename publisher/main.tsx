@@ -22,7 +22,7 @@ import {EventDetails,PosterCaption,type LocalEvent} from './EventDetails';
 import {api} from './api';
 
 type Row={bundle?:{id:string;formats:string[];labels?:Record<string,string>};coverId?:string;row:number;showId?:number;date:string;time:string;template?:string;participants?:string[];requiresLineup:boolean};
-type Group={canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
+type Group={canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{field:string;label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
 type MissingSession={row:number;title:string;key:string;date:string;time:string};
 type Conflict={name:string;id:number;oldId:number};
 type Binding=Conflict&{active:boolean;canReplace:boolean;token:string;pairs:{row:number;date:string;time:string;oldShow:string;newShow:string}[];shows:{id:string;start:string}[]};
@@ -172,11 +172,14 @@ function App(){
     if(failures.length)setError(failures.join(' '));
   }
   function select(g:Group){setSelected(g.key);setApproveRows(false);setConfirm(false);setMessage('');setError('');}
-  function syncChange(g:Group,token:string){
+  function syncChange(g:Group,token:string,direction:'toQtickets'|'fromQtickets'='toQtickets'){
     void task(async()=>{
-      try{await api('update-event-field',{key:g.key,eventId:g.eventId,token});}
+      try{
+        const endpoint=direction==='fromQtickets'?'import-event-description':'update-event-field';
+        await api(endpoint,{key:g.key,eventId:g.eventId,token,revision:g.editRevision});
+      }
       finally{await reload();}
-      setMessage('Изменение сохранено в Qtickets.');
+      setMessage(direction==='fromQtickets'?'Описание и дисклеймер загружены из Qtickets.':'Изменение сохранено в Qtickets.');
     });
   }
 
@@ -336,7 +339,7 @@ function App(){
         <div className="event-summary">
           <EventDetails statusTheme={offline?'normal':group.kind==='duplicate'?'success':'normal'} status={offline?'Статус Qtickets неизвестен':group.kind==='new'?'Новое мероприятие':group.kind==='duplicate'?'Уже в Qtickets':'Существующее мероприятие'} key={group.records[0].row} local={group.local} differences={group.differences.filter(d=>!d.row)} disabled={busy}
             save={(field,value)=>saveEventField(group,field,value)}
-            sync={token=>syncChange(group,token)}/>
+            sync={token=>syncChange(group,token)} importDescription={token=>syncChange(group,token,'fromQtickets')}/>
           {group.canDeleteDraft&&<div><Button view="flat-danger" disabled={busy} onClick={()=>setRemoving({draft:true,row:group.records[0].row,key:group.key,title:group.title,date:'',time:'',revision:group.editRevision})}><Icon data={TrashBin}/>Удалить черновик</Button></div>}
 
         </div>

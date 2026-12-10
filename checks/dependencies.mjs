@@ -17,7 +17,7 @@ const project=resolve(import.meta.dirname,'..');
 const headers=['Название','Дата','Начало','Схема','Первый ряд, ₽','Второй ряд, ₽','Бар, ₽','Место в зале, ₽','Описание','Афиша — ссылка','Площадка','Адрес','Страница продаж','Уточнения','Город','Возраст','Валюта','Получатель платежей','Передача по шлюзу','Количество билетов','Сервисный сбор','Шаблон афиши','Короткий текст для афиши','Ссылка Qtickets','ID мероприятия Qtickets','ID сеанса Qtickets',...Array.from({length:8},(_,i)=>'Участник '+(i+1))];
 const solo='сольный концерт',name='Тестовый артист';
 const show={id:202,event_id:101,is_active:1,start_date:'2099-01-02T18:00:00+07:00',prices:[]};
-const event={id:101,is_active:1,name,url:'https://example.org/tickets',currency_id:'RUB'};
+const event={id:101,is_active:1,name,description:'Текст из Qtickets.\nВажно! Строго 18+.',url:'https://example.org/tickets',currency_id:'RUB'};
 async function listen(server){
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
@@ -173,6 +173,14 @@ test('panel writes → preview, export and public website read the same data acr
       assert.deepEqual(initialOrder.items.map(item=>item.key),['id:101','id:103']);
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
+      await schedulePage.locator('.qt-differences summary').click();
+      const imported=schedulePage.waitForResponse(r=>r.url().endsWith('/api/import-event-description')&&r.request().method()==='POST');
+      await schedulePage.getByRole('button',{name:'Загрузить из Qtickets',exact:true}).click();
+      const result=await imported;
+      assert.equal(result.status(),200);
+      const refreshed=(await json(panel,'/api/preview')).groups.find(g=>g.key===result.request().postDataJSON().key);
+      assert.deepEqual([refreshed.local.description,refreshed.local.disclaimer],['Текст из Qtickets.','Важно! Строго 18+.']);
+      assert.ok(!refreshed.differences.some(d=>d.field==='description'));
       await schedulePage.getByRole('button',{name:'Важные мероприятия',exact:true}).click();
       assert.equal(new URL(schedulePage.url()).hash,'#important');
       await schedulePage.route('**/api/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Qtickets unavailable"}'}));

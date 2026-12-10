@@ -75,7 +75,7 @@ test('SQLite сохраняет исходные поля, редактируе�
       return {data:{id:12,event_id:11,start_date:'2035-01-01T20:00:00+07:00',is_active:false}};
     });
     assert.equal(editorData(2).record.eventId,'11');assert.equal(editorData(2).record.showId,'');
-    const {importQticketsShows}=await import('./schedule-db.mjs');
+    const {importQticketsShows,importEventDescription}=await import('./schedule-db.mjs');
     const remote=[{id:11,name:'Шоу',shows:[{id:80,start_date:'2035-02-01T18:00:00+07:00'}]},
       {id:123,name:'Гость',place_name:'Зал',shows:[{id:81,start_date:'2035-01-31T20:00:00Z'},{id:82,start_date:'2035-02-02T18:00:00+07:00'}]}];
     assert.deepEqual(importQticketsShows(remote,0),[]);
@@ -85,6 +85,22 @@ test('SQLite сохраняет исходные поля, редактируе�
     assert.deepEqual([guest.date,guest.time,guest.venue],['01.02.2035','03:00','Зал']);
     save('event',guest.row,{important:'1',caption:'Локальная подпись'});
     save('session',guest.row,{date:'03.02.2035',time:'21:00',participants:['Гость']});
+    const importText=description=>importEventDescription({key:'гость',revision:editorData(guest.row).revision},{...remote[1],description});
+    const oldRevision=editorData(guest.row).revision;
+    importText('Новый текст.\r\nВажно! Вход с 18 лет.');
+    assert.throws(()=>importEventDescription({key:'гость',revision:oldRevision},remote[1]),/изменилось/);
+    const {eventDifferences}=await import('./event-differences.mjs');
+    const guestRows=readSchedule().rows.filter(r=>r.eventId==='123');
+    assert.equal(guestRows.length,2);
+    for(const row of guestRows){
+      assert.deepEqual([row.description,row.disclaimer,row.caption],['Новый текст.','Важно! Вход с 18 лет.','Локальная подпись']);
+    }
+    assert.ok(!eventDifferences(guestRows,{...remote[1],description:'Новый текст.\r\nВажно! Вход с 18 лет.'}).some(d=>d.field==='description'));
+    importText('Обновлено без дисклеймера');
+    assert.equal(editorData(guest.row).record.disclaimer,'');
+    assert.throws(()=>importText(undefined),/не вернул поле/);
+    importText(null);
+    assert.equal(editorData(guest.row).record.description,'');
     const beforeRepeat=readSchedule().rows;
     importQticketsShows(remote,0);
     assert.deepEqual(readSchedule().rows,beforeRepeat);

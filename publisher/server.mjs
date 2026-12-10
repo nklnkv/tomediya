@@ -23,7 +23,7 @@ import {basename,extname,join} from 'node:path';
 import {posterPhotoDirectory} from '../card-data-paths.mjs';
 import {preview,unpublishedSessions,groupKey,normalizeName,digest} from './model.mjs';
 import {savedCovers,attachCovers} from './session-covers.mjs';
-import {importQticketsShows,bindingCandidates,bindingPlan,saveBinding} from './schedule-db.mjs';
+import {importEventDescription,importQticketsShows,bindingCandidates,bindingPlan,saveBinding} from './schedule-db.mjs';
 import {eventDifferences,publicDifference} from './event-differences.mjs';
 import {publishOne,reconcile,syncIds} from './publish.mjs';
 import {writeIds} from './sheet-ids.mjs';
@@ -208,7 +208,7 @@ http.createServer(async(req,res)=>{
           if(old.data?.id!==input.oldId)throw Error('Qtickets не подтвердил прежний ID.');
           return json(200,path==='/api/binding-review'?bindingPlan(rows,event,old.data,shows):saveBinding(input,event,old.data,shows));
         }
-        if(path==='/api/update-event-field'){
+        if(path==='/api/update-event-field'||path==='/api/import-event-description'){
           const {rows}=await loadSheet();
           const events=await current();
           const group=preview(rows,events).find(g=>g.key===input.key&&g.eventId===input.eventId);
@@ -217,6 +217,10 @@ http.createServer(async(req,res)=>{
           const event=events.find(e=>e.id===group.eventId);
           const change=eventDifferences(active,event).find(d=>d.token===input.token);
           if(!change)throw Error('Данные изменились. Обновите сравнение.');
+          if(path==='/api/import-event-description'){
+            if(change.field!=='description')throw Error('Выберите расхождение в описании.');
+            return json(200,importEventDescription(input,event));
+          }
           const moving=change.field==='start_date';
           if(moving){
             const target=Date.parse(change.data.start_date);
