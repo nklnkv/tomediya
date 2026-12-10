@@ -14,33 +14,51 @@ function animateDisclaimer(box) {
   const svg = box.querySelector('.disclaimer-outline');
   const animation = svg.querySelector('animate');
   const motion = matchMedia('(prefers-reduced-motion: no-preference)');
-  const offsets = [[0,-4], [4,0], [0,4], [-4,0]];
-  const observer = new ResizeObserver(([entry]) => {
-    const {width, height} = entry.contentRect;
-    if (!width || !height || !motion.matches) return;
-    const frames = offsets.map((_, phase) => {
-      const corners = [[0,0], [width,0], [width,height], [0,height]];
-      const [topLeft, topRight, bottomRight, bottomLeft] = corners.map(([x,y], i) => {
-        const [dx,dy] = offsets[(i + phase) % offsets.length];
-        return [x + dx, y + dy];
-      });
-      // Keep each 8px corner round as its two adjacent edges follow it.
-      const point = ([x,y], dx = 0, dy = 0) => `${x + dx} ${y + dy}`;
-      return `M ${point(topLeft,8)} L ${point(topRight,-8)} Q ${point(topRight)} ${point(topRight,0,8)}
-        L ${point(bottomRight,0,-8)} Q ${point(bottomRight)} ${point(bottomRight,-8)}
-        L ${point(bottomLeft,8)} Q ${point(bottomLeft)} ${point(bottomLeft,0,-8)}
-        L ${point(topLeft,0,8)} Q ${point(topLeft)} ${point(topLeft,8)} Z`;
+  let width, height, from, to;
+
+  function outline(offsets) {
+    const corners = [[0,0], [width,0], [width,height], [0,height]];
+    const [topLeft, topRight, bottomRight, bottomLeft] = corners.map(([x,y], i) =>
+      [x + offsets[i][0], y + offsets[i][1]]);
+    const point = ([x,y], dx = 0, dy = 0) => `${x + dx} ${y + dy}`;
+    return `M ${point(topLeft,8)} L ${point(topRight,-8)} Q ${point(topRight)} ${point(topRight,0,8)}
+      L ${point(bottomRight,0,-8)} Q ${point(bottomRight)} ${point(bottomRight,-8)}
+      L ${point(bottomLeft,8)} Q ${point(bottomLeft)} ${point(bottomLeft,0,-8)}
+      L ${point(topLeft,0,8)} Q ${point(topLeft)} ${point(topLeft,8)} Z`;
+  }
+
+  function updatePaths() {
+    animation.setAttribute('values', outline(from) + ';' + outline(to));
+  }
+
+  function drift() {
+    if (!motion.matches || !width || !height) return;
+    from = to ?? Array.from({length:4}, () => [0,0]);
+    to = from.map(() => {
+      const angle = Math.random() * 2 * Math.PI;
+      const radius = 4 * Math.sqrt(Math.random());
+      return [radius * Math.cos(angle), radius * Math.sin(angle)];
     });
-    animation.setAttribute('values', [...frames, frames[0]].join(';'));
+    updatePaths();
+    animation.setAttribute('dur', (6 + Math.random() * 4) + 's');
     animation.beginElement();
     box.classList.add('has-outline');
+  }
+
+  animation.addEventListener('endEvent', drift);
+  const observer = new ResizeObserver(([entry]) => {
+    ({width, height} = entry.contentRect);
+    if (!motion.matches || !width || !height) return;
+    if (to) updatePaths();
+    else drift();
   });
   function updateMotion() {
     if (motion.matches) observer.observe(svg);
     else {
       observer.disconnect();
       box.classList.remove('has-outline');
-      animation.endElement();
+      if (to) animation.endElement();
+      to = null;
     }
   }
   motion.addEventListener('change', updateMotion);
