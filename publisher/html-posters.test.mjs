@@ -15,7 +15,8 @@ test('сольные афиши одного дня показывают все 
   for(const poster of posters){
     assert.deepEqual(poster.posterTimes,['18:00','20:00']);
     assert.deepEqual(poster.participants,['Комик']);
-    for(const format of Object.keys(sizes))assert.match(await renderVariant(first.template,format,poster,null),/18:00 и 20:00/);
+    for(const format of ['post','story'])assert.match(await renderVariant(first.template,format,poster,null),/18:00 и 20:00/);
+    assert.doesNotMatch(await renderVariant(first.template,'qtickets',poster,null),/18:00|20:00|3 декабря/);
   }
   const keys=posterPhotoKeys(posters[0],'комик');
   assert.deepEqual(keys,posterPhotoKeys(posters[1],'комик'));
@@ -43,4 +44,14 @@ test('пользовательский HTML может наследовать п
   assert.match(html,/id="title-outline"/);
   assert.doesNotMatch(html,/Образец/);
   assert.throws(()=>validateHtml('<script></script>'+post));
+});
+
+test('в макете Qtickets из ZIP удаляются поля расписания вместе с их плашками',async()=>{
+  const qtickets='<main><h1 data-field="name">Имя</h1><div class="time-badge"><span data-field="date">Дата</span><div data-field="time">Время</div><div data-flow-role="stroke"></div></div></main>';
+  const template={engine:'html',qtickets,bundleFormats:['qtickets']};
+  for(const row of [undefined,event,{...event,posterTimes:['18:00','20:00']}]){
+    const html=await renderVariant('пример','qtickets',row,template);
+    assert.doesNotMatch(html.slice(html.indexOf('<body>')),/time-badge|data-field="(?:date|time)"|18:00|20:00/);
+    assert.match(html,/data-field="name"/);
+  }
 });

@@ -34,6 +34,22 @@ export function validateHtml(source,{requireName=true}={}){
   });
   if(requireName&&!title)throw Error('Добавьте в заголовок data-field="name".');
 }
+// Drop wrappers that served only as the background or stroke of a schedule label.
+export function withoutSchedule(source){
+  const tree=parseFragment(source);
+  function isSchedule(node){
+    const field=attribute(node,'data-field');
+    if(field==='date'||field==='time')return true;
+    if(!node.childNodes?.length)return false;
+    const children=node.childNodes.filter(child=>!isSchedule(child));
+    if(children.length===node.childNodes.length)return false;
+    node.childNodes=children;
+    return ['div','span','section','g'].includes(node.tagName)&&children.every(child=>
+      (child.nodeName==='#text'&&!child.value.trim())||attribute(child,'data-flow-role')==='stroke');
+  }
+  isSchedule(tree);
+  return serialize(tree);
+}
 export function headline(source){
   const tree=parseFragment(source);let result;
   walk(tree,n=>{if(attribute(n,'class')?.split(/\s+/).includes('headline'))result=serialize({nodeName:'#document-fragment',childNodes:[n]});});

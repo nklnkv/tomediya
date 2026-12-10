@@ -5,7 +5,7 @@ import {posterParticipants,usesGroupPhoto,usesFourPortraits,soloPosterRow,format
 import {readFile,mkdir,access,writeFile,rename,rm} from 'node:fs/promises';
 import {join,basename} from 'node:path';
 
-import {bindHtml,documentHtml,launchRenderer,capture,headline} from './html-posters.mjs';
+import {bindHtml,withoutSchedule,documentHtml,launchRenderer,capture,headline} from './html-posters.mjs';
 import catalog from '../assets/poster-templates/catalog.json' with {type:'json'};
 import {normalizeName,checkLineup} from './model.mjs';
 import {loadSheet} from './sources.mjs';
@@ -29,13 +29,13 @@ export async function renderVariant(template,format,event,custom=undefined){
   if((!spec&&!custom)||!size)throw Error('Шаблон или формат отсутствует в каталоге.');
   const source=spec?await readFile(new URL(spec.dir+'/'+format+'.html',assets),'utf8'):null;
   // The catalog shows the original sample copy from each exported Figma frame.
-  if(!event&&!custom)return documentHtml(source,...size);
+  if(!event&&!custom)return documentHtml(format==='qtickets'?withoutSchedule(source):source,...size);
   event??={name:template,date:'12.12.2026',time:'19:00',caption:'Стендап в Томедии'};
   const dateParts=/^(\d\d)\.(\d\d)\.(\d{4})$/.exec(event.date);
   const date=dateParts?new Intl.DateTimeFormat('ru',{day:'numeric',month:'long',timeZone:'UTC'}).format(new Date(Date.UTC(+dateParts[3],+dateParts[2]-1,+dateParts[1]))):event.date;
   const multipleTimes=event.posterTimes?.length>1;
   const fields={name:event.name,description:event.caption||'',date,time:formatPosterTimes(event.posterTimes)||event.time};
-  if(format==='qtickets'){fields.date='';if(!multipleTimes)fields.time='';}
+  if(format==='qtickets'){fields.date='';fields.time='';}
   let body;
   if(!custom)body=bindHtml(source,fields);
   else{
@@ -46,11 +46,8 @@ export async function renderVariant(template,format,event,custom=undefined){
       body='<main class="poster" style="width:'+sizes[format][0]+'px;height:'+sizes[format][1]+'px">'+artwork+(inherited?bindHtml(inherited,fields):'')+'</main>';
     }
   }
-  if(format==='qtickets'&&multipleTimes&&!body.includes('data-field="time"')){
-    const times=formatPosterTimes(event.posterTimes.filter(t=>/^\d{2}:\d{2}$/.test(t)));
-    body+='<div style="position:absolute;bottom:16px;left:24px;right:24px;font:700 20px/1.3 Martian,sans-serif"><span style="background:#181819;color:#fff;padding:3px 8px;box-decoration-break:clone">'+times+'</span></div>';
-  }
-  if(multipleTimes)body+='<style>.schedule>[data-field="time"]{min-width:0;max-width:100%;line-height:1.15!important}</style>';
+  if(format==='qtickets')body=withoutSchedule(body);
+  else if(multipleTimes)body+='<style>.schedule>[data-field="time"]{min-width:0;max-width:100%;line-height:1.15!important}</style>';
   return documentHtml(body,...size);
 }
 

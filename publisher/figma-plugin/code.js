@@ -55,7 +55,10 @@ async function render(message) {
         if (!Object.prototype.hasOwnProperty.call(fields,field)) continue;
         await setText(node,fields[field]||'');
         if (field==='name') titleFound=true;
-        if (format==='qtickets' && (field==='date'||field==='time')) node.visible=false;
+      }
+      if (format==='qtickets') {
+        const schedule=frame.findAll(node=>['date','time','date time'].includes(node.name.trim().toLowerCase()));
+        for(const node of schedule)node.visible=false;
       }
       if (!titleFound) throw Error('В шаблоне '+format+' отсутствует текстовый слой name.');
       if (image) {
