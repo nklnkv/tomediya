@@ -19,7 +19,9 @@ export async function frameSoloTicketPhoto(html, photo) {
     .raw().toBuffer({resolveWithObject:true});
 
   const center = (region.top + info.attentionY) / size;
-  if (!Number.isFinite(center) || Math.abs(center - 0.5) < 0.04) return html;
+  // Only lift the window if the point of interest actually falls above the
+  // designed band. Bright clothing below a well-framed face must not move it.
+  if (!Number.isFinite(center) || center >= (1 - bandHeight) / 2) return html;
   const offset = (0.5 - center / bandHeight).toFixed(6);
   return html.replace(originalFill, originalFill.replace('-1.92623', offset));
 }
