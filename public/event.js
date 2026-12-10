@@ -99,6 +99,25 @@ async function playPhotos(container) {
   }
 }
 
+function showSessionTimes(event,events){
+  const zone={timeZone:'Asia/Tomsk'};
+  const dayFormat=new Intl.DateTimeFormat('sv-SE',zone);
+  const timeFormat=new Intl.DateTimeFormat('ru-RU',{...zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+  const start=new Date(event.start),day=dayFormat.format(start);
+  const group=session=>session.sessionGroup??session.id.split('-')[0];
+  const times=new Set();
+  for(const session of events){
+    if(group(session)!==group(event))continue;
+    const instant=new Date(session.start);
+    if(dayFormat.format(instant)===day)times.add(timeFormat.format(instant));
+  }
+  const date=document.createElement('time');
+  date.dateTime=day;
+  date.textContent=new Intl.DateTimeFormat('ru-RU',{...zone,day:'numeric',month:'long'}).format(start);
+  const list=new Intl.ListFormat('ru',{type:'conjunction'}).format([...times].sort());
+  select('.detail-start').replaceChildren(date,' '+list);
+}
+
 try{
   const response=await fetch('/api/events');
   if(!response.ok)throw Error();
@@ -108,10 +127,8 @@ try{
     const link=document.createElement('a');link.href='/';link.textContent='К расписанию';status.append(link);
   }else{
     document.title=event.title+' — Томедия';
-    const start=new Date(event.start), date=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',month:'long',day:'numeric'}).format(start);
-    const time=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',hour:'2-digit',minute:'2-digit'}).format(start);
     select('h1').textContent=event.title;
-    select('time').textContent=date+' '+time;select('time').dateTime=event.start;
+    showSessionTimes(event,data.events);
     select('.description').textContent=event.description||event.caption||'';
     if(event.disclaimer){
       select('.disclaimer p').textContent=event.disclaimer;

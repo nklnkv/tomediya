@@ -8,7 +8,7 @@ import sharp from 'sharp';
 import { normalize, createCache } from './lib.mjs';
 import { loadCurrentEvents, stagingQticketsRead, readStagingQtickets } from './qtickets.mjs';
 import {applyCardLibrary,loadCardLibrary} from './site-card-library.mjs';
-import {startAt} from './publisher/model.mjs';
+import {groupKey,startAt} from './publisher/model.mjs';
 import {readSchedule,scheduleFile} from './publisher/schedule-db.mjs';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 import {join} from 'node:path';
@@ -83,7 +83,7 @@ function stagingEvents(remote) {
     const id = row.eventId && row.showId ? row.eventId + '-' + row.showId : '0-' + row.row;
     if (start < Date.now()) { events.delete(id); continue; }
     const published = events.get(id);
-    events.set(id, {id,
+    events.set(id, {id, sessionGroup:row.eventId ? String(row.eventId) : 'draft:'+groupKey(row),
       title: row.name, description: row.description, disclaimer: row.disclaimer, start: new Date(start).toISOString(),
       venue: row.venue, address: row.address, poster: published?.poster ?? null, price: published?.price ?? null, currency: published?.currency || 'RUB', url: null });
   }
