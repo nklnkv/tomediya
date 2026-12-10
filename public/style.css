@@ -50,10 +50,10 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 @media (prefers-reduced-motion:no-preference) {
   #important-events .story-face { transition:scale 160ms ease-out, transform 140ms ease-out }
   #important-events .story-link:active > .story-face { transform:translateY(2px) scale(.99); transition-duration:65ms }
-}
-@media (pointer:fine) and (prefers-reduced-motion:no-preference) {
   .story-link.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
   .story-link.at-scroll-edge > .story-face { translate:0 0 var(--wheel-depth); rotate:y var(--wheel-tilt) }
+}
+@media (pointer:fine) and (prefers-reduced-motion:no-preference) {
   .event-list-item.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
   .at-scroll-edge > .event-face { translate:0 0 var(--wheel-depth,0px); rotate:x var(--wheel-tilt,0deg) }
 }
