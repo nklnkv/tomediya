@@ -145,16 +145,18 @@ article.event-card { border-radius:8px }
 .story-rim { position:absolute; inset:0; background:conic-gradient(from var(--story-gradient-angle,-34deg),#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
 .story-gap,.story-art { position:absolute; inset:0 }
 .story-gap { background:var(--bg) }
-.story-art { background:var(--story-color,var(--story-fallback)) var(--story-image,none) center / var(--story-size,auto) no-repeat }
+.story-art { background:var(--story-color,var(--story-fallback)) }
 .story-flow-canvas { position:absolute; inset:0; margin:auto }
 .story-art > img { position:absolute; inset:8px; width:124px; height:124px; object-fit:cover }
-.story-art[data-layout=new] { --story-color:#27e9d2; --story-image:url(/event-cards/caterpillar.svg); --story-size:94px auto }
-.story-art[data-layout=friday] { --story-color:var(--text); --story-image:url(/event-cards/friday.svg); --story-size:96px auto }
-.story-art[data-layout=saturday] { --story-color:#ff4980; --story-image:url(/event-cards/champaigne.svg); --story-size:99px auto }
-.story-art[data-layout=night] { --story-color:var(--bg); --story-image:url(/event-cards/stars.svg); --story-size:95px auto }
-.story-art[data-layout=cats] { --story-color:#ff4980; --story-image:url(/event-cards/cats.svg); --story-size:89px auto }
-.story-art[data-layout=finger] { --story-color:#27e9d2; --story-image:url(/event-cards/finger.svg); --story-size:91px auto }
-.story-art[data-layout=mic] { --story-color:#27e9d2; --story-image:url(/event-cards/stool.svg); --story-size:154px auto; background-position:center -21px }
+.story-art > .story-illustration { inset:var(--story-top,0) 0 auto; bottom:var(--story-bottom,0); margin:auto; width:var(--story-size); height:auto; max-width:none }
+.story-art[data-layout=mic] { --story-bottom:auto }
+.story-art[data-layout=new] { --story-color:#27e9d2; --story-size:94px }
+.story-art[data-layout=friday] { --story-color:var(--text); --story-size:96px }
+.story-art[data-layout=saturday] { --story-color:#ff4980; --story-size:99px }
+.story-art[data-layout=night] { --story-color:var(--bg); --story-size:95px }
+.story-art[data-layout=cats] { --story-color:#ff4980; --story-size:89px }
+.story-art[data-layout=finger] { --story-color:#27e9d2; --story-size:91px }
+.story-art[data-layout=mic] { --story-color:#27e9d2; --story-size:154px; --story-top:-21px }
 .story-art[data-layout=beer] { background:linear-gradient(to bottom,var(--text) 46px,var(--yellow) 46px) }
 .story-art[data-layout=long] { background:var(--text) }
 .story-art[data-layout=long]::before { content:""; position:absolute; inset:0 0 auto; height:46px; background:var(--yellow) url(/event-cards/ruler.svg) 22px bottom / 57px 100px repeat-x }

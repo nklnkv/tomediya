@@ -257,6 +257,11 @@ function shapeStoryLayer(layer,poses,inset,radius,duration) {
   if(duration) layer.animate(paths.map(clipPath=>({clipPath,easing:'ease-in-out'})),{duration,iterations:Infinity}).pause();
 }
 
+const storyIllustrations = {
+  new:'caterpillar.svg', friday:'friday.svg', saturday:'champaigne.svg',
+  night:'stars.svg', cats:'cats.svg', finger:'finger.svg', mic:'stool.svg',
+};
+
 export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1},
   poses=[cornerOffsets(4)],duration=0) {
   const art = element('span','story-art');
@@ -264,6 +269,12 @@ export function importantArtwork({template,photoUrl,webLayout,artworkHtml,import
   const variant = layouts[(template || '').trim().toLocaleLowerCase('ru')] || 'basic';
   art.dataset.layout = variant;
   art.style.setProperty('--story-fallback',['#ff4980','#ffdd34','#27e9d2'][colorIndex % 3]);
+  if (!webLayout && storyIllustrations[variant]) {
+    const illustration = element('img','story-illustration');
+    illustration.alt = '';
+    illustration.src = '/event-cards/' + storyIllustrations[variant];
+    art.append(illustration);
+  }
   if (photoUrl && ['best','solo','basic'].includes(variant)) {
     const photo = document.createElement('img');
     photo.src = photoUrl;
@@ -303,7 +314,7 @@ export function importantCard(options) {
   const duration = 14000 + Math.random()*6000;
   shapeStoryLayer(rim,poses,10,18,duration);
   shapeStoryLayer(gap,poses,12,16,duration);
-  const art=importantArtwork(options,poses,matchMedia('(pointer:coarse)').matches ? 0 : duration);
+  const art=importantArtwork(options,poses,duration);
   icon.append(rim,gap,art);
   face.append(date,icon,element('span','story-title',title));
   link.append(face);
