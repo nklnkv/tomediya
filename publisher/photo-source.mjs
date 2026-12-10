@@ -5,7 +5,7 @@ import catalogHashes from './figma-portrait-hashes.json' with {type:'json'};
 import {listComedians,readComedian} from './comedians.mjs';
 import {loadSheet} from './sources.mjs';
 import {customSet} from './template-library.mjs';
-import {usesGroupPhoto,usesFourPortraits,posterParticipants,soloPosterRow} from '../sheet-values.mjs';
+import {usesGroupPhoto,usesFourPortraits,posterParticipants,sessionPosterRow} from '../sheet-values.mjs';
 
 // Figma frames 4536:3486 and 4536:3396, in back-to-front order.
 const layouts={
@@ -74,7 +74,7 @@ export async function prepareSource(input){
   if(!row)throw Error('Сеанс изменился. Обновите панель.');
   const set=row.template && await customSet(row.template);
   const four=usesFourPortraits(set?.web?.site?.html);
-  const participants=posterParticipants(soloPosterRow(row,rows).participants,row.template,four);
+  const participants=posterParticipants(sessionPosterRow(row,rows).participants,row.template,four);
   if(four && participants.length!==4)throw Error('Выберите четырёх комиков для предпросмотра.');
   const bytes=await renderSource(participants,usesGroupPhoto(set?.web?.site?.html));
   return {url:'data:image/png;base64,'+bytes.toString('base64'),participants};

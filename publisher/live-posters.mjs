@@ -4,7 +4,7 @@ import {capture,launchRenderer} from './html-posters.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 import {loadSheet} from './sources.mjs';
 import {normalizeName,checkLineup} from './model.mjs';
-import {usesGroupPhoto,usesFourPortraits,soloPosterRow} from '../sheet-values.mjs';
+import {usesGroupPhoto,usesFourPortraits,sessionPosterRow} from '../sheet-values.mjs';
 
 export async function templateFourPhoto(template,html){
   const {rows}=await loadSheet();
@@ -20,7 +20,7 @@ export async function livePoster(input,exportPng=false){
   const {rows}=await loadSheet();
   const row=rows.find(r=>r.row===Number(input.row));
   if(!row)throw Error('Сеанс отсутствует в расписании.');
-  return posterForRow(soloPosterRow(row,rows),input,exportPng);
+  return posterForRow(sessionPosterRow(row,rows),input,exportPng);
 }
 export async function posterForRow(row,input,exportPng,renderer){
   if(exportPng)checkLineup(row);

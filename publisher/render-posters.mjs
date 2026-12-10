@@ -1,7 +1,7 @@
 import {posterPixels} from './poster-pixels.mjs';
 
 import {customSet,fillCustom,sizes} from './template-library.mjs';
-import {posterParticipants,usesGroupPhoto,usesFourPortraits,soloPosterRow,formatPosterTimes} from '../sheet-values.mjs';
+import {posterParticipants,usesGroupPhoto,usesFourPortraits,sessionPosterRow,formatPosterTimes} from '../sheet-values.mjs';
 import {readFile,mkdir,access,writeFile,rename,rm} from 'node:fs/promises';
 import {join,basename} from 'node:path';
 
@@ -63,7 +63,7 @@ export async function preparePosterJob(input,id){
   const {rows}=await loadSheet();
   const session=rows.find(r=>r.row===input.row&&normalizeName(r.name)===normalizeName(input.title)&&r.date===input.date&&r.time===input.time);
   if(!session)throw Error('Сеанс изменился. Обновите панель.');
-  const row=soloPosterRow(session,rows);
+  const row=sessionPosterRow(session,rows);
   checkLineup(row);
   const template=input.template||row.template;
   const custom=await customSet(template);
@@ -84,7 +84,7 @@ export async function preparePosterJob(input,id){
   const participants=posterParticipants(row.participants,custom?.textLayout||template,four);
   if(four && (participants.length!==4 || new Set(participants.map(normalizeName)).size!==4))
     throw Error('Выберите четырёх разных комиков для четырёх слотов афиши.');
-  return {id,groupPhoto:variants.some(usesGroupPhoto),streamExport:true,separateKey:row.separateKey,row,template,sessionId:row.row,name:row.name,date:row.date,time:row.time,photoTimes:row.photoTimes,
+  return {id,groupPhoto:variants.some(usesGroupPhoto),streamExport:true,separateKey:row.separateKey,row,template,sessionId:row.row,name:row.name,date:row.date,time:row.time,photoTimes:row.photoTimes,photoSource:row.photoSource,
     scope:input.scope,formats,labels,photoOnly:input.photoOnly===true,exportOnly:input.exportOnly===true,needsPhoto,refreshPhoto,participants};
 }
 

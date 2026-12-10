@@ -1,3 +1,4 @@
+import {previousLineupSession} from '../sheet-values.mjs';
 import {splitDescription,normalizeDisclaimer,joinDescription} from '../lib.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {existsSync,mkdirSync} from 'node:fs';
@@ -307,8 +308,9 @@ function editScheduleIn(db,{mode,id,revision,fieldRevision,changes={}},matchedEv
     const name=fields['Название']??base?.name;
     if(!name)throw Error('Укажите название мероприятия.');
     if(['add','new','session'].includes(mode)){
-      checkLineup({name,template:changes.template??base?.template,
-        participants:changes.participants??(mode==='session'?base?.participants:[])});
+      const session={...base,...changes,name,row:mode==='session'?id:undefined,
+        participants:changes.participants??(mode==='session'?base?.participants:[])};
+      checkLineup(previousLineupSession(session,rows)||session);
     }
     const newKey=base?.separateKey||normalizeName(name);
     if(newKey!==key&&rows.some(r=>groupKey(r)===newKey))throw Error('Мероприятие с таким названием уже есть.');

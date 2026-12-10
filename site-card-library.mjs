@@ -3,7 +3,7 @@ import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,usesFourPortraits,posterPhotoKeys,soloPosterRow,isSoloTemplate} from './sheet-values.mjs';
+import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,usesFourPortraits,posterPhotoKeys,sessionPosterRow,isSoloTemplate} from './sheet-values.mjs';
 import {layouts} from './public/event-cards/card.js';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 
@@ -53,7 +53,7 @@ export function applyCardLibrary(events,library){
         if(!eventTemplates.has(id))eventTemplates.set(id,new Set());
         eventTemplates.get(id).add(templateKey);
       }
-      const session={templateKey,separateKey:row[idx('Ключ карточки')]||'',row:schedule.length+2,template,caption:row[caption],participants:participantsFromRow(row,participants),
+      const session={eventId:id,templateKey,separateKey:row[idx('Ключ карточки')]||'',row:schedule.length+2,template,caption:row[caption],participants:participantsFromRow(row,participants),
         name:String(row[idx('Название')]||''),date:String(row[idx('Дата')]||''),time:String(row[idx('Начало')]||'')};
       schedule.push(session);
       if(id)linkedNames.add(norm(session.name));
@@ -73,12 +73,24 @@ export function applyCardLibrary(events,library){
     }
   }
   const cards=events.map(event=>{
-    const record=rows.get(event.id);
-    const row=record&&soloPosterRow(record,schedule);
     const eventId=event.id.split('-')[0],name=norm(event.title);
     const important=importantIds.has(eventId)||(!linkedNames.has(name)&&importantNames.has(name));
     const options=byEvent.get(eventId);
-    const template=row?.template||(options?.size===1?[...options][0]:null);
+    let record=rows.get(event.id);
+    const template=record?.template||(options?.size===1?[...options][0]:null);
+    if(!record&&layouts[template]==='best'&&Number.isFinite(Date.parse(event.start))){
+      // Qtickets can list a new session before its show ID is linked in the panel.
+      const linked=schedule.filter(r=>r.eventId===eventId);
+      const group=linked[0];
+      if(group&&linked.every(r=>(r.separateKey||norm(r.name))===(group.separateKey||norm(group.name)))){
+        const start=new Date(event.start),zone={timeZone:'Asia/Tomsk'};
+        const date=start.toLocaleDateString('ru-RU',zone);
+        const time=start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'});
+        record=linked.find(r=>r.date===date&&r.time.replace(/^(\d{1,2}:\d{2}):00$/,'$1').padStart(5,'0')===time)||
+          {name:group.name,separateKey:group.separateKey,eventId,template,date,time,participants:[]};
+      }
+    }
+    const row=record&&sessionPosterRow(record,schedule);
     const variant=layouts[template];
     const keys=eventTemplates.get(eventId);
     const web=library?.webTemplates?.get(row?.templateKey||(keys?.size===1?[...keys][0]:''));
@@ -106,7 +118,7 @@ export function applyCardLibrary(events,library){
       webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
       webLayouts[format]=path;
     }
-    return {...event,importantRank:ranks.get(importantIds.has(eventId)?'id:'+eventId:'name:'+name),webLayouts,importantFlow:web?.importantFlow,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||names.join(', '),photo};
+    return {...event,importantRank:ranks.get(importantIds.has(eventId)?'id:'+eventId:'name:'+name),webLayouts,importantFlow:web?.importantFlow,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||(row?.photoSource?'':names.join(', ')),photo};
   });
   return {cards,files,webFiles};
 }

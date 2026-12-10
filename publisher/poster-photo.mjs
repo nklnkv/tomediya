@@ -14,7 +14,7 @@ async function optionalFile(path){
 const cacheFile=key=>join(folder,createHash('sha256').update(key).digest('hex')+'.png');
 async function loadOrCreate(names,key,keys,refresh,hooks,session){
   const file=cacheFile(key);
-  if(!refresh){
+  if(!refresh||session.photoSource){
     for(const candidate of keys){
       const saved=await optionalFile(cacheFile(candidate));
       if(saved){await hooks.save(saved);return saved;}

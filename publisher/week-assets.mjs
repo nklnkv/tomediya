@@ -1,5 +1,5 @@
 import {zipSync} from 'fflate';
-import {soloPosterRow} from '../sheet-values.mjs';
+import {sessionPosterRow} from '../sheet-values.mjs';
 import {groupKey} from './model.mjs';
 import {posterForRow} from './live-posters.mjs';
 import {launchRenderer} from './html-posters.mjs';
@@ -19,7 +19,7 @@ export async function weekAssets(monday,rows,{launch=launchRenderer,render=poste
   const browser=await launch();
   try{
     for(const session of sessions){
-      const row=soloPosterRow(session,rows);
+      const row=sessionPosterRow(session,rows);
       if(row.posterTimes){
         const key=JSON.stringify([groupKey(row),row.date]);
         if(soloDays.has(key))continue;

@@ -75,4 +75,21 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.equal(portrait.children[0].photo,true);
   assert.equal(portrait.children[0].css['object-fit'],'cover');
 
+  const smoke=group('smoke','NONE',[],112,112);
+  const cyan={r:0,g:1,b:1,a:1},pink={r:1,g:0,b:0.5,a:1};
+  Object.assign(smoke,{type:'VECTOR',opacity:1,strokes:[],effects:[],
+    fillGeometry:[{windingRule:'EVENODD',data:'M0 0h112v112z'}],
+    fills:[{type:'GRADIENT_ANGULAR',opacity:1,blendMode:'NORMAL',gradientTransform:[[1,0,0],[0,1,0]],
+      gradientStops:[{position:0,color:cyan},{position:0.5,color:cyan},{position:0.5001,color:pink},{position:1,color:pink}]}]});
+  smoke.exportAsync=async()=>{throw Error('unexpected raster export');};
+  figma.base64Encode=bytes=>Buffer.from(bytes).toString('base64');
+  inner.children.push(smoke);parents(important);
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const artwork=result.files[0].flow.children[0].children[1].children[0].src;
+  assert.ok(artwork.startsWith('data:image/svg+xml;base64,'));
+  const svg=Buffer.from(artwork.split(',')[1],'base64').toString();
+  assert.match(svg,/clip-rule="evenodd" d="M0 0h112v112z"/);
+  assert.match(svg,/#ff0080/);
+
 });

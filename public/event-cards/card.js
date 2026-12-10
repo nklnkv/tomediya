@@ -54,7 +54,7 @@ function renderSiteFlow(root,card,fields,unit) {
     if (role==='text' || role==='date') el.textContent=node.textContent;
     if (role==='image') {
       const src=node.getAttribute('src')||'';
-      if (/^(?:data:image\/(?:png|jpeg|webp);base64,|\/event-photo\/|\/event-cards\/comedian\.png$)/.test(src)) el.src=src;
+      if (/^(?:data:image\/(?:png|jpeg|webp|svg\+xml);base64,|\/event-photo\/|\/event-cards\/comedian\.png$)/.test(src)) el.src=src;
       el.alt='';
       el.draggable=false;
     }

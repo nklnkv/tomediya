@@ -6,7 +6,7 @@ import {readFile,stat,mkdir,writeFile,rename,access} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import {constants} from 'node:fs';
 import {loadSheet} from './sources.mjs';
-import {isSoloTemplate,soloPosterRow,formatPosterTimes} from '../sheet-values.mjs';
+import {isSoloTemplate,sessionPosterRow,formatPosterTimes} from '../sheet-values.mjs';
 
 export const sizes={qtickets:[640,379],post:[1080,1350],story:[1080,1920]};
 const jobs=new Map();
@@ -26,7 +26,7 @@ export async function beginPoster(input){
   await access(driveFolder(),constants.W_OK);
   for(const [k,j] of jobs)if(Date.now()>j.expires)jobs.delete(k);
   const code=randomBytes(18).toString('base64url');
-  const poster=soloPosterRow(row,sheet.rows);
+  const poster=sessionPosterRow(row,sheet.rows);
   const event={name:row.name,date:row.date,time:formatPosterTimes(poster.posterTimes)||row.time,template:row.template,caption:row.caption,participants:poster.participants};
   jobs.set(code,{event,id:randomUUID(),expires:Date.now()+2*3600000});
   return {code};

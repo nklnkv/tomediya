@@ -55,6 +55,39 @@ function groupInfo(parent,frame,nodes) {
   if(parent.layoutSizingVertical==='FIXED')css.height=px(r.h);
   return {css,fields:parent.children.filter(c=>nodes.includes(c)).map(c=>c.name.trim().toLowerCase())};
 }
+// SVG has no angular gradient paint. For flat colour sectors, clip vector wedges
+// to Figma's original Bézier paths. Smooth gradients keep the normal export path.
+function angularVector(n) {
+  if(n.type!=='VECTOR'||n.rotation||n.opacity!==1||n.strokes.some(p=>p.visible!==false)||
+      n.effects.some(e=>e.visible!==false)||!Array.isArray(n.fills))return;
+  const paints=n.fills.filter(p=>p.visible!==false);
+  const paint=paints[0];
+  if(paints.length!==1||paint.type!=='GRADIENT_ANGULAR'||paint.opacity!==1||paint.blendMode!=='NORMAL')return;
+  const stops=paint.gradientStops;
+  if(stops.length<2||stops.some(s=>s.color.a!==1))return;
+  const ink=c=>'#'+[c.r,c.g,c.b].map(v=>Math.round(v*255).toString(16).padStart(2,'0')).join('');
+  const sectors=[{from:0,fill:ink(stops[0].color)}];
+  for(let i=1;i<stops.length;i++){
+    const fill=ink(stops[i].color);
+    if(fill===sectors[sectors.length-1].fill)continue;
+    if(stops[i].position-stops[i-1].position>0.00011)return;
+    sectors.push({from:(stops[i].position+stops[i-1].position)/2,fill});
+  }
+  const [[a,b,c],[d,e,f]]=paint.gradientTransform,det=a*e-b*d;
+  if(!det||!n.fillGeometry.length)return;
+  const w=n.width,h=n.height;
+  const matrix=[w*e/det,-h*d/det,-w*b/det,h*a/det,
+    w*(e*(.5-c)-b*(.5-f))/det,h*(a*(.5-f)-d*(.5-c))/det];
+  const radius=1+Math.max(...[0,1].flatMap(x=>[0,1].map(y=>
+    Math.hypot(a*x+b*y+c-.5,d*x+e*y+f-.5))));
+  const point=t=>[radius*Math.cos(2*Math.PI*t),radius*Math.sin(2*Math.PI*t)].join(' ');
+  const paths=n.fillGeometry.map(p=>'<path clip-rule="'+(p.windingRule==='EVENODD'?'evenodd':'nonzero')+'" d="'+p.data+'"/>').join('');
+  const wedges=sectors.slice(1).map((s,i)=>{
+    const end=sectors[i+2]?.from??1;
+    return '<path fill="'+s.fill+'" d="M0 0 L'+point(s.from)+' A'+radius+' '+radius+' 0 '+(end-s.from>.5?1:0)+' 1 '+point(end)+' Z"/>';
+  }).join('');
+  return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><defs><clipPath id="outline">'+paths+'</clipPath></defs><g clip-path="url(#outline)"><rect width="'+w+'" height="'+h+'" fill="'+sectors[0].fill+'"/><g transform="matrix('+matrix.join(' ')+')">'+wedges+'</g></g></svg>';
+}
 // The site card uses the same component at every viewport. Export its children
 // in layout order so that FILL, HUG and constraints survive a content change.
 async function exportFlow(frame,site,iconOnly=false) {
@@ -147,11 +180,13 @@ async function exportFlow(frame,site,iconOnly=false) {
       !visible(n).some(c=>c.isMask) && Math.abs(n.rotation||0)<0.001;
     if (parent && (photoLayer(n) || (!dynamic(n) && !inButton && !supported))) {
       const photo=photoLayer(n);
-      const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
+      const vector=!photo&&angularVector(n);
+      const bytes=vector?Uint8Array.from(vector,c=>c.charCodeAt(0)):await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
+      const mime=vector?'svg+xml':'png';
       // A replaced element with auto dimensions uses its intrinsic bitmap size.
       // Let a normal layout box resolve all four insets before sizing the image.
       const imageCss={position:'absolute',left:'0',top:'0',width:'100%',height:'100%'};
-      const layer={role:'group',css,children:[{role:'image',css:imageCss,src:'data:image/png;base64,'+figma.base64Encode(bytes),photo}]};
+      const layer={role:'group',css,children:[{role:'image',css:imageCss,src:'data:image/'+mime+';base64,'+figma.base64Encode(bytes),photo}]};
       if(photo){
         const fill=paints.find(p=>p.type==='IMAGE');
         imageCss['object-fit']=fill.scaleMode==='FIT'?'contain':'cover';

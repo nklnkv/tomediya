@@ -26,7 +26,37 @@ export function isSoloTemplate(template){
 export function formatPosterTimes(times=[]){
   return times.join(times.length===2?' и ':' · ');
 }
-export function soloPosterRow(row,rows){
+export function startAt(row) {
+  const d=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(row.date);
+  const h=/^(\d{1,2}):(\d{2})(?::00)?$/.exec(row.time);
+  if(!d || !h || +h[1]>23 || +h[2]>59) throw Error('Проверьте дату и время начала.');
+  const local=Date.UTC(+d[3],+d[2]-1,+d[1],+h[1],+h[2]);
+  if(new Date(local).getUTCMonth()!==+d[2]-1 || new Date(local).getUTCDate()!==+d[1]) throw Error('Несуществующая дата.');
+  return local-7*3600000;
+}
+// Use the schedule's full history, including sessions no longer on the public bill.
+export function previousLineupSession(row,rows){
+  if(row.participants?.some(name=>name.trim())||
+      ![row.name,row.template].some(value=>normalizeTitle(value)==='лучший стендап'))return;
+  let before;
+  try{before=startAt(row);}catch{return;}
+  const group=row.separateKey||normalizeTitle(row.name);
+  let latest,latestStart=-Infinity;
+  for(const candidate of rows){
+    if(candidate.row===row.row&&row.row!=null)continue;
+    if((candidate.separateKey||normalizeTitle(candidate.name))!==group||
+        (candidate.eventId&&row.eventId&&String(candidate.eventId)!==String(row.eventId))||
+        !candidate.participants?.some(name=>name.trim()))continue;
+    let start;
+    try{start=startAt(candidate);}catch{continue;}
+    if(start<before&&start>latestStart){latest=candidate;latestStart=start;}
+  }
+  return latest;
+}
+export function sessionPosterRow(row,rows){
+  const source=previousLineupSession(row,rows);
+  if(source)return {...row,participants:source.participants,photoSource:{name:source.name,separateKey:source.separateKey,date:source.date,time:source.time}};
+
   if(!isSoloTemplate(row.template)||!row.date)return row;
   const clock=r=>/^([01]?\d|2[0-3]):[0-5]\d(?::00)?$/.test(r.time)?r.time.replace(/^(\d):/,'0$1:').slice(0,5):'';
   const sessions=rows.filter(r=>r.date===row.date&&(r.separateKey||'')===(row.separateKey||'')&&normalizeTitle(r.name)===normalizeTitle(row.name)&&isSoloTemplate(r.template)&&clock(r))
@@ -36,6 +66,7 @@ export function soloPosterRow(row,rows){
   return {...row,participants,posterTimes:[...new Set(sessions.map(clock))],photoTimes:[...new Set(sessions.map(r=>r.time))]};
 }
 export function posterPhotoKeys(session,lineupKey){
+  if(session.photoSource)return [sessionPhotoKey(session.photoSource,lineupKey),lineupKey];
   if(session.groupPhoto)return [JSON.stringify(['group-four',sessionPhotoKey(session,lineupKey)])];
   if(!session.photoTimes?.length)return [sessionPhotoKey(session,lineupKey),lineupKey];
   return [sessionPhotoKey({...session,time:'solo-day'},lineupKey),

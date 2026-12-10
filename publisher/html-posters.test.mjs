@@ -4,14 +4,14 @@ import catalog from '../assets/poster-templates/catalog.json' with {type:'json'}
 import {renderVariant} from './render-posters.mjs';
 import {validateHtml} from './html-posters.mjs';
 import {sizes} from './template-library.mjs';
-import {soloPosterRow,posterPhotoKeys,sessionPhotoKey} from '../sheet-values.mjs';
+import {sessionPosterRow,posterPhotoKeys,sessionPhotoKey} from '../sheet-values.mjs';
 
 const event={name:'Только <старый> стендап',caption:'Первая строка\nВторая строка',time:'18:00',date:'03.12.2026'};
 test('сольные афиши одного дня показывают все времена и используют общий снимок',async()=>{
   const first={...event,template:'Сольный концерт',row:2,participants:['Комик']};
   const second={...first,row:3,time:'20:00',participants:[]},anotherDay={...first,row:4,date:'04.12.2026'};
   const rows=[second,anotherDay,first,{...first,time:'18:00:00'},{...first,name:'Другой артист',time:'23:00'}];
-  const posters=[first,second].map(r=>soloPosterRow(r,rows));
+  const posters=[first,second].map(r=>sessionPosterRow(r,rows));
   for(const poster of posters){
     assert.deepEqual(poster.posterTimes,['18:00','20:00']);
     assert.deepEqual(poster.participants,['Комик']);
@@ -21,8 +21,8 @@ test('сольные афиши одного дня показывают все 
   const keys=posterPhotoKeys(posters[0],'комик');
   assert.deepEqual(keys,posterPhotoKeys(posters[1],'комик'));
   assert.ok(keys.includes(sessionPhotoKey(second,'комик')));
-  assert.notEqual(keys[0],posterPhotoKeys(soloPosterRow(anotherDay,rows),'комик')[0]);
-  assert.equal(soloPosterRow({...first,template:'Пенный стендап'},rows).posterTimes,undefined);
+  assert.notEqual(keys[0],posterPhotoKeys(sessionPosterRow(anotherDay,rows),'комик')[0]);
+  assert.equal(sessionPosterRow({...first,template:'Пенный стендап'},rows).posterTimes,undefined);
 });
 test('все три формата каждого типа используют HTML-заголовок и векторную графику',async()=>{
   for(const name of Object.keys(catalog)){
@@ -54,4 +54,25 @@ test('в макете Qtickets из ZIP удаляются поля распис
     assert.doesNotMatch(html.slice(html.indexOf('<body>')),/time-badge|data-field="(?:date|time)"|18:00|20:00/);
     assert.match(html,/data-field="name"/);
   }
+});
+
+test('Лучший стендап заимствует только фото ближайшего предыдущего сеанса своей группы',()=>{
+  const base={name:'Лучший стендап',template:'Лучший стендап',eventId:'1',date:'31.12.2026',time:'22:00',participants:['А','Б','В']};
+  const empty={...base,date:'01.01.2027',time:'10:00',participants:[]};
+  const sameDay={...base,date:empty.date,time:'9:30',participants:['Г','Д','Е']};
+  const future={...sameDay,time:'12:00'},foreign={...sameDay,time:'9:50',eventId:'2'};
+  const rows=[future,foreign,{...sameDay,separateKey:'отдельное мероприятие',time:'9:55'},base,empty,sameDay];
+  const result=sessionPosterRow(empty,rows);
+  assert.deepEqual(result.participants,sameDay.participants);
+  assert.deepEqual(posterPhotoKeys(result,'г|д|е'),posterPhotoKeys(sameDay,'г|д|е'));
+  assert.equal(result.time,empty.time);
+  assert.deepEqual(empty.participants,[]);
+  assert.equal(sessionPosterRow(sameDay,rows),sameDay);
+  assert.equal(sessionPosterRow(empty,[future,foreign]),empty);
+  assert.equal(sessionPosterRow(empty,[base]).photoSource.date,base.date);
+});
+test('экспорт векторного изображения допускает локальную маску и отклоняет внешние ресурсы',()=>{
+  const html=svg=>'<main data-field="name"><img src="data:image/svg+xml;base64,'+Buffer.from(svg).toString('base64')+'"></main>';
+  validateHtml(html('<svg xmlns="http://www.w3.org/2000/svg"><defs><clipPath id="a"><path d="M0 0h1v1z"/></clipPath></defs><g clip-path="url(#a)"><rect width="1" height="1" fill="#ffffff"/></g></svg>'));
+  assert.throws(()=>validateHtml(html('<svg><image href="https://example.org/a.png"/></svg>')));
 });
