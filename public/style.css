@@ -90,6 +90,18 @@ nav:has(> .calendar)::after {
   background:inherit; pointer-events:none;
 }
 nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
+/* Keep scrolled artwork inside the visible panel in mobile webviews that
+   sample the page behind their translucent browser controls. */
+@media (pointer:coarse) {
+  html { overflow:hidden; overscroll-behavior-y:none }
+  body { position:fixed; inset:0; display:flex; flex-direction:column; padding-top:0; overflow:hidden }
+  body > header,body > nav { position:relative; flex:none }
+  header::before,nav:has(> .calendar)::after { content:none }
+  .page-content { flex:1; min-height:0; overflow-y:auto; overscroll-behavior-y:contain }
+  .event-list-item { scroll-margin-top:var(--day-gap,40px) }
+  body:has(> nav) .page-content { padding-bottom:0 }
+  body:has(#booking[open]) .page-content { overflow-y:hidden }
+}
 .calendar { max-width:640px; margin:auto }
 .rail { position:relative; height:80px }
 #dates { --pad:24px; display:flex; height:100%; overflow-x:auto; scrollbar-width:none; padding:0 0 0 var(--pad); overscroll-behavior-x:none; position:relative }

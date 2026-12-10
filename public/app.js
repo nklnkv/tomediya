@@ -21,10 +21,15 @@ let groups = new Map(), days = [], rendered = 0;
 const batch = 3;
 const header = document.querySelector('header'), calendarBar = document.querySelector('nav');
 const storyRail = get('important-events');
+const content = document.querySelector('.page-content');
+const touchLayout = matchMedia('(pointer:coarse)');
+function pageScroller() {
+  return touchLayout.matches ? content : document.scrollingElement;
+}
 let visibilityFrame = 0;
 let manualScroll = false;
 let centeredRow;
-let measuredScrollY = window.scrollY;
+let measuredScrollY = pageScroller().scrollTop;
 let lastRowTick = -Infinity;
 for (const type of ['touchmove','wheel','keydown']) {
   window.addEventListener(type, event => {
@@ -84,16 +89,15 @@ function queueVisibilityUpdate() {
       // All columns use the same vanishing point in viewport coordinates.
       item.style.setProperty('--wheel-eye', (centerX - bounds.left) + 'px ' + (midpoint - bounds.top) + 'px');
     }
-    if (manualScroll && window.scrollY !== measuredScrollY && centeredRow && nearestRow &&
+    if (manualScroll && pageScroller().scrollTop !== measuredScrollY && centeredRow && nearestRow &&
         nearestRow !== centeredRow && performance.now() - lastRowTick >= 80) {
       navigator.vibrate?.(8);
       lastRowTick = performance.now();
     }
     centeredRow = nearestRow;
-    measuredScrollY = window.scrollY;
+    measuredScrollY = pageScroller().scrollTop;
   });
 }
-window.addEventListener('scroll',queueVisibilityUpdate,{passive:true});
 window.addEventListener('resize',queueVisibilityUpdate);
 const layoutObserver = new ResizeObserver(queueVisibilityUpdate);
 for (const node of [header,calendarBar,list,storyRail]) layoutObserver.observe(node);
@@ -142,13 +146,16 @@ function cancelDayScroll() {
 for (const type of ['wheel','touchstart','pointerdown','keydown']) {
   window.addEventListener(type,cancelDayScroll,{passive:true});
 }
+function dayScrollLine(section) {
+  const top = touchLayout.matches ? content.getBoundingClientRect().top : 0;
+  return top + parseFloat(getComputedStyle(section).scrollMarginTop);
+}
 function scrollToDay(section) {
   manualScroll = false;
   cancelDayScroll();
-  const start = window.scrollY;
-  const margin = parseFloat(getComputedStyle(section).scrollMarginTop);
-  const target = Math.max(0,start + section.getBoundingClientRect().top - margin);
-  const root = document.scrollingElement;
+  const root = pageScroller();
+  const start = root.scrollTop;
+  const target = Math.max(0,start + section.getBoundingClientRect().top - dayScrollLine(section));
   while (rendered < days.length && root.scrollHeight - root.clientHeight < target) {
     appendThrough(rendered + 1);
   }
@@ -161,8 +168,8 @@ function scrollToDay(section) {
   const duration = Math.min(650,280 + Math.abs(distance) * 0.1);
   let previousFrame, elapsed = 0;
   function move(progress) {
-    window.scrollTo({top:start + distance * (1 - (1 - progress) ** 3),behavior:'instant'});
-    lastScroll = window.scrollY;
+    root.scrollTo({top:start + distance * (1 - (1 - progress) ** 3),behavior:'instant'});
+    lastScroll = pageScroller().scrollTop;
   }
   function frame(now) {
     // A slow paint of newly added cards should not skip most of the transition.
@@ -349,21 +356,24 @@ function appendThrough(count) {
   }
   list.classList.toggle('has-more',rendered < days.length);
 }
-let lastScroll = window.scrollY;
-window.addEventListener('scroll', () => {
+let lastScroll = pageScroller().scrollTop;
+function onPageScroll() {
+  queueVisibilityUpdate();
   if (dayScrollFrame) return;
-  const movedDown = window.scrollY > lastScroll;
-  if (window.scrollY === lastScroll) return;
-  lastScroll = window.scrollY;
-  if (movedDown && rendered < days.length && list.getBoundingClientRect().bottom <= innerHeight + 96) {
+  const root = pageScroller();
+  const movedDown = root.scrollTop > lastScroll;
+  if (root.scrollTop === lastScroll) return;
+  lastScroll = root.scrollTop;
+  const bottom = touchLayout.matches ? calendarBar.getBoundingClientRect().top : innerHeight;
+  if (movedDown && rendered < days.length && list.getBoundingClientRect().bottom <= bottom + 96) {
     appendThrough(rendered + batch);
   }
   const items = list.children;
   if (!items.length) return;
-  const atBottom = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+  const atBottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
   let index = items.length - 1;
   if (!atBottom) {
-    const threshold = parseFloat(getComputedStyle(items[0]).scrollMarginTop) + 1;
+    const threshold = dayScrollLine(items[0]) + 1;
     while (index > 0 && items[index].getBoundingClientRect().top > threshold) index--;
     // Dates can share a row. Keep the chosen date while that row is current.
     const rowTop = items[index].getBoundingClientRect().top;
@@ -380,7 +390,9 @@ window.addEventListener('scroll', () => {
       dates.scrollLeft += box.left - rail.left - (rail.width - box.width) / 2;
     }
   }
-}, {passive:true});
+}
+content.addEventListener('scroll',onPageScroll,{passive:true});
+window.addEventListener('scroll',onPageScroll,{passive:true});
 function updateArrows() {
   get('prev').hidden = dates.scrollLeft < 1;
   get('next').hidden = dates.scrollLeft + dates.clientWidth >= dates.scrollWidth - 1;

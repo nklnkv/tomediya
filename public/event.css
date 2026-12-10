@@ -28,3 +28,7 @@ html:has(> .detail-page) { background:var(--bg) }
 .detail-page .page-content { display:flex; flex:1 0 auto; flex-direction:column; min-height:0 }
 .detail-page main { margin:0 auto; flex:1 }
 .detail-page footer { padding:0 16px calc(28px + env(safe-area-inset-bottom,0px)); margin:8px auto 0 }
+@media (pointer:coarse) {
+  .detail-page { min-height:0; background:var(--text) }
+  .detail-page .page-content { flex:1 1 0 }
+}
