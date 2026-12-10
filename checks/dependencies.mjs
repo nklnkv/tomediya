@@ -425,11 +425,12 @@ test('panel writes → preview, export and public website read the same data acr
           await img.decode();
           const canvas=img.closest('.story-flow-canvas');
           const mask=img.parentElement;
-          return [canvas.offsetWidth,canvas.offsetHeight,mask.offsetWidth,mask.offsetHeight,
+          const inner=mask.parentElement;
+          return [canvas.offsetWidth,canvas.offsetHeight,inner.offsetLeft,inner.offsetTop,inner.offsetWidth,inner.offsetHeight,mask.offsetWidth,mask.offsetHeight,
             getComputedStyle(mask).clipPath.startsWith('polygon('),getComputedStyle(img).objectFit,
-            getComputedStyle(canvas.firstChild).backgroundImage.startsWith('linear-gradient(')];
+            getComputedStyle(inner).backgroundImage.startsWith('linear-gradient(')];
         });
-        assert.deepEqual(geometry,[140,140,103,123,true,'cover',true]);
+        assert.deepEqual(geometry,[140,140,14,14,112,112,82,98,true,'cover',true]);
         assert.equal(await thumb.locator('iframe').count(),0);
       }
       for(const url of [panel+'/event-cards/?'+new URLSearchParams({template:'basic',imported:'битва'}),site]){
