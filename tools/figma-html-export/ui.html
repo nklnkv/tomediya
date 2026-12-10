@@ -51,8 +51,9 @@ function makeDocument(file,changePhoto){
     function append(parent, node) {
       const el=doc.createElement(node.role==='image'?'img':'div');
       el.dataset.flowRole=node.role;
-      if(node.slot){
-        el.dataset.portraitSlot=node.slot;
+      if(node.slot)el.dataset.portraitSlot=node.slot;
+      if(node.groupPhoto&&changePhoto)el.dataset.photoComposition="group-four";
+      if(node.mask){
         const path=document.createElementNS(ns,'path');path.setAttribute('d',node.mask.path);
         const length=path.getTotalLength(),points=[];
         for(let i=0;i<160;i++){

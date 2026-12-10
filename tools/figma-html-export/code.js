@@ -57,14 +57,16 @@ function groupInfo(parent,frame,nodes) {
 }
 // The site card uses the same component at every viewport. Export its children
 // in layout order so that FILL, HUG and constraints survive a content change.
-async function exportFlow(frame,site) {
+async function exportFlow(frame,site,iconOnly=false) {
   const align = {MIN:'flex-start',MAX:'flex-end',CENTER:'center',SPACE_BETWEEN:'space-between',BASELINE:'baseline'};
-  const visible = n => (n.children || []).filter(c => c.visible !== false);
+  const visible = n => (n.children || []).filter(c => c.visible !== false && !(iconOnly && n===frame && name(c)==='border'));
   const name = n => n.name.trim().toLowerCase();
   const isButton = n => name(n).startsWith('button') || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = n => n.type === 'TEXT' && dynamicNames.includes(name(n));
   const slot = n => Number(/^comedian ([1-4])$/.exec(name(n))?.[1]||0);
-  const photoLayer = n => ['photo','people','comedian','rectangle 30','inner'].includes(name(n)) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
+  const templateSet=frame.type==='COMPONENT'?frame.parent:frame.parent?.parent;
+  const groupPhoto = n => name(n)==='group photo'||(templateSet?.name==='битва'&&name(n)==='ellipse 209');
+  const photoLayer = n => (groupPhoto(n) || ['photo','people','comedian','rectangle 30','inner'].includes(name(n))) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
   function dynamic(n) { return isButton(n) || isField(n) || slot(n) || photoLayer(n) || visible(n).some(dynamic); }
   const buttons=[];
   function collectButtons(parent){
@@ -83,18 +85,20 @@ async function exportFlow(frame,site) {
     const absolute = parent && (!parentFlex || n.layoutPositioning === 'ABSOLUTE');
     css.position = absolute ? 'absolute' : 'relative';
     if(parentFlex && !absolute)css['flex-shrink']='0';
+    // Figma's PNG already contains the rotation. Position the bitmap by its rendered bounds.
+    const box=absolute && Math.abs(n.rotation||0)>0.001 && !dynamic(n) && !inButton ? n.absoluteBoundingBox : n;
     for (const [axis,dim,start,end] of [['Horizontal','width','left','right'],['Vertical','height','top','bottom']]) {
       const mode = n['layoutSizing'+axis];
-      css[dim] = parent ? px(n[dim]) : '100%';
+      css[dim] = parent ? px(box[dim]) : '100%';
       if (absolute) {
         const pos = n.absoluteBoundingBox[axis==='Horizontal'?'x':'y'] - parent.absoluteBoundingBox[axis==='Horizontal'?'x':'y'];
         const constraint = n.constraints?.[axis.toLowerCase()] || 'MIN';
-        const far = parent[dim]-pos-n[dim];
+        const far = parent[dim]-pos-box[dim];
         if (constraint==='MAX') css[end]=px(far);
         else if (constraint==='CENTER') css[start]='calc(50% + '+px(pos-parent[dim]/2)+')';
         else if (constraint==='SCALE') {
           css[start]=(100*pos/parent[dim])+'%';
-          css[dim]=(100*n[dim]/parent[dim])+'%';
+          css[dim]=(100*box[dim]/parent[dim])+'%';
         } else {
           css[start]=px(pos);
           if (constraint==='STRETCH') { css[end]=px(far); css[dim]='auto'; }
@@ -146,7 +150,19 @@ async function exportFlow(frame,site) {
       const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
       // A replaced element with auto dimensions uses its intrinsic bitmap size.
       // Let a normal layout box resolve all four insets before sizing the image.
-      return {role:'group',css,children:[{role:'image',css:{position:'absolute',left:'0',top:'0',width:'100%',height:'100%'},src:'data:image/png;base64,'+figma.base64Encode(bytes),photo}]};
+      const imageCss={position:'absolute',left:'0',top:'0',width:'100%',height:'100%'};
+      const layer={role:'group',css,children:[{role:'image',css:imageCss,src:'data:image/png;base64,'+figma.base64Encode(bytes),photo}]};
+      if(photo){
+        const fill=paints.find(p=>p.type==='IMAGE');
+        imageCss['object-fit']=fill.scaleMode==='FIT'?'contain':'cover';
+        if(n.type==='VECTOR'){
+          if(n.vectorPaths?.length!==1)throw Error('Для сменного фото «'+n.name+'» нужен один замкнутый контур.');
+          layer.mask={path:n.vectorPaths[0].data,w:n.width,h:n.height};
+        }
+        if(typeof n.cornerRadius==='number' && n.cornerRadius>0){css['border-radius']=px(n.cornerRadius);css.overflow='hidden';}
+        if(groupPhoto(n))layer.groupPhoto=true;
+      }
+      return layer;
     }
     if (!parent || flex || 'children' in n || supported) {
       if(n.layoutMode==='GRID')throw Error('Для «'+n.name+'» используйте горизонтальный или вертикальный Auto Layout.');
@@ -275,7 +291,7 @@ figma.ui.onmessage=async msg=>{
       const icon=format==='important'&&frame.findOne(n=>n.name.trim().toLowerCase()==='icon');
       const file=await exportFrame(icon||frame);
       const site=format==='site' || (!format && file.width===375 && file.height===210);
-      if (format!=='important' && (site || format)) file.flow=await exportFlow(frame,site);
+      if (icon || site || (format && format!=='important')) file.flow=await exportFlow(icon||frame,site,!!icon);
       Object.assign(file,{format,label:frame.name,size:[Math.round(frame.width),Math.round(frame.height)],iconOnly:!!icon});
       files.push(file);
     }

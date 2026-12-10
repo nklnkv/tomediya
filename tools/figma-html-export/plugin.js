@@ -92,17 +92,20 @@ function groupInfo(parent, frame, nodes) {
   if (parent.layoutSizingVertical === "FIXED") css.height = px(r.h);
   return { css, fields: parent.children.filter((c) => nodes.includes(c)).map((c) => c.name.trim().toLowerCase()) };
 }
-async function exportFlow(frame, site) {
+async function exportFlow(frame, site, iconOnly = false) {
+  var _a;
   const align = { MIN: "flex-start", MAX: "flex-end", CENTER: "center", SPACE_BETWEEN: "space-between", BASELINE: "baseline" };
-  const visible = (n) => (n.children || []).filter((c) => c.visible !== false);
+  const visible = (n) => (n.children || []).filter((c) => c.visible !== false && !(iconOnly && n === frame && name(c) === "border"));
   const name = (n) => n.name.trim().toLowerCase();
   const isButton = (n) => name(n).startsWith("button") || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = (n) => n.type === "TEXT" && dynamicNames.includes(name(n));
   const slot = (n) => {
-    var _a;
-    return Number(((_a = /^comedian ([1-4])$/.exec(name(n))) == null ? void 0 : _a[1]) || 0);
+    var _a2;
+    return Number(((_a2 = /^comedian ([1-4])$/.exec(name(n))) == null ? void 0 : _a2[1]) || 0);
   };
-  const photoLayer = (n) => ["photo", "people", "comedian", "rectangle 30", "inner"].includes(name(n)) && Array.isArray(n.fills) && n.fills.some((p) => p.type === "IMAGE");
+  const templateSet = frame.type === "COMPONENT" ? frame.parent : (_a = frame.parent) == null ? void 0 : _a.parent;
+  const groupPhoto = (n) => name(n) === "group photo" || (templateSet == null ? void 0 : templateSet.name) === "\u0431\u0438\u0442\u0432\u0430" && name(n) === "ellipse 209";
+  const photoLayer = (n) => (groupPhoto(n) || ["photo", "people", "comedian", "rectangle 30", "inner"].includes(name(n))) && Array.isArray(n.fills) && n.fills.some((p) => p.type === "IMAGE");
   function dynamic(n) {
     return isButton(n) || isField(n) || slot(n) || photoLayer(n) || visible(n).some(dynamic);
   }
@@ -116,7 +119,7 @@ async function exportFlow(frame, site) {
   if (site) collectButtons(frame);
   if (site && (buttons.length !== 1 || !("children" in buttons[0]))) throw Error("\u0412 site \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0432\u0438\u0434\u0438\u043C\u044B\u0439 \u0444\u0440\u0435\u0439\u043C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441 \u0438\u043C\u0435\u043D\u0435\u043C button.");
   async function visit(n, parent, inButton) {
-    var _a, _b, _c, _d, _e;
+    var _a2, _b, _c, _d, _e, _f;
     const css = { "box-sizing": "border-box", "min-width": "0", "min-height": "0" };
     const role = site && buttons.includes(n) ? "button" : isField(n) ? name(n) : "group";
     const flex = ["HORIZONTAL", "VERTICAL"].includes(n.layoutMode);
@@ -124,18 +127,19 @@ async function exportFlow(frame, site) {
     const absolute = parent && (!parentFlex || n.layoutPositioning === "ABSOLUTE");
     css.position = absolute ? "absolute" : "relative";
     if (parentFlex && !absolute) css["flex-shrink"] = "0";
+    const box = absolute && Math.abs(n.rotation || 0) > 1e-3 && !dynamic(n) && !inButton ? n.absoluteBoundingBox : n;
     for (const [axis, dim, start, end] of [["Horizontal", "width", "left", "right"], ["Vertical", "height", "top", "bottom"]]) {
       const mode = n["layoutSizing" + axis];
-      css[dim] = parent ? px(n[dim]) : "100%";
+      css[dim] = parent ? px(box[dim]) : "100%";
       if (absolute) {
         const pos = n.absoluteBoundingBox[axis === "Horizontal" ? "x" : "y"] - parent.absoluteBoundingBox[axis === "Horizontal" ? "x" : "y"];
-        const constraint = ((_a = n.constraints) == null ? void 0 : _a[axis.toLowerCase()]) || "MIN";
-        const far = parent[dim] - pos - n[dim];
+        const constraint = ((_a2 = n.constraints) == null ? void 0 : _a2[axis.toLowerCase()]) || "MIN";
+        const far = parent[dim] - pos - box[dim];
         if (constraint === "MAX") css[end] = px(far);
         else if (constraint === "CENTER") css[start] = "calc(50% + " + px(pos - parent[dim] / 2) + ")";
         else if (constraint === "SCALE") {
           css[start] = 100 * pos / parent[dim] + "%";
-          css[dim] = 100 * n[dim] / parent[dim] + "%";
+          css[dim] = 100 * box[dim] / parent[dim] + "%";
         } else {
           css[start] = px(pos);
           if (constraint === "STRETCH") {
@@ -201,7 +205,22 @@ async function exportFlow(frame, site) {
     if (parent && (photoLayer(n) || !dynamic(n) && !inButton && !supported)) {
       const photo = photoLayer(n);
       const bytes2 = await n.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: site ? 2 : 1 } });
-      return { role: "group", css, children: [{ role: "image", css: { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" }, src: "data:image/png;base64," + figma.base64Encode(bytes2), photo }] };
+      const imageCss = { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" };
+      const layer = { role: "group", css, children: [{ role: "image", css: imageCss, src: "data:image/png;base64," + figma.base64Encode(bytes2), photo }] };
+      if (photo) {
+        const fill = paints.find((p) => p.type === "IMAGE");
+        imageCss["object-fit"] = fill.scaleMode === "FIT" ? "contain" : "cover";
+        if (n.type === "VECTOR") {
+          if (((_e = n.vectorPaths) == null ? void 0 : _e.length) !== 1) throw Error("\u0414\u043B\u044F \u0441\u043C\u0435\u043D\u043D\u043E\u0433\u043E \u0444\u043E\u0442\u043E \xAB" + n.name + "\xBB \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0437\u0430\u043C\u043A\u043D\u0443\u0442\u044B\u0439 \u043A\u043E\u043D\u0442\u0443\u0440.");
+          layer.mask = { path: n.vectorPaths[0].data, w: n.width, h: n.height };
+        }
+        if (typeof n.cornerRadius === "number" && n.cornerRadius > 0) {
+          css["border-radius"] = px(n.cornerRadius);
+          css.overflow = "hidden";
+        }
+        if (groupPhoto(n)) layer.groupPhoto = true;
+      }
+      return layer;
     }
     if (!parent || flex || "children" in n || supported) {
       if (n.layoutMode === "GRID") throw Error("\u0414\u043B\u044F \xAB" + n.name + "\xBB \u0438\u0441\u043F\u043E\u043B\u044C\u0437\u0443\u0439\u0442\u0435 \u0433\u043E\u0440\u0438\u0437\u043E\u043D\u0442\u0430\u043B\u044C\u043D\u044B\u0439 \u0438\u043B\u0438 \u0432\u0435\u0440\u0442\u0438\u043A\u0430\u043B\u044C\u043D\u044B\u0439 Auto Layout.");
@@ -265,14 +284,14 @@ async function exportFlow(frame, site) {
       if (role === "button" && n.type === "INSTANCE") {
         const main = await n.getMainComponentAsync();
         if (!main) throw Error("\u041D\u0435 \u0443\u0434\u0430\u043B\u043E\u0441\u044C \u043F\u0440\u043E\u0447\u0438\u0442\u0430\u0442\u044C \u043A\u043E\u043C\u043F\u043E\u043D\u0435\u043D\u0442 \xAB" + n.name + "\xBB.");
-        if (((_e = main.parent) == null ? void 0 : _e.type) === "COMPONENT_SET") {
+        if (((_f = main.parent) == null ? void 0 : _f.type) === "COMPONENT_SET") {
           const states = ["default", "hover", "pressed"];
           const props = main.variantProperties || {};
           const axis = Object.keys(props).find((k) => states.includes(String(props[k]).toLowerCase()));
           if (axis) {
             const variants = main.parent.children.filter((c) => c.type === "COMPONENT" && Object.keys(props).every((k) => {
-              var _a2;
-              return k === axis || ((_a2 = c.variantProperties) == null ? void 0 : _a2[k]) === props[k];
+              var _a3;
+              return k === axis || ((_a3 = c.variantProperties) == null ? void 0 : _a3[k]) === props[k];
             }));
             const outer = {}, face = {};
             for (const [key, value] of Object.entries(css)) {
@@ -282,8 +301,8 @@ async function exportFlow(frame, site) {
             const faces = [];
             for (const state of states) {
               const variant = variants.find((c) => {
-                var _a2;
-                return String((_a2 = c.variantProperties) == null ? void 0 : _a2[axis]).toLowerCase() === state;
+                var _a3;
+                return String((_a3 = c.variantProperties) == null ? void 0 : _a3[axis]).toLowerCase() === state;
               });
               if (!variant) throw Error("\u0423 \xAB" + n.name + "\xBB \u043E\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442 \u0432\u0430\u0440\u0438\u0430\u043D\u0442 " + axis + "=" + state + ".");
               const view = variant.id === main.id ? { css: __spreadValues({}, face), children } : await visit(variant, null, true);
@@ -346,7 +365,7 @@ figma.ui.onmessage = async (msg) => {
       const icon = format === "important" && frame.findOne((n) => n.name.trim().toLowerCase() === "icon");
       const file = await exportFrame(icon || frame);
       const site = format === "site" || !format && file.width === 375 && file.height === 210;
-      if (format !== "important" && (site || format)) file.flow = await exportFlow(frame, site);
+      if (icon || site || format && format !== "important") file.flow = await exportFlow(icon || frame, site, !!icon);
       Object.assign(file, { format, label: frame.name, size: [Math.round(frame.width), Math.round(frame.height)], iconOnly: !!icon });
       files.push(file);
     }

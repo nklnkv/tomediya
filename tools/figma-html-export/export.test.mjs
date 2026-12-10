@@ -50,4 +50,29 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.equal(buy.children[2].css.opacity,0.5);
   assert.equal(buy.children[0].css.padding,'4px 8px 4px 8px');
   assert.equal(buy.children[0].children[0].text,'Купить');
+
+  const icon=group('icon','NONE',[],140,140);
+  const border=group('border','NONE',[],124,124);
+  const inner=group('inner','NONE',[],112,112);
+  inner.absoluteBoundingBox={x:14,y:14,width:112,height:112};
+  inner.constraints={horizontal:'STRETCH',vertical:'STRETCH'};
+  const photo=group('Ellipse 209','NONE',[],112,112);
+  photo.type='VECTOR';photo.fills=[{type:'IMAGE',scaleMode:'FILL'}];
+  photo.vectorPaths=[{data:'M0 0 L112 0 L56 112 Z'}];photo.exportAsync=async()=>new Uint8Array();
+  figma.base64Encode=()=>'';
+  inner.children=[photo];icon.children=[border,inner];
+  const important=group('Property 1=Important','VERTICAL',[icon],140,186);
+  important.type='COMPONENT';important.findOne=()=>icon;
+  important.parent={type:'COMPONENT_SET',name:'битва'};parents(important);
+  figma.currentPage.selection=[important];
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const file=result.files[0];assert.equal(file.width,140);assert.equal(file.size[1],186);
+  assert.equal(file.flow.children.length,1);
+  const exported=file.flow.children[0];assert.equal(exported.css.left,'14px');assert.equal(exported.css.right,'14px');
+  const portrait=exported.children[0];assert.equal(portrait.groupPhoto,true);
+  assert.equal(portrait.mask.path,photo.vectorPaths[0].data);
+  assert.equal(portrait.children[0].photo,true);
+  assert.equal(portrait.children[0].css['object-fit'],'cover');
+
 });
