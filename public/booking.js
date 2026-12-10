@@ -79,7 +79,28 @@ function createBooking(showId,event,prepareOnly) {
     dialog.inert = true;
   }
   document.body.append(dialog);
-  if (!prepareOnly) dialog.showModal();
+  // The checkout fields live in Qtickets' cross-origin iframe. iOS Safari uses
+  // the top-level viewport's maximum scale when deciding whether to zoom on focus.
+  const ios = /iP(?:hone|ad|od)/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const viewport = ios && document.querySelector('meta[name="viewport"]');
+  let originalViewport;
+  function show() {
+    if (viewport && originalViewport === undefined) {
+      originalViewport = viewport.content;
+      viewport.content = originalViewport + ',maximum-scale=1';
+    }
+    dialog.classList.remove('booking-preparing');
+    dialog.inert = false;
+    dialog.showModal();
+  }
+  function restoreViewport() {
+    if (originalViewport === undefined) return;
+    viewport.content = originalViewport;
+    originalViewport = undefined;
+  }
+  dialog.addEventListener('close', () => { if (!dialog.open) restoreViewport(); });
+  if (!prepareOnly) show();
   const timer = setTimeout(() => {
     note.textContent = 'Загрузка занимает больше времени. Можно продолжить в Qtickets.';
   },12000);
@@ -109,8 +130,9 @@ function createBooking(showId,event,prepareOnly) {
       requestAnimationFrame(resize);
     },error:onError}});
   }).catch(onError);
-  return {showId, dialog, get failed(){return failed;}, dispose(){
+  return {showId, show, get failed(){return failed;}, dispose(){
     clearTimeout(timer);
+    restoreViewport();
     observer.disconnect();
     instance?.destroy?.();
     dialog.remove();
@@ -141,9 +163,7 @@ export function openBooking(showId,event) {
   const expired = preparedAt !== undefined && performance.now() - preparedAt >= warmLifetime;
   preparedAt = undefined;
   if (active?.showId === showId && !active.failed && !expired) {
-    active.dialog.classList.remove('booking-preparing');
-    active.dialog.inert = false;
-    active.dialog.showModal();
+    active.show();
     return;
   }
   active?.dispose();
