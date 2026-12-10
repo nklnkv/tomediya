@@ -1,3 +1,4 @@
+import {upgradePodkatyArtwork} from './bundled/podkaty/upgrade.mjs';
 import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
 import {webDocument,webPolicy,siteArtwork} from '../web-template.mjs';
@@ -51,6 +52,7 @@ if(panelOrigin==='https://panel.stage.tomediya.ru'){
   const {importPodkaty}=await import('./staging/import-podkaty.mjs');
   await importPodkaty();
 }
+await upgradePodkatyArtwork();
 const backup=()=>{try{backupSchedule();}catch(e){console.error('Резервная копия расписания:',e.message);}};
 backup();setInterval(backup,3600000).unref();
 const posterQueue=await openPosterQueue();

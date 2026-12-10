@@ -1,5 +1,6 @@
 import {readFile,access} from 'node:fs/promises';
 import {parseFragment,serialize} from 'parse5';
+import {isVectorArt} from './vector-art.mjs';
 import {chromium} from 'playwright-core';
 
 const assets=new URL('../assets/poster-templates/',import.meta.url);
@@ -13,22 +14,10 @@ function walk(node,fn){
   for(const child of node.childNodes||[])walk(child,fn);
 }
 // Embedded vector artwork is accepted only in image context and only as local geometry.
-function isVectorImage(node,attr){
-  if(node.tagName!=='img'||attr.name!=='src'||!/^data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+$/.test(attr.value))return false;
-  const xml=Buffer.from(attr.value.slice(attr.value.indexOf(',')+1),'base64').toString('utf8');
-  const tree=parseFragment(xml);
-  const tags=new Set(['svg','defs','g','clipPath','path','rect']);
-  const attrs=new Set(['xmlns','id','viewBox','preserveAspectRatio','width','height','transform','clip-rule','fill-rule','d']);
-  let valid=tree.childNodes.length===1&&tree.childNodes[0].tagName==='svg';
-  walk(tree,n=>{
-    if(!n.tagName)return;
-    if(!tags.has(n.tagName))valid=false;
-    for(const a of n.attrs){
-      if(a.name==='clip-path'? !/^url\(#[\w-]+\)$/.test(a.value):
-         a.name==='fill'? !/^#[0-9a-f]{6}$/i.test(a.value):!attrs.has(a.name))valid=false;
-    }
-  });
-  return valid;
+function embeddedVector(value){
+  const prefix='data:image/svg+xml;base64,';
+  return value.startsWith(prefix) && /^[A-Za-z0-9+/=]+$/.test(value.slice(prefix.length))
+    && isVectorArt(Buffer.from(value.slice(prefix.length),'base64').toString('utf8'));
 }
 export function validateHtml(source,{requireName=true}={}){
   if(typeof source!=='string'||Buffer.byteLength(source)>2_000_000)throw Error('Нужен HTML до 2 МБ на формат.');
@@ -40,14 +29,16 @@ export function validateHtml(source,{requireName=true}={}){
     if(!elements.has(node.tagName))throw Error('Неподдерживаемый элемент: '+node.tagName);
     for(const attr of node.attrs){
       if(/^on/i.test(attr.name)||['srcset','base','is'].includes(attr.name))throw Error('Нужен статический HTML без обработчиков.');
-      if(['href','src'].includes(attr.name)&&!isVectorImage(node,attr)&&!/^#[\w.-]+$|^\{\{PHOTO\}\}$|^data:image\/(png|jpeg|webp);base64,[\w+/=\s]+$/.test(attr.value))throw Error('Изображения встраиваются в HTML; фото участников обозначается {{PHOTO}}.');
+      if(['href','src'].includes(attr.name)&&!(node.tagName==='img'&&attr.name==='src'&&embeddedVector(attr.value))&&!/^#[\w.-]+$|^\{\{PHOTO\}\}$|^data:image\/(png|jpeg|webp);base64,[\w+/=\s]+$/.test(attr.value))throw Error('Изображения встраиваются в HTML; фото участников обозначается {{PHOTO}}.');
     }
     const field=attribute(node,'data-field');
     if(field&&!fields.has(field))throw Error('Неизвестное поле: '+field);
     if(field==='name')title=true;
     const styles=node.tagName==='style'?node.childNodes.map(n=>n.value).join(''):attribute(node,'style')||'';
     const withoutEmbeddedFonts=styles.replace(/url\(data:font\/(?:ttf|woff2?);base64,[A-Za-z0-9+/=]+\)/gi,'');
-    const localStyles=withoutEmbeddedFonts.replace(/url\(\s*["']?data:image\/png;base64,[A-Za-z0-9+/=]+["']?\s*\)/gi,'');
+    const withoutVectorTiles=withoutEmbeddedFonts.replace(/url\(\s*["']?(data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+)["']?\s*\)/gi,
+      (match,url)=>embeddedVector(url)?'':match);
+    const localStyles=withoutVectorTiles.replace(/url\(\s*["']?data:image\/png;base64,[A-Za-z0-9+/=]+["']?\s*\)/gi,'');
     if(/@import|url\(\s*['"]?(?!#)[a-z]+:/i.test(localStyles))throw Error('Используйте локальные стили и встроенную графику.');
   });
   if(requireName&&!title)throw Error('Добавьте в заголовок data-field="name".');

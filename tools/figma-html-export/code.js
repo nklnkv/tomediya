@@ -1,3 +1,4 @@
+import {isVectorArt} from '../../publisher/vector-art.mjs';
 // All reads happen in the selected document. The plugin never creates or edits nodes.
 const dynamicNames = ['name', 'description', 'date', 'time'];
 const purposes=['qtickets','post','story','site','important'];
@@ -58,8 +59,8 @@ function groupInfo(parent,frame,nodes) {
 // SVG has no angular gradient paint. For flat colour sectors, clip vector wedges
 // to Figma's original Bézier paths. Smooth gradients keep the normal export path.
 function angularVector(n) {
-  if(n.type!=='VECTOR'||n.rotation||n.opacity!==1||n.strokes.some(p=>p.visible!==false)||
-      n.effects.some(e=>e.visible!==false)||!Array.isArray(n.fills))return;
+  if(n.type!=='VECTOR'||n.rotation||n.opacity!==1||(n.strokes||[]).some(p=>p.visible!==false)||
+      (n.effects||[]).some(e=>e.visible!==false)||!Array.isArray(n.fills))return;
   const paints=n.fills.filter(p=>p.visible!==false);
   const paint=paints[0];
   if(paints.length!==1||paint.type!=='GRADIENT_ANGULAR'||paint.opacity!==1||paint.blendMode!=='NORMAL')return;
@@ -87,6 +88,18 @@ function angularVector(n) {
     return '<path fill="'+s.fill+'" d="M0 0 L'+point(s.from)+' A'+radius+' '+radius+' 0 '+(end-s.from>.5?1:0)+' 1 '+point(end)+' Z"/>';
   }).join('');
   return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none"><defs><clipPath id="outline">'+paths+'</clipPath></defs><g clip-path="url(#outline)"><rect width="'+w+'" height="'+h+'" fill="'+sectors[0].fill+'"/><g transform="matrix('+matrix.join(' ')+')">'+wedges+'</g></g></svg>';
+}
+async function artworkSource(node, scale, photo=false) {
+  const rasterFill=Array.isArray(node.fills)&&node.fills.some(p=>p.visible!==false&&p.type==='IMAGE');
+  if (!photo && !rasterFill) {
+    const svg=angularVector(node) || await node.exportAsync({format:'SVG_STRING',svgOutlineText:true});
+    if (isVectorArt(svg)) {
+      const encoded=encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g,(_,hex)=>String.fromCharCode(parseInt(hex,16)));
+      return 'data:image/svg+xml;base64,'+figma.base64Encode(Uint8Array.from(encoded,c=>c.charCodeAt(0)));
+    }
+  }
+  const bytes=await node.exportAsync({format:'PNG',constraint:{type:'SCALE',value:scale}});
+  return 'data:image/png;base64,'+figma.base64Encode(bytes);
 }
 // The site card uses the same component at every viewport. Export its children
 // in layout order so that FILL, HUG and constraints survive a content change.
@@ -180,13 +193,11 @@ async function exportFlow(frame,site,iconOnly=false) {
       !visible(n).some(c=>c.isMask) && Math.abs(n.rotation||0)<0.001;
     if (parent && (photoLayer(n) || (!dynamic(n) && !inButton && !supported))) {
       const photo=photoLayer(n);
-      const vector=!photo&&angularVector(n);
-      const bytes=vector?Uint8Array.from(vector,c=>c.charCodeAt(0)):await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
-      const mime=vector?'svg+xml':'png';
+      const src=await artworkSource(n,site?2:1,photo);
       // A replaced element with auto dimensions uses its intrinsic bitmap size.
       // Let a normal layout box resolve all four insets before sizing the image.
       const imageCss={position:'absolute',left:'0',top:'0',width:'100%',height:'100%'};
-      const layer={role:'group',css,children:[{role:'image',css:imageCss,src:'data:image/'+mime+';base64,'+figma.base64Encode(bytes),photo}]};
+      const layer={role:'group',css,children:[{role:'image',css:imageCss,src,photo}]};
       if(photo){
         const fill=paints.find(p=>p.type==='IMAGE');
         imageCss['object-fit']=fill.scaleMode==='FIT'?'contain':'cover';
@@ -220,8 +231,8 @@ async function exportFlow(frame,site,iconOnly=false) {
           throw Error('Для узора «'+n.name+'» требуется прямоугольная плитка без интервалов с непрозрачностью 100%.');
         const tile=await figma.getNodeByIdAsync(paint.sourceNodeId);
         const scale=paint.scalingFactor;
-        const bytes=await tile.exportAsync({format:'PNG',constraint:{type:'SCALE',value:Math.min(2,Math.max(0.25,scale*2))}});
-        css['background-image']='url(data:image/png;base64,'+figma.base64Encode(bytes)+')';
+        const src=await artworkSource(tile,Math.min(2,Math.max(0.25,scale*2)));
+        css['background-image']='url('+src+')';
         css['background-size']=px(tile.width*scale)+' '+px(tile.height*scale);
         css['background-position']=({START:'left',CENTER:'center',END:'right'}[paint.horizontalAlignment]||'left')+' '+({START:'top',CENTER:'center',END:'bottom'}[paint.verticalAlignment]||'top');
         css['background-repeat']='repeat';
@@ -280,8 +291,7 @@ async function exportFlow(frame,site,iconOnly=false) {
       }
       return result;
     }
-    const bytes=await n.exportAsync({format:'PNG',constraint:{type:'SCALE',value:site?2:1}});
-    return {role:'image',css,src:'data:image/png;base64,'+figma.base64Encode(bytes)};
+    return {role:'image',css,src:await artworkSource(n,site?2:1)};
   }
   return visit(frame,null,false);
 }

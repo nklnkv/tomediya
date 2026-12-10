@@ -92,4 +92,21 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.match(svg,/clip-rule="evenodd" d="M0 0h112v112z"/);
   assert.match(svg,/#ff0080/);
 
+  const heart=group('heart','NONE',[],87,69);
+  heart.type='VECTOR';heart.effects=[];heart.strokes=[];heart.fills=[];
+  const heartSvg=await readFile(new URL('../../publisher/bundled/podkaty/heart.svg',import.meta.url),'utf8');
+  const tileSvg=await readFile(new URL('../../publisher/bundled/podkaty/tile.svg',import.meta.url),'utf8');
+  heart.exportAsync=async options=>{assert.equal(options.format,'SVG_STRING');return heartSvg;};
+  inner.fills=[{type:'PATTERN',sourceNodeId:'tile',tileType:'RECTANGULAR',spacing:{x:0,y:0},
+    opacity:1,scalingFactor:0.25}];
+  figma.getNodeByIdAsync=async id=>{assert.equal(id,'tile');return {type:'FRAME',width:400,height:400,
+    exportAsync:async options=>{assert.equal(options.format,'SVG_STRING');return tileSvg;}};};
+  inner.children=[heart];parents(important);
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const art=result.files[0].flow.children[0];
+  assert.equal(art.css['background-image'],'url(data:image/svg+xml;base64,'+Buffer.from(tileSvg).toString('base64')+')');
+  assert.equal(art.css['background-size'],'100px 100px');
+  assert.equal(art.children[0].children[0].src,'data:image/svg+xml;base64,'+Buffer.from(heartSvg).toString('base64'));
+
 });
