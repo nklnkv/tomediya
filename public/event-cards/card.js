@@ -251,10 +251,34 @@ function mountStoryFlow(root, art) {
   return true;
 }
 
-function shapeStoryLayer(layer,poses,inset,radius,duration) {
-  const paths=poses.map(offsets=>'path("'+roundedShape(offsets,inset,radius,140,140)+'")');
-  layer.style.clipPath=paths[0];
-  if(duration) layer.animate(paths.map(clipPath=>({clipPath,easing:'ease-in-out'})),{duration,iterations:Infinity}).pause();
+let nextStoryShape = 0;
+
+function svgNode(tag, attributes = {}) {
+  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
+  for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
+  return node;
+}
+
+function frameStory(icon, art) {
+  const id = 'story-shape-' + ++nextStoryShape;
+  const poses = Array.from({length:5},()=>roundedShape(cornerOffsets(4),10,18,140,140));
+  poses.push(poses[0]);
+  const svg = svgNode('svg',{class:'story-outline',viewBox:'0 0 140 140','aria-hidden':'true'});
+  const defs = svgNode('defs');
+  const path = svgNode('path',{id,d:poses[0]});
+  path.append(svgNode('animate',{attributeName:'d',values:poses.join(';'),
+    dur:(14 + Math.random()*6)+'s',repeatCount:'indefinite',calcMode:'spline',
+    keyTimes:'0;0.2;0.4;0.6;0.8;1',keySplines:Array(5).fill('0.42 0 0.58 1').join(';')}));
+  const clip = svgNode('clipPath',{id:id+'-clip'});
+  clip.append(svgNode('use',{href:'#'+id}));
+  const mask = svgNode('mask',{id:id+'-rim',maskUnits:'userSpaceOnUse',x:0,y:0,width:140,height:140});
+  mask.append(svgNode('use',{href:'#'+id,fill:'none',stroke:'white','stroke-width':4}));
+  defs.append(path,clip,mask);
+  svg.append(defs,svgNode('use',{href:'#'+id,fill:'none',stroke:'var(--bg)','stroke-width':8}));
+  const rim = element('span','story-rim');
+  rim.style.mask = 'url(#'+id+'-rim)';
+  icon.style.clipPath = 'url(#'+id+'-clip)';
+  icon.append(art,svg,rim);
 }
 
 const storyIllustrations = {
@@ -262,10 +286,8 @@ const storyIllustrations = {
   night:'stars.svg', cats:'cats.svg', finger:'finger.svg', mic:'stool.svg',
 };
 
-export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1},
-  poses=[cornerOffsets(4)],duration=0) {
+export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1}) {
   const art = element('span','story-art');
-  shapeStoryLayer(art,poses,14,14,duration);
   const variant = layouts[(template || '').trim().toLocaleLowerCase('ru')] || 'basic';
   art.dataset.layout = variant;
   art.style.setProperty('--story-fallback',['#ff4980','#ffdd34','#27e9d2'][colorIndex % 3]);
@@ -318,15 +340,7 @@ export function importantCard(options) {
   const icon = element('span','story-icon');
   icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
   const face = element('span','story-face');
-  const rim = element('span','story-rim');
-  const gap = element('span','story-gap');
-  const poses = Array.from({length:5},()=>cornerOffsets(4));
-  poses.push(poses[0]);
-  const duration = 14000 + Math.random()*6000;
-  shapeStoryLayer(rim,poses,10,18,duration);
-  shapeStoryLayer(gap,poses,12,16,duration);
-  const art=importantArtwork(options,poses,duration);
-  icon.append(rim,gap,art);
+  frameStory(icon,importantArtwork(options));
   face.append(date,icon,element('span','story-title',title));
   link.append(face);
   return link;

@@ -248,9 +248,9 @@ function updateStoryMotion() {
   const maxAngle = Math.PI / 10;
   const scrollTime = reducedStoryMotion.matches ? 0 : Math.abs(storyRail.scrollLeft) * 20;
   for (const item of storyRail.children) {
-    for (const animation of item.querySelector('.story-icon').getAnimations({subtree:true})) {
-      animation.currentTime = scrollTime;
-    }
+    const outline = item.querySelector('.story-outline');
+    if (!outline.animationsPaused()) outline.pauseAnimations();
+    outline.setCurrentTime(scrollTime / 1000);
     const bounds = item.getBoundingClientRect();
     const overlap = Math.min(bounds.right,rail.right) - Math.max(bounds.left,rail.left);
     if (!bounds.width || overlap >= bounds.width || reducedStoryMotion.matches) {

@@ -43,9 +43,8 @@ if (params.get('format')==='important') {
   gallery.append(card);
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
   function syncMotion(){
-    for (const animation of card.getAnimations({subtree:true})) {
-      if (document.hidden||reduced.matches) animation.pause(); else animation.play();
-    }
+    const outline=card.querySelector('.story-outline');
+    if (document.hidden||reduced.matches) outline.pauseAnimations(); else outline.unpauseAnimations();
   }
   reduced.addEventListener('change',syncMotion);
   document.addEventListener('visibilitychange',syncMotion);
