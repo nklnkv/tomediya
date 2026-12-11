@@ -30,10 +30,15 @@ header {
   pointer-events:none; -webkit-tap-highlight-color:transparent;
 }
 .header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
-.header-blur { top:calc(0px - var(--header-bleed)) }
+.header-blur { top:calc(0px - var(--header-bleed)); inset-inline:var(--header-side,0px) }
 @media (pointer:coarse) {
-  /* Cover the area above the fixed header when Safari retracts its toolbar. */
-  html:not(.contained-scroll) { --header-bleed:var(--header-bar) }
+  /* Safari samples viewport-wide fixed containers for the status bar color.
+     Anchor just the wordmark; let the absolute blur reach both viewport edges. */
+  html:not(.contained-scroll) header {
+    width:max-content; margin-inline:auto;
+    --header-side:calc(50% - 50vw);
+    --header-bleed:var(--header-bar);
+  }
 }
 /* Keep a finer blur fully opaque under each transition so sharp artwork
    only comes through at the very bottom of the header. */
