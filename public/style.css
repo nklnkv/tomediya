@@ -8,7 +8,6 @@
 :root {
   --safe-top:env(safe-area-inset-top,0px);
   --header-bar:64px;
-  --header-bleed:0px;
   --header-height:calc(var(--header-bar) + var(--safe-top));
   --bg:#181819; --text:#f0eee3; --yellow:#ffdd34; --muted:#a3a29a;
   --surface-2:#252527; --line:#454545; --font:Martian,Arial,sans-serif;
@@ -26,36 +25,22 @@ button { border:0 }
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 header {
   position:fixed; inset:0 0 auto; z-index:3; height:var(--header-height);
-  padding-top:var(--safe-top); display:grid; place-items:center;
+  border-top:var(--safe-top) solid var(--bg); display:grid; place-items:center;
   pointer-events:none; -webkit-tap-highlight-color:transparent;
 }
 .header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
-.header-blur { top:calc(0px - var(--header-bleed)); inset-inline:var(--header-side,0px) }
-@media (pointer:coarse) {
-  /* Safari samples viewport-wide fixed containers for the status bar color.
-     Anchor just the wordmark; let the absolute blur reach both viewport edges. */
-  html:not(.contained-scroll) header {
-    width:max-content; margin-inline:auto;
-    --header-side:calc(50% - 50vw);
-    --header-bleed:var(--header-bar);
-  }
-}
 /* Keep a finer blur fully opaque under each transition so sharp artwork
    only comes through at the very bottom of the header. */
 .header-blur i {
-  /* The status area keeps the strongest blur. The fade starts in the logo bar. */
-  --bar-start:calc(var(--header-bleed) + var(--safe-top));
-  --fade:linear-gradient(to bottom,
-    black calc(var(--bar-start) + var(--header-bar) * var(--solid)),
-    transparent calc(var(--bar-start) + var(--header-bar) * var(--end)));
+  --fade:linear-gradient(to bottom,black var(--solid),transparent var(--end));
   -webkit-mask-image:var(--fade); mask-image:var(--fade);
   -webkit-backdrop-filter:blur(var(--radius)); backdrop-filter:blur(var(--radius));
 }
-.header-blur i:nth-child(1) { --radius:2px; --solid:0.91; --end:1.0 }
-.header-blur i:nth-child(2) { --radius:4px; --solid:0.78; --end:0.91 }
-.header-blur i:nth-child(3) { --radius:8px; --solid:0.59; --end:0.78 }
-.header-blur i:nth-child(4) { --radius:13px; --solid:0.36; --end:0.59 }
-.header-blur i:nth-child(5) { --radius:20px; --solid:0.08; --end:0.36 }
+.header-blur i:nth-child(1) { --radius:2px; --solid:91%; --end:100% }
+.header-blur i:nth-child(2) { --radius:4px; --solid:78%; --end:91% }
+.header-blur i:nth-child(3) { --radius:8px; --solid:59%; --end:78% }
+.header-blur i:nth-child(4) { --radius:13px; --solid:36%; --end:59% }
+.header-blur i:nth-child(5) { --radius:20px; --solid:8%; --end:36% }
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
 #important-section { padding-top:40px }
@@ -124,14 +109,16 @@ nav:has(> .calendar)::after {
 nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
 /* Keep scrolled artwork inside the visible panel in mobile webviews that
    sample the page behind their translucent browser controls. */
-html.contained-scroll { overflow:hidden; overscroll-behavior-y:none }
-.contained-scroll body { position:fixed; inset:0; display:flex; flex-direction:column; padding-top:0; overflow:hidden }
-.contained-scroll body > nav { position:relative; flex:none }
-.contained-scroll nav:has(> .calendar)::after { content:none }
-.contained-scroll .page-content { flex:1; min-height:0; padding-top:var(--header-height); overflow-y:auto; overscroll-behavior-y:contain }
-.contained-scroll body:has(> nav) .page-content { padding-bottom:0 }
-.contained-scroll body:has(#booking[open]) .page-content { overflow-y:hidden }
-html:has(#booking[open]) { overflow:hidden }
+@media (pointer:coarse) {
+  html { overflow:hidden; overscroll-behavior-y:none }
+  body { position:fixed; inset:0; display:flex; flex-direction:column; padding-top:var(--safe-top); overflow:hidden }
+  body > nav { position:relative; flex:none }
+  nav:has(> .calendar)::after { content:none }
+  .page-content { flex:1; min-height:0; padding-top:var(--header-bar); overflow-y:auto; overscroll-behavior-y:contain }
+  .event-list-item { scroll-margin-top:calc(var(--header-bar) + var(--day-gap,40px)) }
+  body:has(> nav) .page-content { padding-bottom:0 }
+  body:has(#booking[open]) .page-content { overflow-y:hidden }
+}
 .calendar { max-width:640px; margin:auto }
 .rail { position:relative; height:80px }
 #dates { --pad:24px; display:flex; height:100%; overflow-x:auto; scrollbar-width:none; padding:0 0 0 var(--pad); overscroll-behavior-x:none; position:relative }
