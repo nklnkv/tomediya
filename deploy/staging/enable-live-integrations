@@ -33,12 +33,19 @@ done
 for service in website publisher; do
   id=$(docker ps -q --filter label=com.docker.compose.project=tomediya --filter "label=com.docker.compose.service=$service")
   [[ -n $id && $id != *$'\n'* ]]
-  docker exec "$id" node -e '
+  # Prefer the key provisioned for staging over a key shared with production.
+  stage_provod=()
+  if [[ $service == publisher && -f publisher-integrations.env ]] &&
+     grep -q '^PROVOD_API_KEY=.' publisher-integrations.env; then
+    grep -E '^PROVOD_(API_KEY|CALENDAR_MODEL)=' publisher-integrations.env > "$work/provod.env"
+    stage_provod+=(--env-file "$work/provod.env")
+  fi
+  docker exec "${stage_provod[@]}" "$id" node -e '
     const required = process.argv[1] === "website"
       ? ["QTICKETS_TOKEN","QTICKETS_PARTNERS_TOKEN"]
-      : ["QTICKETS_TOKEN","OPENAI_API_KEY"];
+      : ["QTICKETS_TOKEN","PROVOD_API_KEY"];
     const keys = [...required];
-    if (process.argv[1] === "publisher" && process.env.OPENAI_TLS_RELAY) keys.push("OPENAI_TLS_RELAY");
+    if (process.argv[1] === "publisher" && process.env.PROVOD_CALENDAR_MODEL) keys.push("PROVOD_CALENDAR_MODEL");
     for (const key of keys) {
       const value = process.env[key];
       if (!value || !/^[a-zA-Z0-9._:+/=\[\]@-]+$/.test(value)) throw Error("Проверьте значение " + key);
@@ -79,8 +86,8 @@ done
 "${compose[@]}" up -d --no-build --force-recreate --wait --wait-timeout 150 website publisher gateway
 "${compose[@]}" exec -T publisher node --input-type=module -e '
   import {current} from "./publisher/sources.mjs";
-  import {openaiFetch} from "./publisher/openai-transport.mjs";
+  import {provodFetch,provodAuthorization} from "./publisher/provod.mjs";
   await current();
-  const r = await openaiFetch("/v1/models",{headers:{Authorization:"Bearer "+process.env.OPENAI_API_KEY},signal:AbortSignal.timeout(20000)});
-  if (!r.ok) throw Error("OpenAI HTTP " + r.status);
-  console.log("Qtickets и OpenAI ответили на авторизованные запросы.");'
+  const r = await provodFetch("/v1/models",{headers:{Authorization:provodAuthorization()},signal:AbortSignal.timeout(20000)});
+  if (!r.ok) throw Error("provod.ai HTTP " + r.status);
+  console.log("Qtickets и provod.ai ответили на авторизованные запросы.");'

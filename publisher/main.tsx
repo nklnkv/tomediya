@@ -14,7 +14,6 @@ import {ArrowRotateRight,Check,Plus,TrashBin} from '@gravity-ui/icons';
 import '@gravity-ui/uikit/styles/fonts.css';
 import '@gravity-ui/uikit/styles/styles.css';
 import './style.css';
-import openAiIcon from './openai.svg';
 import {Comedians} from './Libraries';
 import {Templates, type Template} from './Templates';
 import {Choice} from './Choice';
@@ -32,7 +31,7 @@ type PosterJob={separateKey?:string;id:string;name:string;date:string;time:strin
 function jobLabel(job:PosterJob){
   if(job.phase==='uncertain'||job.phase==='failed')return job.error;
   if(job.phase==='render')return (job.needsPhoto?'Фото сохранено · ':'')+'собрано '+job.completed+' из '+job.total+(job.error?' · панель продолжит автоматически':'');
-  if(job.phase==='submitted')return 'Запрос отправлен в OpenAI…';
+  if(job.phase==='submitted')return 'Запрос отправлен в provod.ai…';
   return 'Подготовка фото…';
 }
 
@@ -239,7 +238,7 @@ function App(){
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={g.editRevision+photoVersion}/>
-        {usesPhoto&&<Tooltip content={selectedTemplate?.groupPhoto?"Обновить общее фото четырёх комиков · 1 запрос к OpenAI":slots===4?"Обновить 4 портрета · 4 запроса к OpenAI":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
+        {usesPhoto&&<Tooltip content={selectedTemplate?.groupPhoto?"Обновить общее фото четырёх комиков · 1 запрос к provod.ai":slots===4?"Обновить 4 портрета · 4 запроса к provod.ai":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;
@@ -259,9 +258,8 @@ function App(){
       }}/>}
     </section>
     <div className="source">
-      <Button view="flat" size="s" href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете OpenAI">
-        <Button.Icon><img src={openAiIcon} width="16" height="16" alt=""/></Button.Icon>
-        Баланс OpenAI API ↗
+      <Button view="flat" size="s" href="https://app.provod.ai/balance" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете provod.ai">
+        Баланс provod.ai API ↗
       </Button>
     </div>
     </div>

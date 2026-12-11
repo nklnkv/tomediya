@@ -94,6 +94,9 @@ test('panel writes → preview, export and public website read the same data acr
       if(edits===1)await Promise.race([soloResponse.promise,delay(8000)]);
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
+      assert.equal(req.headers.authorization,'Bearer fixture');
+      assert.equal(form.get('model'),'gpt-image-2');
+      assert.equal(form.get('response_format'),'b64_json');
       const prompt=form.get('prompt');
       const source=Buffer.from(await form.get('image[]').arrayBuffer());
       if(edits===6){
@@ -123,7 +126,7 @@ test('panel writes → preview, export and public website read the same data acr
     for(const dir of [panelCwd,siteCwd])await mkdir(dir);
     // Whitelist the OS environment. Never inherit live API, OAuth or DB settings.
     const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|programfiles(?:\(x86\))?|playwright_browsers_path|poster_chromium_path)$/i.test(k)));
-    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',OPENAI_API_KEY:'fixture'});
+    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',PROVOD_API_KEY:'fixture'});
     const values={'Название':name,'Дата':'02.01.2099','Начало':'18:00','Шаблон афиши':solo,'ID мероприятия Qtickets':'101','ID сеанса Qtickets':'202','Участник 1':name};
     const second={...values,'Название':'Другой артист','ID мероприятия Qtickets':'103','ID сеанса Qtickets':'204'};
     importSchedule([headers,...[values,second].map(row=>headers.map(k=>row[k]||''))],join(data,'.publisher','schedule.sqlite'));
@@ -471,7 +474,7 @@ test('panel writes → preview, export and public website read the same data acr
   }
 });
 
-test('calendar review reads Google and OpenAI, edits a draft, adds a session and deduplicates retries',{timeout:90000},async()=>{
+test('calendar review reads iCal and provod.ai, edits a draft, adds a session and deduplicates retries',{timeout:90000},async()=>{
   const root=await mkdtemp(join(tmpdir(),'tomediya-calendar-'));
   const services=[];
   const data=join(root,'shared'),cwd=join(root,'panel');
@@ -494,6 +497,8 @@ test('calendar review reads Google and OpenAI, edits a draft, adds a session and
       calls++;
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const payload=JSON.parse(Buffer.concat(chunks));
+      assert.equal(req.headers.authorization,'Bearer fixture');
+      assert.equal(payload.model,'gpt-4.1-mini');
       const data=JSON.parse(payload.messages[1].content);
       assert.ok(!JSON.stringify(payload).includes('private-fixture'));
       assert.equal(data.events.length,2);
@@ -513,7 +518,7 @@ test('calendar review reads Google and OpenAI, edits a draft, adds a session and
     await mkdir(cwd);
     const values={'Название':existing,'Дата':'02.01.2099','Начало':'18:00','ID мероприятия Qtickets':'101','Описание':'Исходное описание.'};
     importSchedule([headers,headers.map(k=>values[k]||'')],join(data,'.publisher','schedule.sqlite'));
-    const env={PATH:process.env.PATH,TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',OPENAI_API_KEY:'fixture'};
+    const env={PATH:process.env.PATH,TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',PROVOD_API_KEY:'fixture'};
     const service=await startService('publisher/server.mjs',cwd,env);services.push(service);
     const panel=service.origin;
     assert.deepEqual(await json(panel,'/api/calendar-status'),{connected:false,name:''});
