@@ -101,14 +101,15 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 footer { margin:58px auto 28px; color:var(--muted); font-size:8px }
 nav {
   position:fixed; z-index:2; bottom:0; width:100%; padding-bottom:env(safe-area-inset-bottom);
-  background:var(--bg); color:var(--text); --calendar-muted:rgb(240 238 227 / 70%);
+  color:var(--text); --calendar-muted:rgb(240 238 227 / 70%);
 }
-.calendar-blur { display:none }
-@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
-  @media not (prefers-reduced-transparency:reduce) {
-    nav { background:transparent }
-    .calendar-blur { display:block; --direction:to top }
-  }
+.calendar-blur { --direction:to top }
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  nav { background:var(--bg) }
+}
+@media (prefers-reduced-transparency:reduce) {
+  nav { background:var(--bg) }
+  .calendar-blur { display:none }
 }
 /* Keep scrolled artwork inside the visible panel in mobile webviews that
    sample the page behind their translucent browser controls. */

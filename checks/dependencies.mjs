@@ -65,6 +65,28 @@ async function checkCalendarMask(browser,site){
     const dates=page.locator('#dates');
     await dates.locator('.date').first().waitFor();
     await page.locator('.rail img').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
+    await page.evaluate(()=>document.fonts.ready);
+    assert.equal(await page.locator('nav').evaluate(nav=>getComputedStyle(nav).backgroundColor),'rgba(0, 0, 0, 0)');
+    assert.ok(await page.locator('.calendar-blur').isVisible());
+    const card=page.locator('.event-list-item').nth(2);
+    for(const reducedMotion of ['no-preference','reduce']){
+      await page.emulateMedia({reducedMotion});
+      const opacity=await card.evaluate(async item=>{
+        const calendar=document.querySelector('nav').getBoundingClientRect();
+        const scroller=document.querySelector('.page-content');
+        const samples=[];
+        for(const overlap of [-2,8,calendar.height/2,calendar.height]){
+          scroller.scrollTop+=item.getBoundingClientRect().bottom-calendar.top-overlap;
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          samples.push(Number(getComputedStyle(item).opacity));
+        }
+        return samples;
+      });
+      assert.equal(opacity[0],1);
+      assert.ok(opacity[1]<0.98 && opacity[1]>0.85,'Start fading at the top of the calendar');
+      assert.ok(opacity[2]<0.6 && opacity[2]>0.5);
+      assert.ok(opacity[3]<0.12,'Finish fading at the bottom of the calendar');
+    }
     // Isolate the actual mask from the dates, selection and artwork underneath.
     await page.addStyleTag({content:`
       .rail { background:black }

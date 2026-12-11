@@ -44,7 +44,7 @@ function queueVisibilityUpdate() {
   visibilityFrame = requestAnimationFrame(() => {
     visibilityFrame = 0;
     const top = header.getBoundingClientRect().bottom;
-    const bottom = calendarBar.getBoundingClientRect().top;
+    const {top:bottom, height:calendarHeight} = calendarBar.getBoundingClientRect();
     const midpoint = (top + bottom) / 2;
     const gridBounds = list.getBoundingClientRect();
     const centerX = gridBounds.left + gridBounds.width / 2;
@@ -71,16 +71,20 @@ function queueVisibilityUpdate() {
         nearestRow = item;
       }
       const nextToEnter = bounds.top === above || bounds.top === below;
-      if (!posterEdgeMotion.matches || (visible === 0 && !nextToEnter) || visible === 1) {
+      const overlap = Math.max(0, bounds.bottom - bottom);
+      if ((!posterEdgeMotion.matches && !overlap) || (visible === 0 && !nextToEnter) || visible === 1) {
         if (item.classList.contains('at-scroll-edge')) {
           item.classList.remove('at-scroll-edge');
           for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
         }
         continue;
       }
-      item.classList.add('at-scroll-edge');
       const eased = visible * visible * (3 - 2 * visible);
-      item.style.opacity = String(0.1 + 0.9 * eased);
+      // Fade as soon as the card enters the calendar. Keep the tilt on its own curve.
+      const fade = overlap ? Math.min(eased, Math.max(0, 1 - overlap / calendarHeight)) : eased;
+      item.classList.add('at-scroll-edge');
+      item.style.opacity = String(0.1 + 0.9 * fade);
+      if (!posterEdgeMotion.matches) continue;
       const tilt = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
       // Recede along the drum and keep even the nearer edge behind its front plane.
       const depth = Math.max(wheelRadius * (1 - Math.cos(tilt)), halfHeight * Math.abs(Math.sin(tilt)));
