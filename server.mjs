@@ -191,7 +191,7 @@ files['/booking-close.svg'] = ['booking-close.svg','image/svg+xml'];
 files['/event-photos.js'] = ['event-photos.js','text/javascript; charset=utf-8'];
 for (const path of eventPhotos) files[path] = [path.slice(1),'image/webp'];
 files['/event-hall.webp'] = ['event-hall.webp','image/webp'];
-for (const name of ['tomediya', 'header-logo', 'return-icon', 'calendar-next','event-caution']) {
+for (const name of ['tomediya', 'header-logo', 'return-icon', 'calendar-next', 'calendar-prev', 'event-caution']) {
   files['/' + name + '.svg'] = [name + '.svg', 'image/svg+xml'];
 }
 files['/MartianGrotesk.ttf'] = ['../assets/poster-templates/MartianGrotesk.ttf', 'font/ttf'];

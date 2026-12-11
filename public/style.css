@@ -17,7 +17,7 @@ html { background:var(--bg) }
 [hidden] { display:none !important }
 body { margin:0; padding-top:var(--header-height); background:var(--bg); color:var(--text); font:500 14px/1.35 var(--font) }
 .page-content { display:flow-root; min-height:calc(100vh - var(--header-height)); background:var(--bg) }
-body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,144px) + env(safe-area-inset-bottom)) }
+body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,111px) + env(safe-area-inset-bottom)) }
 button,input,select { font:inherit }
 button,summary { cursor:pointer }
 button { border:0 }
@@ -28,19 +28,18 @@ header {
   border-top:var(--safe-top) solid var(--bg); display:grid; place-items:center;
   pointer-events:none; -webkit-tap-highlight-color:transparent;
 }
-.header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
-/* Keep a finer blur fully opaque under each transition so sharp artwork
-   only comes through at the very bottom of the header. */
-.header-blur i {
-  --fade:linear-gradient(to bottom,black var(--solid),transparent var(--end));
+:is(.header-blur,.calendar-blur), :is(.header-blur,.calendar-blur) i { position:absolute; inset:0; pointer-events:none }
+/* Keep a finer blur fully opaque under each transition. */
+:is(.header-blur,.calendar-blur) i {
+  --fade:linear-gradient(var(--direction,to bottom),black var(--solid),transparent var(--end));
   -webkit-mask-image:var(--fade); mask-image:var(--fade);
   -webkit-backdrop-filter:blur(var(--radius)); backdrop-filter:blur(var(--radius));
 }
-.header-blur i:nth-child(1) { --radius:2px; --solid:91%; --end:100% }
-.header-blur i:nth-child(2) { --radius:4px; --solid:78%; --end:91% }
-.header-blur i:nth-child(3) { --radius:8px; --solid:59%; --end:78% }
-.header-blur i:nth-child(4) { --radius:13px; --solid:36%; --end:59% }
-.header-blur i:nth-child(5) { --radius:20px; --solid:8%; --end:36% }
+:is(.header-blur,.calendar-blur) i:nth-child(1) { --radius:2px; --solid:91%; --end:100% }
+:is(.header-blur,.calendar-blur) i:nth-child(2) { --radius:4px; --solid:78%; --end:91% }
+:is(.header-blur,.calendar-blur) i:nth-child(3) { --radius:8px; --solid:59%; --end:78% }
+:is(.header-blur,.calendar-blur) i:nth-child(4) { --radius:13px; --solid:36%; --end:59% }
+:is(.header-blur,.calendar-blur) i:nth-child(5) { --radius:20px; --solid:8%; --end:36% }
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
 #important-section { padding-top:40px }
@@ -100,62 +99,78 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 }
 #retry { display:block; margin:12px auto; padding:10px }
 footer { margin:58px auto 28px; color:var(--muted); font-size:8px }
-nav { position:fixed; z-index:2; bottom:0; width:100%; padding-bottom:env(safe-area-inset-bottom); background:var(--text); color:var(--bg) }
-/* Continue the panel behind the retracting mobile browser toolbar. */
-nav:has(> .calendar)::after {
-  content:""; position:absolute; inset:100% 0 auto; height:100vh;
-  background:inherit; pointer-events:none;
+nav {
+  position:fixed; z-index:2; bottom:0; width:100%; padding-bottom:env(safe-area-inset-bottom);
+  background:var(--bg); color:var(--text); --calendar-muted:rgb(240 238 227 / 70%);
 }
-nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
+.calendar-blur { display:none }
+@supports (backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px)) {
+  @media not (prefers-reduced-transparency:reduce) {
+    nav { background:transparent }
+    .calendar-blur { display:block; --direction:to top }
+    /* Mirror the header ramp over the dates. Keep the shortcuts and safe area fully blurred. */
+    .calendar-blur i:not(:first-child,:last-child) { height:56px }
+    /* Keep month names readable even over a bright poster with reduced motion. */
+    .calendar-blur i:first-child {
+      top:-8px; background:rgb(24 24 25 / 58%);
+      --fade:linear-gradient(to bottom,transparent,black 10px);
+    }
+    .calendar-blur i:last-child { --fade:linear-gradient(to bottom,transparent 36px,black 52px) }
+  }
+}
 /* Keep scrolled artwork inside the visible panel in mobile webviews that
    sample the page behind their translucent browser controls. */
 @media (pointer:coarse) {
   html { overflow:hidden; overscroll-behavior-y:none }
   body { position:fixed; inset:0; display:flex; flex-direction:column; padding-top:var(--safe-top); overflow:hidden }
-  body > nav { position:relative; flex:none }
-  nav:has(> .calendar)::after { content:none }
+  body > nav { position:absolute }
   .page-content { flex:1; min-height:0; padding-top:var(--header-bar); overflow-y:auto; overscroll-behavior-y:contain }
   .event-list-item { scroll-margin-top:calc(var(--header-bar) + var(--day-gap,40px)) }
-  body:has(> nav) .page-content { padding-bottom:0 }
   body:has(#booking[open]) .page-content { overflow-y:hidden }
 }
-.calendar { max-width:640px; margin:auto }
-.rail { position:relative; height:80px }
-#dates { --pad:24px; display:flex; height:100%; overflow-x:auto; scrollbar-width:none; padding:0 0 0 var(--pad); overscroll-behavior-x:none; position:relative }
+.calendar { position:relative; max-width:640px; margin:auto }
+.rail { position:relative; height:55px }
+/* Fade just the 40px date band. The sticky month and arrows stay outside the fade. */
+.rail:has(> #prev:not([hidden])) { --left-clear:min(7%,28px); --left-solid:min(12%,48px) }
+.rail:has(> #next:not([hidden])) { --right-clear:min(7%,28px); --right-solid:min(12%,48px) }
+#dates {
+  --pad:11px;
+  --date-mask:linear-gradient(black,black) top / 100% 15px no-repeat,
+    linear-gradient(to right,transparent var(--left-clear,0px),black var(--left-solid,0px),
+      black calc(100% - var(--right-solid,0px)),transparent calc(100% - var(--right-clear,0px))) bottom / 100% 40px no-repeat;
+  -webkit-mask:var(--date-mask); mask:var(--date-mask);
+  display:flex; height:100%; overflow-x:auto; scrollbar-width:none; padding-left:var(--pad);
+  scroll-padding-inline:48px; overscroll-behavior-x:none; position:relative;
+}
 #dates::-webkit-scrollbar { display:none }
 #dates.stop-momentum { overflow-x:hidden; scroll-behavior:auto }
-.rail > button { touch-action:manipulation }
-/* Trailing space equal to the leading padding, so the last date does not touch the edge. */
 #dates::after { content:""; flex:none; width:var(--pad) }
-.calendar-month { flex:none; display:flex; flex-direction:column; padding-top:14px; min-width:0 }
+.calendar-month { flex:none; display:flex; flex-direction:column; padding-top:1px; min-width:0 }
 .calendar-month + .calendar-month { margin-left:28px }
-.month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-size:10px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75; text-transform:uppercase; color:var(--muted); text-box:trim-both cap alphabetic }
+.month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-size:10px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75; text-transform:uppercase; color:var(--calendar-muted); text-box:trim-both cap alphabetic }
 .month-days { display:grid; grid-auto-flow:column; grid-auto-columns:40px }
-.date { appearance:none; width:40px; min-width:0; height:36px; border:2px solid transparent; background:transparent; color:var(--bg); border-radius:4px; padding:3px 0 0; text-transform:uppercase; font-variation-settings:"wdth" 75; }
+.date { appearance:none; width:40px; min-width:0; height:36px; border:2px solid transparent; background:transparent; color:inherit; border-radius:4px; padding:3px 0 0; text-transform:uppercase; font-variation-settings:"wdth" 75 }
 .date b,.date small { display:block }
 .tap-switch { position:absolute; inset:0; z-index:1; cursor:inherit }
 :disabled > .tap-switch, [aria-disabled=true] > .tap-switch { pointer-events:none }
-.rail > button { z-index:2 }
 .date b { font-size:18px; line-height:14px; font-weight:500 }
-.date small { margin-top:3px; font-size:10px; line-height:12px; font-weight:500; color:var(--muted) }
+.date small { margin-top:3px; font-size:10px; line-height:12px; font-weight:500; color:var(--calendar-muted) }
 .date .weekend { color:#ff4980; font-weight:1000 }
 #dates::before, .shortcuts::before { content:""; position:absolute; pointer-events:none; border:2px solid currentColor; box-sizing:border-box; opacity:0 }
-#dates::before { left:0; top:30px; width:40px; height:36px; border-radius:4px; transform:translateX(var(--selection-x,24px)) }
+#dates::before { left:-2px; top:15px; width:44px; height:40px; border-radius:6px; transform:translateX(var(--selection-x,var(--pad))) }
 #dates:has(.date[aria-pressed=true])::before, .shortcuts:has([aria-pressed=true])::before { opacity:1 }
-.shortcuts::before { top:16px; bottom:22px; left:var(--inset); width:calc(50% - var(--inset)); border-radius:5px }
-.shortcuts[data-position=tomorrow]::before { transform:translateX(100%) }
+.shortcuts::before { inset-block:9px; left:calc(var(--inset) - 2px); width:calc(50% - var(--inset) + 4px); border-radius:6px }
+.shortcuts[data-position=tomorrow]::before { transform:translateX(calc(100% - 4px)) }
 @media (prefers-reduced-motion:no-preference) {
   .shortcuts::before { transition:opacity 120ms ease-out }
   #dates::before, .shortcuts.slide-selection::before { transition:transform 220ms ease-out, opacity 120ms }
   #dates { scroll-behavior:smooth }
 }
-.rail > button { position:absolute; top:0; right:0; padding:0; background:transparent }
-/* The fade belongs to the date row; keep the sticky month label clear. */
-.rail > button img { clip-path:inset(30px 0 0) }
-.rail #prev { left:0; right:auto; transform:scaleX(-1) }
-.shortcuts { position:relative; --inset:48px; display:flex; justify-content:center; padding:16px var(--inset) 22px; height:64px }
-.shortcuts button { position:relative; appearance:none; flex:1; color:inherit; background:transparent; border:2px solid transparent; border-radius:5px; font-size:12px }
-.shortcuts button:disabled { opacity:1; color:var(--muted); -webkit-text-fill-color:currentColor; cursor:default }
+.rail > button { position:absolute; z-index:2; top:0; right:0; padding:0; background:transparent; touch-action:manipulation }
+.rail #prev { left:0; right:auto }
+.shortcuts { position:relative; --inset:min(48px,calc(50% - 122px)); display:flex; justify-content:center; padding:9px var(--inset); height:48px; margin-top:8px }
+.shortcuts button { position:relative; appearance:none; flex:1; color:inherit; background:transparent; border:2px solid transparent; border-radius:4px; font-size:12px; line-height:14px }
+.shortcuts button:disabled { opacity:1; color:var(--calendar-muted); -webkit-text-fill-color:currentColor; cursor:default }
 .shortcuts small { position:absolute; top:22px; left:0; width:100%; white-space:nowrap; font-size:8px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75 }
 @media (min-width:480px) {
   :is(#events,.placeholder-events) { --gap:24px }
@@ -173,14 +188,9 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
 @media (min-width:1200px) {
   :is(#events,.placeholder-events) { --day-gap:64px; grid-template-columns:repeat(3,minmax(0,1fr)); row-gap:var(--day-gap); padding-top:40px }
   body:has(> nav .calendar) { --calendar-height:103px }
-  nav:has(> .calendar) { box-shadow:0 0 20px rgb(0 0 0 / 18%) }
   .calendar { max-width:1200px; display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:center; gap:40px; padding:24px 40px }
-  .rail { height:55px; overflow:hidden }
   #dates { --pad:2px }
-  .calendar-month { padding-top:1px }
-  #dates::before { top:17px }
-  .rail > button { top:calc(50% - 40px) }
-  .shortcuts { --inset:0px; padding:0; height:30px }
+  .shortcuts { --inset:0px; padding:0; height:30px; margin-top:0 }
   .shortcuts::before { inset-block:0; border-radius:4px }
 }
 body:has(#booking[open]) { overflow:hidden }

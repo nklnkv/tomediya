@@ -54,6 +54,46 @@ async function request(origin,path,body){
 async function json(origin,path,body){return (await request(origin,path,body)).json();}
 async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
 
+async function checkCalendarMask(browser,site){
+  const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
+  try{
+    const events=Array.from({length:18},(_,i)=>({
+      id:'101-'+(i+1),title:name,start:new Date(Date.UTC(2099,0,i+1,13)).toISOString(),url:'/'
+    }));
+    await page.route('**/api/events',route=>route.fulfill({json:{events}}));
+    await page.goto(site);
+    const dates=page.locator('#dates');
+    await dates.locator('.date').first().waitFor();
+    await page.locator('.rail img').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
+    // Isolate the actual mask from the dates, selection and artwork underneath.
+    await page.addStyleTag({content:`
+      .rail { background:black }
+      #dates { background:white }
+      .calendar-month, #dates::before, .rail > button { opacity:0 !important }
+    `});
+    async function checkEdges(left,right){
+      await page.locator('#prev').waitFor({state:left?'visible':'hidden'});
+      await page.locator('#next').waitFor({state:right?'visible':'hidden'});
+      const {data,info}=await sharp(await dates.screenshot()).greyscale().raw().toBuffer({resolveWithObject:true});
+      const pixel=(x,y)=>data[y*info.width+x];
+      for(const [x,fade] of [[10,left],[info.width-10,right]]){
+        assert.equal(pixel(x,5),255,'The month must remain unmasked');
+        assert.equal(pixel(x,35),fade?0:255,'Only scrollable edges should fade');
+      }
+      assert.equal(pixel(50,35),255);
+    }
+    await checkEdges(false,true);
+    await page.locator('#next').tap();
+    await checkEdges(true,true);
+    await dates.evaluate(el=>el.scrollLeft=el.scrollWidth);
+    await checkEdges(true,false);
+    await page.locator('#prev').tap();
+    await checkEdges(true,true);
+    await page.setViewportSize({width:820,height:667});
+    await checkEdges(false,false);
+  }finally{await page.close();}
+}
+
 test('panel writes → preview, export and public website read the same data across working directories', {timeout:120_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),'tomediya-dependencies-'));
   const data=join(root,'shared'),panelCwd=join(root,'panel'),siteCwd=join(root,'site');
@@ -207,6 +247,7 @@ test('panel writes → preview, export and public website read the same data acr
     const browser=await launchRenderer();
     let archive,flowArchive;
     try{
+      await checkCalendarMask(browser,site);
       const secondRecord=await json(panel,'/api/schedule-record?id=3');
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
       const initialOrder=await json(panel,'/api/important-order');
