@@ -1,3 +1,4 @@
+import {pageScroller} from '/page-scroll.js';
 import * as booking from '/booking.js';
 import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
@@ -23,9 +24,6 @@ const header = document.querySelector('header'), calendarBar = document.querySel
 const storyRail = get('important-events');
 const content = document.querySelector('.page-content');
 const touchLayout = matchMedia('(pointer:coarse)');
-function pageScroller() {
-  return touchLayout.matches ? content : document.scrollingElement;
-}
 let visibilityFrame = 0;
 let manualScroll = false;
 let centeredRow;
@@ -147,7 +145,7 @@ for (const type of ['wheel','touchstart','pointerdown','keydown']) {
   window.addEventListener(type,cancelDayScroll,{passive:true});
 }
 function dayScrollLine(section) {
-  const top = touchLayout.matches ? content.getBoundingClientRect().top : 0;
+  const top = pageScroller() === content ? content.getBoundingClientRect().top : 0;
   return top + parseFloat(getComputedStyle(section).scrollMarginTop);
 }
 function scrollToDay(section) {

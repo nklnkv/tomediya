@@ -1,3 +1,4 @@
+import '/page-scroll.js';
 import {eventPhotos} from '/event-photos.js';
 import * as booking from '/booking.js';
 ﻿const id=location.pathname.split('/')[2];
