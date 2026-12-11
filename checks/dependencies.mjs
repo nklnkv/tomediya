@@ -95,7 +95,7 @@ test('panel writes → preview, export and public website read the same data acr
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
       assert.equal(req.headers.authorization,'Bearer fixture');
-      assert.equal(form.get('model'),'gpt-image-2');
+      assert.equal(form.get('model'),'gpt-image-2.5-sunburst');
       assert.equal(form.get('response_format'),'b64_json');
       const prompt=form.get('prompt');
       const source=Buffer.from(await form.get('image[]').arrayBuffer());

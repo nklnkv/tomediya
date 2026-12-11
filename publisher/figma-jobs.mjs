@@ -74,7 +74,7 @@ export async function editPortrait(source,onStart=()=>{},template,groupPhoto=fal
       '\nSOLO PORTRAIT: The supplied square is the final composition. Match the top of the hair, eye line, chin and shoulders to their exact positions and scale in the source. Keep the same headroom and the same crop at the bottom. Apply film lighting and build the club background within this fixed frame. Do not zoom out, extend the body or change camera distance.'
     : groupPhoto ? style+'\nKeep all four selected comedians together in the same square photo. Preserve their left-to-right order, overlap and head positions from the supplied composition. Keep all four faces recognizable.' : style;
   const form=new FormData();
-  for(const [k,v] of Object.entries({model:'gpt-image-2',n:'1',quality:'medium',response_format:'b64_json',output_format:'png',size:'2048x2048',prompt}))form.set(k,v);
+  for(const [k,v] of Object.entries({model:'gpt-image-2.5-sunburst',n:'1',quality:'medium',response_format:'b64_json',output_format:'png',size:'2048x2048',prompt}))form.set(k,v);
   form.append('image[]',new Blob([source],{type:'image/png'}),'frame.png');
   await onStart();
   const response=await provodFetch('/v1/images/edits',{method:'POST',headers:{Authorization:authorization},body:form,signal:AbortSignal.timeout(420000)});
