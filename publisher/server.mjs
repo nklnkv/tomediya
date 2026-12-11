@@ -14,6 +14,7 @@ import {posterFile,renderVariant} from './render-posters.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
 import {importantOrder,saveImportantOrder,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
+import {posterThumbnail} from './poster-thumbnail.mjs';
 import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {usesFourPortraits} from '../sheet-values.mjs';
@@ -72,7 +73,7 @@ io.findCreated=async externalId=>{
     result.data.some(e=>!e.id||e.external_id!==externalId))throw Error('Qtickets не подтвердил идентификатор отправки.');
   return result.data[0];
 };
-http.createServer(async(req,res)=>{
+const server=http.createServer(async(req,res)=>{
   const origin=req.headers.host===new URL(panelOrigin).host?panelOrigin:'http://'+req.headers.host;
   const path=(req.url||'/').split('?')[0];
   function json(status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
@@ -123,6 +124,12 @@ http.createServer(async(req,res)=>{
     function sendPosterHtml(html){
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
       res.end(html);
+    }
+    if(req.method==='GET'&&path==='/api/poster-thumbnail'){
+      const input=Object.fromEntries(new URL(req.url,origin).searchParams);
+      const {etag,bytes}=await posterThumbnail(input,req.headers['if-none-match']);
+      res.writeHead(bytes?200:304,{'Content-Type':'image/webp','Cache-Control':'private, no-cache',ETag:etag});
+      return res.end(bytes);
     }
     if(req.method==='GET'&&path==='/api/live-poster'){
       const input=Object.fromEntries(new URL(req.url,origin).searchParams);
@@ -328,3 +335,5 @@ http.createServer(async(req,res)=>{
   setInterval(recoverPosters,60000).unref();
 });
 
+// Playwright handles SIGTERM while Chromium is warm, but leaves HTTP listening.
+process.once('SIGTERM',()=>server.close());

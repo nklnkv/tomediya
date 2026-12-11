@@ -8,7 +8,7 @@ import {Choice} from './Choice';
 import {api} from './api';
 
 type Application={key:string;label:string;size:[number,number]};
-export type Template={key:string;applications:Application[];photoFormats?:string[];groupPhoto?:boolean;portraitSlots?:number;siteLayout?:string;webFormats?:string[]};
+export type Template={key:string;id?:string;applications:Application[];photoFormats?:string[];groupPhoto?:boolean;portraitSlots?:number;siteLayout?:string;webFormats?:string[]};
 const formatSizes={qtickets:[640,379],post:[1080,1350],story:[1080,1920]};
 function downloadExample(format:keyof typeof formatSizes){
   const [w,h]=formatSizes[format];

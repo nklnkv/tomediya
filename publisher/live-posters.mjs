@@ -16,30 +16,36 @@ export async function templateFourPhoto(template,html){
   return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
 }
 
-export async function livePoster(input,exportPng=false){
+async function currentRow(input){
   const {rows}=await loadSheet();
   const row=rows.find(r=>r.row===Number(input.row));
   if(!row)throw Error('Сеанс отсутствует в расписании.');
-  return posterForRow(sessionPosterRow(row,rows),input,exportPng);
+  return sessionPosterRow(row,rows);
 }
-export async function posterForRow(row,input,exportPng,renderer){
+async function posterMarkup(row,input,exportPng){
   if(exportPng)checkLineup(row);
   const template=input.template||row.template;
   const {html,size,participants}=await posterDocument(row,template,input.format);
-  let page=html;
-  if(html.includes('{{PHOTO}}')){
-    const session={...row,groupPhoto:usesGroupPhoto(html)};
-    const photo=usesFourPortraits(html) && participants.length!==4 ? null : exportPng?await existingPhoto(participants,session):await previewPhotoFile(participants,session);
-    if(photo){
-      const src=exportPng?'data:image/png;base64,'+photo.toString('base64'):'/preview-photo/'+photo+'?v='+encodeURIComponent(input.v||'');
-      page=html.replaceAll('{{PHOTO}}',src);
-    }else{
-      if(exportPng)throw Error('Для этой афиши требуется фото. Нажмите «Обновить фото» в карточке сеанса.');
-      page=html.replaceAll('{{PHOTO}}','data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')
-        +'<aside style="position:fixed;bottom:2%;left:2%;background:#181819;color:white;padding:.5em;font:16px sans-serif">Фото ещё не подготовлено</aside>';
-    }
-  }
-  if(!exportPng)return page;
+  if(!html.includes('{{PHOTO}}'))return {html,size};
+  const session={...row,groupPhoto:usesGroupPhoto(html)};
+  const resolvePhoto=exportPng?existingPhoto:previewPhotoFile;
+  const photo=usesFourPortraits(html)&&participants.length!==4?null:await resolvePhoto(participants,session);
+  if(photo)return {html,size,photo};
+  if(exportPng)throw Error('Для этой афиши требуется фото. Нажмите «Обновить фото» в карточке сеанса.');
+  const placeholder=html.replaceAll('{{PHOTO}}','data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')
+    +'<aside style="position:fixed;bottom:2%;left:2%;background:#181819;color:white;padding:.5em;font:16px sans-serif">Фото ещё не подготовлено</aside>';
+  return {html:placeholder,size};
+}
+export async function previewMarkup(input){
+  return posterMarkup(await currentRow(input),input,false);
+}
+export async function livePoster(input,exportPng=false){
+  return posterForRow(await currentRow(input),input,exportPng);
+}
+export async function posterForRow(row,input,exportPng,renderer){
+  const {html,size,photo}=await posterMarkup(row,input,exportPng);
+  if(!exportPng)return photo?html.replaceAll('{{PHOTO}}','/preview-photo/'+photo+'?v='+encodeURIComponent(input.v||'')):html;
+  const page=photo?html.replaceAll('{{PHOTO}}','data:image/png;base64,'+photo.toString('base64')):html;
   const browser=renderer??await launchRenderer();
   try{return await capture(browser,page,size,(posterPixels[input.format]||size)[0]/size[0]);}finally{if(!renderer)await browser.close();}
 }

@@ -211,16 +211,20 @@ function App(){
     const ticketPoster=scope!=='session';
     const solo=['сольный концерт','сольный стендап','съёмка сольника'].includes(normalize(template));
     const sessionKey=JSON.stringify([g.key,r.date,solo?'':r.time]);
-    const related=queue.filter(j=>(j.separateKey||normalize(j.name))===g.key&&((j.date===r.date&&(solo||j.time===r.time))||(!solo&&scope==='qtickets'&&j.scope===scope)));
+    const eventJobs=queue.filter(j=>(j.separateKey||normalize(j.name))===g.key);
+    const related=eventJobs.filter(j=>(j.date===r.date&&(solo||j.time===r.time))||(!solo&&scope==='qtickets'&&j.scope===scope));
     const job=related.filter(j=>j.scope===scope).sort((a,b)=>b.created-a.created)[0];
     const preparing=Boolean(posterJobs[sessionKey])||related.some(j=>!['done','uncertain','failed'].includes(j.phase));
-    const photoVersion=related.filter(j=>j.phase==='done').map(j=>j.id).join('-');
     const sessionPhoto=normalize(g.title)==='лучший стендап';
+    // Sessions without a lineup can inherit an earlier show's photo.
+    const inherited=(sessionPhoto||normalize(template)==='лучший стендап')&&!r.participants?.length;
+    const finished=(inherited?eventJobs:related).filter(j=>j.phase==='done'&&j.needsPhoto);
+    const photoVersion=finished.length+'-'+Math.max(0,...finished.map(j=>j.created));
     const selectedTemplate=templates.find(t=>t.key===template);
     const slots=selectedTemplate?.portraitSlots;
     const missingSlots=Boolean(slots && r.participants?.length!==slots);
-    const usesPhoto=(!sessionPhoto||!ticketPoster)&&templates.find(t=>t.key===template)?.photoFormats?.some(f=>sessionPhoto?f!=='site':ticketPoster?f==='qtickets':f!=='site'&&f!=='qtickets');
-    const apps=templates.find(t=>t.key===template)?.applications?.filter(a=>ticketPoster?a.key==='qtickets':uniqueCovers||a.key!=='qtickets')||[];
+    const usesPhoto=(!sessionPhoto||!ticketPoster)&&selectedTemplate?.photoFormats?.some(f=>sessionPhoto?f!=='site':ticketPoster?f==='qtickets':f!=='site'&&f!=='qtickets');
+    const apps=selectedTemplate?.applications?.filter(a=>ticketPoster?a.key==='qtickets':uniqueCovers||a.key!=='qtickets')||[];
     async function refreshPhoto(){
       const uncertain=related.filter(j=>j.phase==='uncertain').map(j=>j.id);
       if(uncertain.length&&!window.confirm('Предыдущий запрос мог быть оплачен. Начать новую сборку с возможным повторным списанием?'))return;
@@ -237,7 +241,7 @@ function App(){
       {usesPhoto&&missingSlots&&<Text variant="caption-2">Выберите четырёх комиков в составе сеанса, затем обновите фото.</Text>}
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
-        <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={g.editRevision+photoVersion}/>
+        <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={[g.editRevision,selectedTemplate?.id,photoVersion].join('-')}/>
         {usesPhoto&&<Tooltip content={selectedTemplate?.groupPhoto?"Обновить общее фото четырёх комиков · 1 запрос к provod.ai":slots===4?"Обновить 4 портрета · 4 запроса к provod.ai":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}

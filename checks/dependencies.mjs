@@ -142,11 +142,16 @@ test('panel writes → preview, export and public website read the same data acr
     await json(panel,'/api/comedians',{name,bytes:portrait.toString('base64')});
     assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
+    const thumbnail='/api/poster-thumbnail?row=2&format=post';
+    const original=await bytes(panel,thumbnail);
     const record=await json(panel,'/api/schedule-record?id=2');
     await json(panel,'/api/schedule-save',{mode:'event',id:2,revision:record.revision,changes:{important:'1',caption:'Новая подпись'}});
     const publicCard=async()=>{const {events}=await json(site,'/api/events');assert.equal(events.length,2);return events.find(e=>e.id==='101-202');};
     const before=await publicCard();
     assert.deepEqual([before.important,before.template,before.caption],[true,solo,'Новая подпись']);
+    const placeholder=await bytes(panel,thumbnail);
+    assert.notDeepEqual(placeholder,original);
+    assert.equal(edits,0);
     const photoInput={...input,scope:'session',refreshPhoto:true,photoOnly:true,background:true};
     const job=await json(panel,'/api/render-posters',photoInput);
     const soloPhase=async()=>(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase;
@@ -163,6 +168,26 @@ test('panel writes → preview, export and public website read the same data acr
     const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
     assert.ok(image,'The rendered poster must reference a processed photo');
     assert.deepEqual(await bytes(panel,image[0]),processed);
+    const [thumb,duplicate]=await Promise.all([request(panel,thumbnail),bytes(panel,thumbnail)]);
+    assert.equal(thumb.headers.get('content-type'),'image/webp');
+    assert.match(thumb.headers.get('cache-control'),/private/);
+    const etag=thumb.headers.get('etag');
+    assert.ok(etag);
+    const mini=Buffer.from(await thumb.arrayBuffer());
+    const meta=await sharp(mini).metadata();
+    assert.deepEqual([meta.format,meta.width,meta.height],['webp',256,320]);
+    assert.deepEqual(mini,duplicate);
+    assert.notDeepEqual(mini,placeholder);
+    const revalidate=()=>fetch(panel+thumbnail,{headers:{'If-None-Match':etag}});
+    assert.equal((await revalidate()).status,304);
+    const photoFile=join(data,'outputs','poster-photos',image[0].split('/').pop());
+    await writeFile(photoFile,portrait);
+    const updated=await revalidate();
+    assert.equal(updated.status,200);
+    assert.notDeepEqual(Buffer.from(await updated.arrayBuffer()),mini);
+    await writeFile(photoFile,processed);
+    assert.deepEqual(await bytes(panel,thumbnail),mini);
+    assert.deepEqual(await bytes(panel,thumbnail+'&v=unchanged'),mini);
     const after=await publicCard();
     assert.notEqual(after.photo,before.photo);
     const published=await sharp(await bytes(site,after.photo)).raw().toBuffer({resolveWithObject:true});
@@ -188,6 +213,13 @@ test('panel writes → preview, export and public website read the same data acr
       assert.deepEqual(initialOrder.items.map(item=>item.key),['id:101','id:103']);
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
+      const tile=schedulePage.locator('.session .live-tile').first();
+      await tile.scrollIntoViewIfNeeded();
+      await tile.locator('img').evaluate(img=>img.decode());
+      assert.equal(await schedulePage.locator('.live-tile iframe').count(),0);
+      await tile.click();
+      await schedulePage.locator('.html-poster iframe[src^="/api/live-poster?"]').waitFor();
+      await schedulePage.keyboard.press('Escape');
       await schedulePage.locator('.qt-differences summary').click();
       const imported=schedulePage.waitForResponse(r=>r.url().endsWith('/api/import-event-description')&&r.request().method()==='POST');
       await schedulePage.getByRole('button',{name:'Загрузить из Qtickets',exact:true}).click();
@@ -366,6 +398,7 @@ test('panel writes → preview, export and public website read the same data acr
     const select=async(mode,changes)=>json(panel,'/api/schedule-save',{id:2,mode,
       revision:(await json(panel,'/api/schedule-record?id=2')).revision,changes});
     await select('template',{template:four});
+    assert.notDeepEqual(await bytes(panel,thumbnail),mini);
     const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true};
     await assert.rejects(json(panel,'/api/render-posters',fourInput),/четырёх/);
     for(const [i,n] of lineup.slice(1).entries()){
@@ -462,6 +495,8 @@ test('panel writes → preview, export and public website read the same data acr
     assert.deepEqual(await readdir(siteCwd),[]);
     assert.ok((await readdir(join(data,'.publisher','backups'))).some(file=>file.endsWith('.sqlite')));
     assert.equal(JSON.parse(await readFile(join(data,'.publisher','poster-jobs',job.id+'.json'))).phase,'done');
+    // Restart while the thumbnail renderer is still warm.
+    await bytes(panel,thumbnail);
     await services.shift().stop();
     const restarted=await boot('publisher/server.mjs',siteCwd);
     assert.equal((await json(restarted,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');

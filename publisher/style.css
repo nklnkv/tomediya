@@ -272,6 +272,7 @@ article { container-type: inline-size; display: grid; gap: var(--g-spacing-6); }
 }
 .live-gallery {display:flex;flex-wrap:wrap;gap:var(--g-spacing-3);max-width:100%}
 .live-tile {width:min(9rem,100%);align-self:flex-start;border:0;padding:0;cursor:pointer;background:transparent;color:inherit;text-align:start;font:inherit}
+.live-tile>img {display:block;width:100%;height:auto;background:var(--g-color-base-generic)}
 .live-tile span {display:block;margin-top:var(--g-spacing-1)}
 .html-poster {position:relative;max-width:100%;overflow:hidden;background:var(--g-color-base-generic)}
 .html-poster iframe {position:absolute;inset:0;transform-origin:top left;border:0;pointer-events:none}
