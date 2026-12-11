@@ -30,14 +30,18 @@ header {
 }
 header::after,.header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
 header::after { content:""; background:linear-gradient(to bottom,var(--bg),transparent 95%) }
-/* Overlap masked radii to approximate Figma's continuous 20px → 0px background blur. */
+/* Keep a finer blur fully opaque under each transition so sharp artwork
+   only comes through at the very bottom of the header. */
 .header-blur i {
-  -webkit-backdrop-filter:blur(var(--radius)); backdrop-filter:blur(var(--radius));
+  --fade:linear-gradient(to bottom,black var(--solid),transparent var(--end));
   -webkit-mask-image:var(--fade); mask-image:var(--fade);
+  -webkit-backdrop-filter:blur(var(--radius)); backdrop-filter:blur(var(--radius));
 }
-.header-blur i:nth-child(1) { --radius:4px; --fade:linear-gradient(to bottom,transparent 42%,black 69%,transparent 100%) }
-.header-blur i:nth-child(2) { --radius:10px; --fade:linear-gradient(to bottom,transparent 8%,black 43%,transparent 74%) }
-.header-blur i:nth-child(3) { --radius:20px; --fade:linear-gradient(to bottom,black 8%,transparent 48%) }
+.header-blur i:nth-child(1) { --radius:2px; --solid:91%; --end:100% }
+.header-blur i:nth-child(2) { --radius:4px; --solid:78%; --end:91% }
+.header-blur i:nth-child(3) { --radius:8px; --solid:59%; --end:78% }
+.header-blur i:nth-child(4) { --radius:13px; --solid:36%; --end:59% }
+.header-blur i:nth-child(5) { --radius:20px; --solid:8%; --end:36% }
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
 #important-section { padding-top:40px }
