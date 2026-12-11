@@ -17,7 +17,7 @@ html { background:var(--bg) }
 [hidden] { display:none !important }
 body { margin:0; padding-top:var(--header-height); background:var(--bg); color:var(--text); font:500 14px/1.35 var(--font) }
 .page-content { display:flow-root; min-height:calc(100vh - var(--header-height)); background:var(--bg) }
-body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,111px) + env(safe-area-inset-bottom)) }
+body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,127px) + env(safe-area-inset-bottom)) }
 button,input,select { font:inherit }
 button,summary { cursor:pointer }
 button { border:0 }
@@ -108,14 +108,6 @@ nav {
   @media not (prefers-reduced-transparency:reduce) {
     nav { background:transparent }
     .calendar-blur { display:block; --direction:to top }
-    /* Mirror the header ramp over the dates. Keep the shortcuts and safe area fully blurred. */
-    .calendar-blur i:not(:first-child,:last-child) { height:56px }
-    /* Keep month names readable even over a bright poster with reduced motion. */
-    .calendar-blur i:first-child {
-      top:-8px; background:rgb(24 24 25 / 58%);
-      --fade:linear-gradient(to bottom,transparent,black 10px);
-    }
-    .calendar-blur i:last-child { --fade:linear-gradient(to bottom,transparent 36px,black 52px) }
   }
 }
 /* Keep scrolled artwork inside the visible panel in mobile webviews that
@@ -128,7 +120,7 @@ nav {
   .event-list-item { scroll-margin-top:calc(var(--header-bar) + var(--day-gap,40px)) }
   body:has(#booking[open]) .page-content { overflow-y:hidden }
 }
-.calendar { position:relative; max-width:640px; margin:auto }
+.calendar { position:relative; max-width:640px; margin:auto; padding-block:8px }
 .rail { position:relative; height:55px }
 /* Fade just the 40px date band. The sticky month and arrows stay outside the fade. */
 .rail:has(> #prev:not([hidden])) { --left-clear:min(7%,28px); --left-solid:min(12%,48px) }
