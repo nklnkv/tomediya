@@ -28,8 +28,7 @@ header {
   border-top:var(--safe-top) solid var(--bg); display:grid; place-items:center;
   pointer-events:none; -webkit-tap-highlight-color:transparent;
 }
-header::after,.header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
-header::after { content:""; background:linear-gradient(to bottom,var(--bg),transparent 95%) }
+.header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
 /* Keep a finer blur fully opaque under each transition so sharp artwork
    only comes through at the very bottom of the header. */
 .header-blur i {
