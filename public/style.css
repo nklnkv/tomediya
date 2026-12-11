@@ -25,22 +25,25 @@ button { border:0 }
 .sr-only { position:absolute; width:1px; height:1px; margin:-1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap }
 header {
   position:fixed; inset:0 0 auto; z-index:3; height:var(--header-height);
-  border-top:var(--safe-top) solid var(--bg); display:grid; place-items:center;
+  padding-top:var(--safe-top); display:grid; place-items:center;
   pointer-events:none; -webkit-tap-highlight-color:transparent;
 }
 .header-blur,.header-blur i { position:absolute; inset:0; pointer-events:none }
 /* Keep a finer blur fully opaque under each transition so sharp artwork
    only comes through at the very bottom of the header. */
 .header-blur i {
-  --fade:linear-gradient(to bottom,black var(--solid),transparent var(--end));
+  /* The status area keeps the strongest blur. The fade starts in the logo bar. */
+  --fade:linear-gradient(to bottom,
+    black calc(var(--safe-top) + var(--header-bar) * var(--solid)),
+    transparent calc(var(--safe-top) + var(--header-bar) * var(--end)));
   -webkit-mask-image:var(--fade); mask-image:var(--fade);
   -webkit-backdrop-filter:blur(var(--radius)); backdrop-filter:blur(var(--radius));
 }
-.header-blur i:nth-child(1) { --radius:2px; --solid:91%; --end:100% }
-.header-blur i:nth-child(2) { --radius:4px; --solid:78%; --end:91% }
-.header-blur i:nth-child(3) { --radius:8px; --solid:59%; --end:78% }
-.header-blur i:nth-child(4) { --radius:13px; --solid:36%; --end:59% }
-.header-blur i:nth-child(5) { --radius:20px; --solid:8%; --end:36% }
+.header-blur i:nth-child(1) { --radius:2px; --solid:0.91; --end:1.0 }
+.header-blur i:nth-child(2) { --radius:4px; --solid:0.78; --end:0.91 }
+.header-blur i:nth-child(3) { --radius:8px; --solid:0.59; --end:0.78 }
+.header-blur i:nth-child(4) { --radius:13px; --solid:0.36; --end:0.59 }
+.header-blur i:nth-child(5) { --radius:20px; --solid:0.08; --end:0.36 }
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
 #important-section { padding-top:40px }
@@ -111,11 +114,10 @@ nav:has(> .calendar) { box-shadow:0 0 60px rgb(24 24 25 / 30%) }
    sample the page behind their translucent browser controls. */
 @media (pointer:coarse) {
   html { overflow:hidden; overscroll-behavior-y:none }
-  body { position:fixed; inset:0; display:flex; flex-direction:column; padding-top:var(--safe-top); overflow:hidden }
+  body { position:fixed; inset:0; display:flex; flex-direction:column; padding-top:0; overflow:hidden }
   body > nav { position:relative; flex:none }
   nav:has(> .calendar)::after { content:none }
-  .page-content { flex:1; min-height:0; padding-top:var(--header-bar); overflow-y:auto; overscroll-behavior-y:contain }
-  .event-list-item { scroll-margin-top:calc(var(--header-bar) + var(--day-gap,40px)) }
+  .page-content { flex:1; min-height:0; padding-top:var(--header-height); overflow-y:auto; overscroll-behavior-y:contain }
   body:has(> nav) .page-content { padding-bottom:0 }
   body:has(#booking[open]) .page-content { overflow-y:hidden }
 }
