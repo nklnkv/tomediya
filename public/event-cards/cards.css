@@ -143,14 +143,15 @@ article.event-card { border-radius:8px }
 .story-link { flex:0 0 140px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; scroll-snap-align:start; color:var(--text); text-decoration:none }
 .story-face { width:100%; display:flex; flex-direction:column; align-items:center; gap:4px }
 .story-date { font-size:8px; line-height:12px; font-variation-settings:"wdth" 200; font-weight:900; text-transform:uppercase; text-box:trim-both cap alphabetic }
-.story-icon { position:relative; width:140px; height:140px }
-.story-rim { position:absolute; inset:0; background:conic-gradient(from var(--story-gradient-angle,-34deg),#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
-.story-outline,.story-art { position:absolute; inset:0 }
-.story-outline { width:100%; height:100%; pointer-events:none }
+.story-icon { position:relative; width:140px; height:140px; overflow:clip }
+/* Only the gradient rotates inside the outer contour. */
+.story-rim::before { content:""; position:absolute; inset:-22%; background:conic-gradient(from -34deg,#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
+.story-outline,.story-art,.story-rim { position:absolute; inset:0 }
+.story-outline { background:var(--bg); pointer-events:none }
 .story-rim { pointer-events:none }
 .story-art { background:var(--story-color,var(--story-fallback)) }
 .story-flow-canvas { position:absolute; inset:0; margin:auto }
-.story-art > img { position:absolute; inset:8px; width:124px; height:124px; object-fit:cover }
+.story-art > img { position:absolute; inset:14px; width:112px; height:112px; object-fit:cover }
 .story-art > .story-illustration { inset:var(--story-top,0) 0 auto; bottom:var(--story-bottom,0); margin:auto; width:var(--story-size); height:auto; max-width:none }
 .story-art[data-layout=mic] { --story-bottom:auto }
 .story-art[data-layout=new] { --story-color:#27e9d2; --story-size:94px }
@@ -171,7 +172,7 @@ article.event-card { border-radius:8px }
 .catalog-artwork {position:absolute;inset:0;width:100%;height:100%;border:0;pointer-events:none}
 .imported-site-card::before,.imported-site-card>.event-photo {display:none}
 .event-card.imported-site-card,
-.story-art:has(> .catalog-artwork) { background:transparent }
+.story-art:has(> .catalog-artwork, > .story-flow-canvas, > img:not(.story-illustration)) { background:transparent }
 .story-art:has(> .catalog-artwork)::before { display:none }
 
 .site-flow .event-buy:focus-visible { outline:3px solid currentColor !important; outline-offset:2px }

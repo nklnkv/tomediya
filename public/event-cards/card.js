@@ -225,10 +225,10 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   return card;
 }
 
-export function cornerOffsets(maxRadius) {
-  return Array.from({length:4}, () => {
-    const angle = Math.random() * 2 * Math.PI, radius = Math.sqrt(Math.random()) * maxRadius;
-    return [radius * Math.cos(angle), radius * Math.sin(angle)];
+export function inwardCornerOffsets(maxOffset) {
+  return Array.from({length:4}, (_,i) => {
+    const angle = Math.random() * Math.PI / 2, distance = Math.sqrt(Math.random()) * maxOffset;
+    return [(i===0||i===3?1:-1) * distance * Math.cos(angle), (i<2?1:-1) * distance * Math.sin(angle)];
   });
 }
 export function roundedShape(offsets,inset,radius,width,height) {
@@ -255,47 +255,60 @@ export function roundedShape(offsets,inset,radius,width,height) {
 function mountStoryFlow(root, art) {
   const width = parseFloat(root?.style.width);
   const height = parseFloat(root?.style.height);
-  if (!(width > 0 && height > 0) || !root.querySelector(':scope > [data-flow-role]')) return false;
+  if (!(width > 0 && height > 0)) return false;
   const scale = 140 / Math.max(width, height);
   const canvas = element('span', 'story-flow-canvas');
   canvas.style.width = width * scale + 'px';
   canvas.style.height = height * scale + 'px';
-  renderSiteFlow(root, canvas, Object.create(null), scale + 'px');
+  if (root.querySelector(':scope > [data-flow-role]')) {
+    renderSiteFlow(root, canvas, Object.create(null), scale + 'px');
+  } else {
+    // Older exports have one self-contained SVG. Keep it isolated as an image.
+    const svg = root.querySelector(':scope > svg.export-art:only-child');
+    if (!svg) return false;
+    const image = new Image();
+    image.alt = '';
+    image.draggable = false;
+    image.style.cssText = 'display:block;width:100%;height:100%';
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+    canvas.append(image);
+  }
   art.replaceChildren(canvas);
   return true;
 }
 
-let nextStoryShape = 0;
-
-function svgNode(tag, attributes = {}) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
-  return node;
-}
+// Keep all three layers in the same 140px coordinate system. The artwork
+// stays fixed while the contours move together inside its 112px bounds.
+const rimWidth = 4, gap = 2;
+const storyInset = (140 - 112) / 2 - rimWidth - gap;
+const storyFrames = new WeakMap();
 
 function frameStory(icon, art) {
-  const id = 'story-shape-' + ++nextStoryShape;
-  const poses = Array.from({length:5},()=>roundedShape(cornerOffsets(4),10,18,140,140));
-  poses.push(poses[0]);
-  const svg = svgNode('svg',{class:'story-outline',viewBox:'0 0 140 140','aria-hidden':'true'});
-  const defs = svgNode('defs');
-  const path = svgNode('path',{id,d:poses[0]});
-  path.append(svgNode('animate',{attributeName:'d',values:poses.join(';'),
-    dur:(14 + Math.random()*6)+'s',repeatCount:'indefinite',calcMode:'spline',
-    keyTimes:'0;0.2;0.4;0.6;0.8;1',keySplines:Array(5).fill('0.42 0 0.58 1').join(';')}));
-  const clip = svgNode('clipPath',{id:id+'-clip'});
-  clip.append(svgNode('use',{href:'#'+id}));
-  const mask = svgNode('mask',{id:id+'-rim',maskUnits:'userSpaceOnUse',x:0,y:0,width:140,height:140});
-  mask.append(svgNode('use',{href:'#'+id,fill:'none',stroke:'white','stroke-width':4}));
-  defs.append(path,clip,mask);
-  svg.append(defs,svgNode('use',{href:'#'+id,fill:'none',stroke:'var(--bg)','stroke-width':8}));
   const rim = element('span','story-rim');
-  rim.style.mask = 'url(#'+id+'-rim)';
-  icon.style.clipPath = 'url(#'+id+'-clip)';
-  icon.append(art,svg,rim);
+  const outline = element('span','story-outline');
+  icon.append(rim,outline,art);
+  const poses = Array.from({length:5},()=>inwardCornerOffsets(6));
+  storyFrames.set(icon,{rim,outline,art,poses});
+  setStoryTime(icon,0);
 }
 
-
+export function setStoryTime(icon,ms) {
+  const frame = storyFrames.get(icon);
+  if (!frame || frame.time===ms) return;
+  frame.time=ms;
+  const {poses,rim,outline,art}=frame;
+  const phase=ms/3200;
+  const step=Math.floor(phase), t=phase-step;
+  const eased=t*t*(3-2*t);
+  const from=poses[step%poses.length], to=poses[(step+1)%poses.length];
+  const offsets=from.map(([x,y],i)=>[x+(to[i][0]-x)*eased,y+(to[i][1]-y)*eased]);
+  // One scroll sample drives the outer edge, the dark gap and the photo.
+  // Avoid SVG <use> masks that can retain different animation frames in Safari.
+  const contour=depth=>'path("'+roundedShape(offsets,storyInset+depth,22-depth,140,140)+'")';
+  rim.style.clipPath=contour(0);
+  outline.style.clipPath=contour(rimWidth);
+  art.style.clipPath=contour(rimWidth+gap);
+}
 
 export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1}) {
   const art = element('span','story-art');
@@ -341,7 +354,6 @@ export function importantCard(options) {
   const date = element('time','story-date',dateLabel);
   date.dateTime = dateKey;
   const icon = element('span','story-icon');
-  icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
   const face = element('span','story-face');
   frameStory(icon,importantArtwork(options));
   face.append(date,icon,element('span','story-title',title));

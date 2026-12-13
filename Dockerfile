@@ -5,6 +5,7 @@ RUN npm ci --no-audit --no-fund
 COPY server.mjs lib.mjs qtickets.mjs site-card-library.mjs web-template.mjs sheet-values.mjs card-data-paths.mjs ./
 COPY publisher/model.mjs publisher/schedule-db.mjs publisher/qtickets-cities.json publisher/qtickets-form.json ./publisher/
 COPY public ./public
+COPY assets/event-banners.json ./assets/
 COPY assets/poster-templates/MartianGrotesk.ttf ./assets/poster-templates/MartianGrotesk.ttf
 
 FROM common AS publisher

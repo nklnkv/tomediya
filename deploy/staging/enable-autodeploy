@@ -5,10 +5,33 @@ here=$(cd "$(dirname "$0")" && pwd)
 sha=${1:?Укажите SHA загруженного архива}
 [[ $sha =~ ^[0-9a-f]{40}$ ]]
 command -v systemctl >/dev/null
-test -x /usr/local/sbin/tomediya-staging-release
-test -s /etc/tomediya-staging/release.conf
-# Apply and verify Qtickets once, including when its previous setup was interrupted.
-bash "$here/connect-qtickets" "$sha"
+config=/etc/tomediya-staging
+test -s "$config/release.conf"
+source "$config/release.conf"
+if [[ ${2:-} == --restore ]]; then
+  # Recover the host tools only. The running project already has its integrations.
+  override=${3:?Укажите дополнительный Compose-файл действующего стенда}
+  [[ $override == /* && -s $override ]] || { echo "Нет файла $override" >&2; exit 1; }
+  files=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' tomediya-staging-publisher-1)
+  [[ $files == "$config/compose.yaml,$override" ]] || {
+    echo "Проверьте файлы Compose действующего стенда: $files" >&2
+    exit 1
+  }
+  if [[ -z ${STAGING_COMPOSE_OVERRIDE:-} ]]; then
+    printf '\nSTAGING_COMPOSE_OVERRIDE=%q\n' "$override" >> "$config/release.conf"
+  elif [[ $STAGING_COMPOSE_OVERRIDE != "$override" ]]; then
+    echo 'В release.conf уже указан другой дополнительный Compose-файл.' >&2
+    exit 1
+  fi
+  install -m 0755 "$here/release" /usr/local/sbin/tomediya-staging-release
+  /usr/local/sbin/tomediya-staging-release staging-vps "$sha"
+elif [[ $# == 1 && -z ${STAGING_COMPOSE_OVERRIDE:-} ]]; then
+  test -x /usr/local/sbin/tomediya-staging-release
+  bash "$here/connect-qtickets" "$sha"
+else
+  echo 'Ожидается SHA [--restore /путь/к/compose.override.yaml]' >&2
+  exit 1
+fi
 install -m 0755 "$here/follow-branch" /usr/local/sbin/tomediya-staging-follow
 install -m 0644 "$here"/tomediya-staging-follow.{service,timer} /etc/systemd/system/
 systemctl daemon-reload

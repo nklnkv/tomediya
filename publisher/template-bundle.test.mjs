@@ -14,3 +14,11 @@ test('импорт сопоставляет по назначению и раз�
   assert.throws(()=>planBundle([...files,variant('d',[1080,1350],'post')],extras));
   assert.throws(()=>planBundle([variant('d',[1080,1350],'story')],extras));
 });
+
+test('баннер без заголовка распознаётся по размеру и проверяется при явном назначении',()=>{
+  const size=[344,115];
+  const banner={file:'banner.html',label:'Баннер',size,canvas:size,html:'<main></main>'};
+  assert.equal(planBundle([banner],[])[0].key,'banner');
+  assert.throws(()=>planBundle([{...banner,format:'banner',canvas:[375,210]}],[]),/344 × 115/);
+  assert.throws(()=>planBundle([{...banner,format:'site'}],[]),/data-field/);
+});

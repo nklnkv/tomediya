@@ -1,4 +1,4 @@
-﻿import {eventCard, importantCard, layouts} from './card.js';
+﻿import {eventCard, importantCard, setStoryTime, layouts} from './card.js';
 
 const gallery = document.querySelector('main');
 const params = new URLSearchParams(location.search);
@@ -42,9 +42,16 @@ if (params.get('format')==='important') {
     dateKey:'2026-11-25',photoUrl:photo && '/event-cards/'+photo});
   gallery.append(card);
   const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+  const icon=card.querySelector('.story-icon');
+  let animation;
+  function tick(time){
+    setStoryTime(icon,time);
+    animation=requestAnimationFrame(tick);
+  }
   function syncMotion(){
-    const outline=card.querySelector('.story-outline');
-    if (document.hidden||reduced.matches) outline.pauseAnimations(); else outline.unpauseAnimations();
+    cancelAnimationFrame(animation);
+    if(reduced.matches) setStoryTime(icon,0);
+    else if(!document.hidden) animation=requestAnimationFrame(tick);
   }
   reduced.addEventListener('change',syncMotion);
   document.addEventListener('visibilitychange',syncMotion);

@@ -1,4 +1,17 @@
 import {parseFragment,serialize} from 'parse5';
+import banners from './assets/event-banners.json' with {type:'json'};
+
+// Defaults from Figma, section 4533:3250. A banner imported via ZIP takes precedence.
+const bannerLayouts=new Map(Object.entries(banners).map(([key,html])=>[key,{html,canvas:[344,115],size:[344,115]}]));
+export function bundledBanner(template){
+  const key=String(template||'').trim().toLowerCase().replaceAll('ё','е');
+  if(key==='шоу для женщин')return bannerLayouts.get('стендап для женщин');
+  if(key==='комедийная битва')return bannerLayouts.get('битва');
+  if(key==='съемка сольника')return bannerLayouts.get('съёмка сольника');
+  if(key.startsWith('подкаты:'))return bannerLayouts.get('подкаты');
+  return bannerLayouts.get(key);
+}
+
 const attribute=(node,name)=>node.attrs?.find(a=>a.name===name)?.value;
 function walk(node,fn){
   fn(node);
@@ -21,6 +34,10 @@ export function siteArtwork(layout) {
 
 export function bindHtml(source,values,inherited){
   const tree=parseFragment(source);
+  bindFields(tree,values,inherited);
+  return serialize(tree);
+}
+function bindFields(tree,values,inherited){
   walk(tree,n=>{
     const field=attribute(n,'data-field');
     if(!field)return;
@@ -32,13 +49,13 @@ export function bindHtml(source,values,inherited){
     const parent=tree.childNodes.find(n=>n.tagName==='main')||tree;
     parent.childNodes.push(...tree2.childNodes);
   }
-  return serialize(tree);
 }
 
 export const webPolicy="sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 export function webDocument(layout,values,photo,format){
   const [w,h]=layout.canvas;
-  const body=(values?bindHtml(layout.html,values):layout.html).replaceAll('{{PHOTO}}',photo||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=');
+  const html=values?bindHtml(layout.html,values):layout.html;
+  const body=html.replaceAll('{{PHOTO}}',photo||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=');
   if(format==='important'){
     // The story frame is 140 × 140 CSS pixels at every breakpoint. Keep positioned
     // HTML in its own document so mobile browsers scale the photo and mask together.

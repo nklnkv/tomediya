@@ -152,7 +152,21 @@ try{
       box.hidden=false;
       animateDisclaimer(box);
     }
-    void playPhotos(select('.detail-photos'));
+    const hero=select('.detail-photos');
+    if(event.webLayouts?.banner){
+      const banner=document.createElement('iframe');
+      banner.setAttribute('sandbox','');
+      banner.tabIndex=-1;
+      banner.src=event.webLayouts.banner;
+      hero.append(banner);
+      // WebKit can paint positioned HTML inside an SVG foreignObject at its
+      // original size. Scale the entire sandbox from the design canvas instead.
+      new ResizeObserver(([entry])=>{
+        banner.style.transform='scale('+entry.contentRect.width/banner.offsetWidth+')';
+      }).observe(hero);
+    }else{
+      void playPhotos(hero);
+    }
     status.hidden=true;select('#detail').hidden=false;
 
   }

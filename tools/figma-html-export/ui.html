@@ -79,11 +79,13 @@ function makeDocument(file,changePhoto){
       }
       if (node.src) el.setAttribute('src',node.photo&&changePhoto?'{{PHOTO}}':node.src);
       for (const [key,value] of Object.entries(node.css)) el.style.setProperty(key,value);
+      if (changePhoto && node.crop) Object.assign(el.style,node.crop);
       parent.append(el);
       for (const child of node.children||[]) append(el,child);
     }
     if(file.format==='site'||(!file.format && file.width===375 && file.height===210))main.dataset.siteFlow='1';
     append(main,file.flow);
+    if(file.format==='banner' && !main.textContent)style.textContent='body{margin:0}';
     return '<!doctype html>\n'+doc.documentElement.outerHTML;
   }
   const elements=new Map();

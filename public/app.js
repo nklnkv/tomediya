@@ -1,5 +1,5 @@
 import * as booking from '/booking.js';
-import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
+import {eventCard, importantCard, setStoryTime, inwardCornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
 const shortcuts = document.querySelector('.shortcuts');
@@ -21,10 +21,15 @@ let groups = new Map(), days = [], rendered = 0;
 const batch = 3;
 const header = document.querySelector('header'), calendarBar = document.querySelector('nav');
 const storyRail = get('important-events');
+const content = document.querySelector('.page-content');
+const touchLayout = matchMedia('(pointer:coarse)');
+function pageScroller() {
+  return touchLayout.matches ? content : document.scrollingElement;
+}
 let visibilityFrame = 0;
 let manualScroll = false;
 let centeredRow;
-let measuredScrollY = window.scrollY;
+let measuredScrollY = pageScroller().scrollTop;
 let lastRowTick = -Infinity;
 for (const type of ['touchmove','wheel','keydown']) {
   window.addEventListener(type, event => {
@@ -39,7 +44,7 @@ function queueVisibilityUpdate() {
   visibilityFrame = requestAnimationFrame(() => {
     visibilityFrame = 0;
     const top = header.getBoundingClientRect().bottom;
-    const bottom = calendarBar.getBoundingClientRect().top;
+    const {top:bottom, height:calendarHeight} = calendarBar.getBoundingClientRect();
     const midpoint = (top + bottom) / 2;
     const gridBounds = list.getBoundingClientRect();
     const centerX = gridBounds.left + gridBounds.width / 2;
@@ -66,16 +71,20 @@ function queueVisibilityUpdate() {
         nearestRow = item;
       }
       const nextToEnter = bounds.top === above || bounds.top === below;
-      if (!posterEdgeMotion.matches || (visible === 0 && !nextToEnter) || visible === 1) {
+      const overlap = Math.max(0, bounds.bottom - bottom);
+      if ((!posterEdgeMotion.matches && !overlap) || (visible === 0 && !nextToEnter) || visible === 1) {
         if (item.classList.contains('at-scroll-edge')) {
           item.classList.remove('at-scroll-edge');
           for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
         }
         continue;
       }
-      item.classList.add('at-scroll-edge');
       const eased = visible * visible * (3 - 2 * visible);
-      item.style.opacity = String(0.1 + 0.9 * eased);
+      // Fade as soon as the card enters the calendar. Keep the tilt on its own curve.
+      const fade = overlap ? Math.min(eased, Math.max(0, 1 - overlap / calendarHeight)) : eased;
+      item.classList.add('at-scroll-edge');
+      item.style.opacity = String(0.1 + 0.9 * fade);
+      if (!posterEdgeMotion.matches) continue;
       const tilt = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
       // Recede along the drum and keep even the nearer edge behind its front plane.
       const depth = Math.max(wheelRadius * (1 - Math.cos(tilt)), halfHeight * Math.abs(Math.sin(tilt)));
@@ -84,16 +93,15 @@ function queueVisibilityUpdate() {
       // All columns use the same vanishing point in viewport coordinates.
       item.style.setProperty('--wheel-eye', (centerX - bounds.left) + 'px ' + (midpoint - bounds.top) + 'px');
     }
-    if (manualScroll && window.scrollY !== measuredScrollY && centeredRow && nearestRow &&
+    if (manualScroll && pageScroller().scrollTop !== measuredScrollY && centeredRow && nearestRow &&
         nearestRow !== centeredRow && performance.now() - lastRowTick >= 80) {
       navigator.vibrate?.(8);
       lastRowTick = performance.now();
     }
     centeredRow = nearestRow;
-    measuredScrollY = window.scrollY;
+    measuredScrollY = pageScroller().scrollTop;
   });
 }
-window.addEventListener('scroll',queueVisibilityUpdate,{passive:true});
 window.addEventListener('resize',queueVisibilityUpdate);
 const layoutObserver = new ResizeObserver(queueVisibilityUpdate);
 for (const node of [header,calendarBar,list,storyRail]) layoutObserver.observe(node);
@@ -142,13 +150,16 @@ function cancelDayScroll() {
 for (const type of ['wheel','touchstart','pointerdown','keydown']) {
   window.addEventListener(type,cancelDayScroll,{passive:true});
 }
+function dayScrollLine(section) {
+  const top = touchLayout.matches ? content.getBoundingClientRect().top : 0;
+  return top + parseFloat(getComputedStyle(section).scrollMarginTop);
+}
 function scrollToDay(section) {
   manualScroll = false;
   cancelDayScroll();
-  const start = window.scrollY;
-  const margin = parseFloat(getComputedStyle(section).scrollMarginTop);
-  const target = Math.max(0,start + section.getBoundingClientRect().top - margin);
-  const root = document.scrollingElement;
+  const root = pageScroller();
+  const start = root.scrollTop;
+  const target = Math.max(0,start + section.getBoundingClientRect().top - dayScrollLine(section));
   while (rendered < days.length && root.scrollHeight - root.clientHeight < target) {
     appendThrough(rendered + 1);
   }
@@ -161,8 +172,8 @@ function scrollToDay(section) {
   const duration = Math.min(650,280 + Math.abs(distance) * 0.1);
   let previousFrame, elapsed = 0;
   function move(progress) {
-    window.scrollTo({top:start + distance * (1 - (1 - progress) ** 3),behavior:'instant'});
-    lastScroll = window.scrollY;
+    root.scrollTo({top:start + distance * (1 - (1 - progress) ** 3),behavior:'instant'});
+    lastScroll = pageScroller().scrollTop;
   }
   function frame(now) {
     // A slow paint of newly added cards should not skip most of the transition.
@@ -201,9 +212,7 @@ function card(event) {
     siteFlow:event.siteFlow, webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
-  posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[
-    (i===0||i===3?1:-1)*Math.abs(x), (i<2?1:-1)*Math.abs(y)
-  ]));
+  posterOffsets.set(article,inwardCornerOffsets(8));
   posterSizes.observe(article);
   const face = el('div','event-face');
   face.append(eventDateHeading(start),article);
@@ -226,18 +235,23 @@ const posterSizes = new ResizeObserver(entries=>{
 function renderImportantEvents(upcoming) {
   const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
   const ordered=upcoming.filter(event=>event.important).sort((a,b)=>(a.importantRank??Infinity)-(b.importantRank??Infinity));
+  let featuredDay;
   for (const event of ordered) {
     const id = event.id.split('-')[0];
     if (seen.has(id)) continue;
     seen.add(id);
-    const start = new Date(event.start);
+    const start = new Date(event.start), dateKey = dayKey.format(start);
+    featuredDay ??= dateKey;
     const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),
-      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,importantFlow:event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
+      dateKey,webLayout:event.webLayouts?.important,
+      // A scaled iframe rounds its contents separately from the animated rim.
+      importantFlow:seen.size===1 || event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     fragment.append(link);
   }
   rail.replaceChildren(fragment);
   get('important-section').hidden = !seen.size;
   updateStoryMotion();
+  return featuredDay;
 }
 const reducedStoryMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function updateStoryMotion() {
@@ -245,11 +259,9 @@ function updateStoryMotion() {
   const maxAngle = Math.PI / 10;
   const scrollTime = reducedStoryMotion.matches ? 0 : Math.abs(storyRail.scrollLeft) * 20;
   for (const item of storyRail.children) {
-    const outline = item.querySelector('.story-outline');
-    if (!outline.animationsPaused()) outline.pauseAnimations();
-    outline.setCurrentTime(scrollTime / 1000);
     const bounds = item.getBoundingClientRect();
     const overlap = Math.min(bounds.right,rail.right) - Math.max(bounds.left,rail.left);
+    if (overlap>0) setStoryTime(item.querySelector('.story-icon'),scrollTime);
     if (!bounds.width || overlap >= bounds.width || reducedStoryMotion.matches) {
       item.classList.remove('at-scroll-edge');
       item.style.removeProperty('opacity');
@@ -319,13 +331,13 @@ function render() {
     groups.get(key).push(event);
   }
   days = [...groups.keys()].sort();
-  renderImportantEvents(days.flatMap(key => groups.get(key)));
+  const featuredDay = renderImportantEvents(days.flatMap(key => groups.get(key)));
   selected = days[0];
   rendered = 0;
   posterSizes.disconnect();
   list.replaceChildren();
   appendThrough(batch);
-  calendar();
+  calendar(featuredDay);
   syncSelection();
   status.hidden = days.length > 0;
   status.textContent = status.hidden ? '' : 'Пока нет ближайших мероприятий.';
@@ -349,21 +361,24 @@ function appendThrough(count) {
   }
   list.classList.toggle('has-more',rendered < days.length);
 }
-let lastScroll = window.scrollY;
-window.addEventListener('scroll', () => {
+let lastScroll = pageScroller().scrollTop;
+function onPageScroll() {
+  queueVisibilityUpdate();
   if (dayScrollFrame) return;
-  const movedDown = window.scrollY > lastScroll;
-  if (window.scrollY === lastScroll) return;
-  lastScroll = window.scrollY;
-  if (movedDown && rendered < days.length && list.getBoundingClientRect().bottom <= innerHeight + 96) {
+  const root = pageScroller();
+  const movedDown = root.scrollTop > lastScroll;
+  if (root.scrollTop === lastScroll) return;
+  lastScroll = root.scrollTop;
+  const bottom = touchLayout.matches ? calendarBar.getBoundingClientRect().top : innerHeight;
+  if (movedDown && rendered < days.length && list.getBoundingClientRect().bottom <= bottom + 96) {
     appendThrough(rendered + batch);
   }
   const items = list.children;
   if (!items.length) return;
-  const atBottom = window.scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+  const atBottom = root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
   let index = items.length - 1;
   if (!atBottom) {
-    const threshold = parseFloat(getComputedStyle(items[0]).scrollMarginTop) + 1;
+    const threshold = dayScrollLine(items[0]) + 1;
     while (index > 0 && items[index].getBoundingClientRect().top > threshold) index--;
     // Dates can share a row. Keep the chosen date while that row is current.
     const rowTop = items[index].getBoundingClientRect().top;
@@ -380,7 +395,9 @@ window.addEventListener('scroll', () => {
       dates.scrollLeft += box.left - rail.left - (rail.width - box.width) / 2;
     }
   }
-}, {passive:true});
+}
+content.addEventListener('scroll',onPageScroll,{passive:true});
+window.addEventListener('scroll',onPageScroll,{passive:true});
 function updateArrows() {
   get('prev').hidden = dates.scrollLeft < 1;
   get('next').hidden = dates.scrollLeft + dates.clientWidth >= dates.scrollWidth - 1;
@@ -438,7 +455,7 @@ function bindCalendarArrow(button, direction) {
     origin = undefined;
   };
 }
-function calendar() {
+function calendar(featuredDay) {
   dates.replaceChildren();
   dates.scrollLeft = 0;
   let previousMonth, row;
@@ -453,9 +470,12 @@ function calendar() {
       previousMonth = monthKey;
     }
     button.dataset.date = key;
-    button.setAttribute('aria-label',dateLabel(key));
+    const featured = key === featuredDay;
+    if (featured) button.classList.add('featured');
+    button.setAttribute('aria-label',dateLabel(key) + (featured ? ', главное событие' : ''));
     const name = weekday.format(date);
-    button.append(el('b','',String(Number(key.slice(-2)))),el('small',[6,0].includes(date.getUTCDay())?'weekend':'',name));
+    const weekend = !featured && [6,0].includes(date.getUTCDay());
+    button.append(el('b','',String(Number(key.slice(-2)))),el('small',weekend?'weekend':'',name));
     row.append(button);
     bindDay(button,key);
   }

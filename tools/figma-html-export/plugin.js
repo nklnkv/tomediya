@@ -6561,10 +6561,10 @@
 
   // tools/figma-html-export/code.js
   var dynamicNames = ["name", "description", "date", "time"];
-  var purposes = ["qtickets", "post", "story", "site", "important"];
+  var purposes = ["qtickets", "post", "story", "site", "important", "banner"];
   function purpose(frame) {
     const values = Object.values(frame.variantProperties || {}).concat(frame.name.split("=").pop());
-    return values.map((v) => String(v).trim().toLowerCase()).find((v) => purposes.includes(v));
+    return values.map((v) => String(v).trim().toLowerCase()).find((v) => purposes.includes(v)) || (Math.round(frame.width) === 344 && Math.round(frame.height) === 115 ? "banner" : void 0);
   }
   var px = (value) => Math.round(value * 1e3) / 1e3 + "px";
   function color(paint2) {
@@ -6801,6 +6801,13 @@
         if (photo) {
           const fill = paints.find((p) => p.type === "IMAGE");
           imageCss["object-fit"] = fill.scaleMode === "FIT" ? "contain" : "cover";
+          if (purpose(frame) === "banner" && fill.scaleMode === "CROP" && fill.imageTransform) {
+            const [[w, xy, x], [yx, h, y]] = fill.imageTransform;
+            if (!xy && !yx && w > 0 && h > 0) {
+              css.overflow = "hidden";
+              layer.children[0].crop = { width: 100 / w + "%", height: 100 / h + "%", left: -100 * x / w + "%", top: -100 * y / h + "%" };
+            }
+          }
           if (n.type === "VECTOR") {
             if (((_e = n.vectorPaths) == null ? void 0 : _e.length) !== 1) throw Error("\u0414\u043B\u044F \u0441\u043C\u0435\u043D\u043D\u043E\u0433\u043E \u0444\u043E\u0442\u043E \xAB" + n.name + "\xBB \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0437\u0430\u043C\u043A\u043D\u0443\u0442\u044B\u0439 \u043A\u043E\u043D\u0442\u0443\u0440.");
             layer.mask = { path: n.vectorPaths[0].data, w: n.width, h: n.height };

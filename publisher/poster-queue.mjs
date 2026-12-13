@@ -48,7 +48,7 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
         const exists=await access(file).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e;});
         if(!exists&&!initial){
           const uncertain=job.phase==='submitted';
-          await save(job,{phase:uncertain?'uncertain':'failed',error:uncertain?'Результат OpenAI не получен. Возможно списание.':'Подготовка фото прервалась до отправки.'});
+          await save(job,{phase:uncertain?'uncertain':'failed',error:uncertain?'Результат provod.ai не получен. Возможно списание.':'Подготовка фото прервалась до отправки.'});
           return;
         }
         if(!exists&&job.streamExport&&job.photoOnly)await mkdir(join(output,'.job-'+job.id),{recursive:true});
@@ -82,7 +82,7 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
         if(await access(file).then(()=>true,()=>false))phase='render';
         else phase=phase==='submitted'?'uncertain':'failed';
       }
-      const message=phase==='uncertain'?'Результат OpenAI не получен. Возможно списание.':String(error.message||error);
+      const message=phase==='uncertain'?'Результат provod.ai не получен. Возможно списание.':String(error.message||error);
       await save(job,{phase,error:message});
       if(initial)throw Error(terminal.has(phase)?message:'Сборка сохранена. Панель продолжит автоматически.');
     }finally{active.delete(job.id);}

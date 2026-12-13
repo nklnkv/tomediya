@@ -22,14 +22,37 @@ if [[ -n ${2:-} && $STAGING_SHA != "$2" ]]; then
   echo 'Branch moved since the installer was downloaded.' >&2
   exit 1
 fi
-compose=(docker compose --env-file /dev/null -p tomediya-staging -f "$config/compose.yaml")
-"${compose[@]}" config --quiet
-for file in fullchain.pem privkey.pem testers.htpasswd; do
-  test -s "$config/tls/$file" || { echo "Missing TLS or access file: $file" >&2; exit 1; }
-done
 state="$SOURCE_REPO/staging-current"
 previous=''
 if [[ -f $state ]]; then read -r previous < "$state"; fi
+compose=(docker compose --env-file /dev/null -p tomediya-staging -f "$config/compose.yaml")
+override=${STAGING_COMPOSE_OVERRIDE:-}
+if [[ -n $override ]]; then
+  cd "$config"
+  compose=(docker compose -p tomediya-staging -f "$config/compose.yaml" -f "$override")
+  # A manual publisher-only release may have left two different image tags.
+  declare -A running
+  for service in website publisher; do
+    expected="tomediya-staging-$service:$STAGING_SHA"
+    [[ $("${compose[@]}" config --images "$service") == "$expected" ]] || {
+      echo "Compose must use $expected" >&2
+      exit 1
+    }
+    image=$(docker inspect -f '{{.Config.Image}}' "tomediya-staging-$service-1")
+    [[ $image == "tomediya-staging-$service:"* && ${image##*:} =~ ^[0-9a-f]{40}$ ]] || {
+      echo "Unexpected staging image: $image" >&2
+      exit 1
+    }
+    docker image inspect "$image" >/dev/null
+    running[$service]=$image
+  done
+  previous=${running[website]##*:}
+else
+  "${compose[@]}" config --quiet
+  for file in fullchain.pem privkey.pem testers.htpasswd; do
+    test -s "$config/tls/$file" || { echo "Missing TLS or access file: $file" >&2; exit 1; }
+  done
+fi
 history_file="$SOURCE_REPO/staging-release-history"
 keep=()
 remember() {
@@ -51,9 +74,10 @@ prune_staging_images() {
 
 if [[ -n $previous ]]; then
   remember "$previous"
+  if [[ -n $override ]]; then remember "${running[publisher]##*:}"; fi
   if [[ -f $history_file ]]; then
     while read -r sha; do remember "$sha"; done < "$history_file"
-  else
+  elif [[ -z $override ]]; then
     # Older installs recorded only the current SHA. Seed rollback candidates
     # from its nearest ancestors that still have both images.
     ancestors=$("${repo[@]}" rev-list --first-parent "$previous")
@@ -67,9 +91,20 @@ if [[ -n $previous ]]; then
   prune_staging_images
 fi
 for service in website publisher; do
+  if [[ -n $override && ${running[$service]##*:} == "$STAGING_SHA" ]]; then continue; fi
   "${repo[@]}" archive "$STAGING_SHA" | docker build --target "$service" -t "tomediya-staging-$service:$STAGING_SHA" -
 done
 activate() {
+  if [[ -n $override ]]; then
+    "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 120 website publisher || return 1
+    local check=(curl --silent --show-error --max-time 10 --retry 4 --retry-all-errors --output /dev/null)
+    local response status
+    response=$("${check[@]}" --fail --write-out '%{http_code} %header{x-release-revision}' https://panel.stage.tomediya.ru/account/login) || return 1
+    [[ $response == "200 $STAGING_SHA" ]] || { echo "Unexpected panel response: $response" >&2; return 1; }
+    status=$("${check[@]}" --write-out '%{http_code}' https://stage.tomediya.ru/) || return 1
+    [[ $status == 401 ]] || { echo "Stage returned $status, expected 401" >&2; return 1; }
+    return 0
+  fi
   "${compose[@]}" up -d --no-build --wait --wait-timeout 120 || return 1
   local port expected path status
   local -a trust=()
@@ -84,7 +119,13 @@ activate() {
   done
 }
 if ! activate; then
-  if [[ $previous =~ ^[a-f0-9]{40}$ && $previous != "$STAGING_SHA" ]]; then
+  if [[ -n $override ]]; then
+    echo "Restoring ${running[website]} and ${running[publisher]}" >&2
+    for service in website publisher; do
+      STAGING_SHA=${running[$service]##*:} "${compose[@]}" up -d --no-deps --no-build --wait --wait-timeout 120 "$service" ||
+        echo "Staging rollback failed for $service" >&2
+    done
+  elif [[ $previous =~ ^[a-f0-9]{40}$ && $previous != "$STAGING_SHA" ]]; then
     echo "Restoring previously checked staging images $previous" >&2
     STAGING_SHA=$previous activate || echo 'Staging rollback failed' >&2
   fi
@@ -98,4 +139,9 @@ for sha in "${older[@]}"; do remember "$sha"; done
 printf '%s\n' "${keep[@]}" > "$history_file.tmp"
 mv "$history_file.tmp" "$history_file"
 prune_staging_images
-printf 'Staging %s @ %s\nhttps://%s:9544/\nhttps://%s:9543/\n' "$branch" "$STAGING_SHA" "$STAGING_HOST" "$STAGING_HOST"
+printf 'Staging %s @ %s\n' "$branch" "$STAGING_SHA"
+if [[ -n $override ]]; then
+  printf 'https://stage.tomediya.ru/\nhttps://panel.stage.tomediya.ru/\n'
+else
+  printf 'https://%s:9544/\nhttps://%s:9543/\n' "$STAGING_HOST" "$STAGING_HOST"
+fi

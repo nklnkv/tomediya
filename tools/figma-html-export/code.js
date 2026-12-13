@@ -1,10 +1,11 @@
 import {isVectorArt} from '../../publisher/vector-art.mjs';
 // All reads happen in the selected document. The plugin never creates or edits nodes.
 const dynamicNames = ['name', 'description', 'date', 'time'];
-const purposes=['qtickets','post','story','site','important'];
+const purposes=['qtickets','post','story','site','important','banner'];
 function purpose(frame){
   const values=Object.values(frame.variantProperties||{}).concat(frame.name.split('=').pop());
-  return values.map(v=>String(v).trim().toLowerCase()).find(v=>purposes.includes(v));
+  return values.map(v=>String(v).trim().toLowerCase()).find(v=>purposes.includes(v))
+    || (Math.round(frame.width)===344 && Math.round(frame.height)===115 ? 'banner' : undefined);
 }
 const px = value => Math.round(value * 1000) / 1000 + 'px';
 function color(paint) {
@@ -201,6 +202,14 @@ async function exportFlow(frame,site,iconOnly=false) {
       if(photo){
         const fill=paints.find(p=>p.type==='IMAGE');
         imageCss['object-fit']=fill.scaleMode==='FIT'?'contain':'cover';
+        // Preserve Figma's crop when the editor replaces the photo.
+        if(purpose(frame)==='banner' && fill.scaleMode==='CROP' && fill.imageTransform){
+          const [[w,xy,x],[yx,h,y]]=fill.imageTransform;
+          if(!xy && !yx && w>0 && h>0){
+            css.overflow='hidden';
+            layer.children[0].crop={width:100/w+'%',height:100/h+'%',left:-100*x/w+'%',top:-100*y/h+'%'};
+          }
+        }
         if(n.type==='VECTOR'){
           if(n.vectorPaths?.length!==1)throw Error('Для сменного фото «'+n.name+'» нужен один замкнутый контур.');
           layer.mask={path:n.vectorPaths[0].data,w:n.width,h:n.height};

@@ -96,7 +96,7 @@ export function CalendarImport({close,saved}:{close:()=>void;saved:(message:stri
           <div className="tools"><strong>{setup.name}</strong><Button disabled={busy} onClick={()=>setEditingFeed(true)}>Сменить ссылку iCal</Button></div>
           <div className="tools"><label>С <input type="date" disabled={busy} value={from} onChange={e=>setFrom(e.target.value)}/></label>
             <label>По <input type="date" disabled={busy} min={from} value={to} onChange={e=>setTo(e.target.value)}/></label></div>
-          <p>Даты указаны по Томску. Записи выбранного периода будут отправлены в OpenAI для разбора.</p>
+          <p>Даты указаны по Томску. Записи выбранного периода будут отправлены в provod.ai для разбора.</p>
           <Button view="action" disabled={busy||!from||!to||to<from} onClick={()=>void run(analyze)}>Разобрать события</Button>
         </>}
       </>}
