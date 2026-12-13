@@ -432,18 +432,32 @@ test('panel writes → preview, export and public website read the same data acr
       await links.nth(1).waitFor();
       assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/103-204','/events/101-202']);
       // Swiping changes the corners but never shifts or resizes the artwork.
-      const frames=await links.evaluateAll(nodes=>nodes.map(node=>{
-        const svg=node.querySelector('.story-outline');
-        const path=svg.querySelector('path');
-        const poses=[0,3.2,6.4,9.6,12.8].map(time=>{
-          svg.setCurrentTime(time);
-          const {x,y,width,height}=path.getBBox();
-          return [x,y,width,height,path.getTotalLength()];
-        });
-        return {poses,gradient:getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage};
-      }));
-      assert.deepEqual(frames[0],frames[1]);
+      const frames=await links.evaluateAll(async nodes=>{
+        const rail=document.getElementById('important-events');
+        rail.style.width='240px';
+        rail.style.scrollSnapType='none';
+        const frames=nodes.map(node=>({poses:[],gradient:getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage}));
+        for(const x of [0,40,80,0]){
+          rail.scrollLeft=x;
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+          nodes.forEach((node,i)=>{
+            const {x,y,width,height}=node.querySelector('.story-outline path').getBBox();
+            frames[i].poses.push([x,y,x+width,y+height]);
+          });
+        }
+        rail.removeAttribute('style');
+        return frames;
+      });
+      assert.notDeepEqual(frames[0].poses,frames[1].poses);
+      assert.equal(frames[0].gradient,frames[1].gradient);
       assert.match(frames[0].gradient,/conic-gradient/);
+      for(const {poses} of frames){
+        assert.deepEqual(poses[0],poses.at(-1));
+        assert.notDeepEqual(poses[0],poses[1],'Scrolling moves the corners, not just their curvature');
+        for(const [left,top,right,bottom] of poses){
+          assert.ok(left>=8 && top>=8 && right<=132 && bottom<=132,'Keep the artwork under the 4px rim and 2px gap');
+        }
+      }
       const animations=()=>links.evaluateAll(nodes=>nodes.map(node=>[
         getComputedStyle(node.querySelector('.story-icon')).animationName,
         getComputedStyle(node.querySelector('.story-rim'),'::before').animationName
@@ -452,8 +466,6 @@ test('panel writes → preview, export and public website read the same data acr
       await schedulePage.emulateMedia({reducedMotion:'reduce'});
       assert.deepEqual(await animations(),[['none','none'],['none','none']]);
       await schedulePage.emulateMedia({reducedMotion:'no-preference'});
-      for(const pose of frames[0].poses)assert.deepEqual(pose.slice(0,4),[8,8,124,124]);
-      assert.notEqual(frames[0].poses[0][4],frames[0].poses[1][4]);
       await schedulePage.goto(panel+'/#important');
       await schedulePage.getByRole('button',{name:'Убрать из важных: Другой артист'}).click();
       await schedulePage.waitForFunction(()=>document.querySelector('.important-order ol')?.getAttribute('aria-busy')==='false');

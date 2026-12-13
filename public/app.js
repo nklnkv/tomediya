@@ -1,5 +1,5 @@
 import * as booking from '/booking.js';
-import {eventCard, importantCard, cornerOffsets, roundedShape} from '/event-cards/card.js';
+import {eventCard, importantCard, inwardCornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
 const shortcuts = document.querySelector('.shortcuts');
@@ -212,9 +212,7 @@ function card(event) {
     siteFlow:event.siteFlow, webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
-  posterOffsets.set(article,cornerOffsets(8).map(([x,y],i)=>[
-    (i===0||i===3?1:-1)*Math.abs(x), (i<2?1:-1)*Math.abs(y)
-  ]));
+  posterOffsets.set(article,inwardCornerOffsets(8));
   posterSizes.observe(article);
   const face = el('div','event-face');
   face.append(eventDateHeading(start),article);

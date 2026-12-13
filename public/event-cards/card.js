@@ -225,13 +225,13 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   return card;
 }
 
-export function cornerOffsets(maxRadius) {
-  return Array.from({length:4}, () => {
-    const angle = Math.random() * 2 * Math.PI, radius = Math.sqrt(Math.random()) * maxRadius;
-    return [radius * Math.cos(angle), radius * Math.sin(angle)];
+export function inwardCornerOffsets(maxOffset) {
+  return Array.from({length:4}, (_,i) => {
+    const angle = Math.random() * Math.PI / 2, distance = Math.sqrt(Math.random()) * maxOffset;
+    return [(i===0||i===3?1:-1) * distance * Math.cos(angle), (i<2?1:-1) * distance * Math.sin(angle)];
   });
 }
-export function roundedShape(offsets,inset,radii,width,height) {
+export function roundedShape(offsets,inset,radius,width,height) {
   const corners = [[inset,inset],[width-inset,inset],[width-inset,height-inset],[inset,height-inset]]
     .map(([x,y],i) => [x+offsets[i][0],y+offsets[i][1]]);
   let path = '';
@@ -242,7 +242,6 @@ export function roundedShape(offsets,inset,radii,width,height) {
       return [dx/length,dy/length];
     }
     const incoming = direction((i+3)%4), outgoing = direction((i+1)%4);
-    const radius = Array.isArray(radii) ? radii[i] : radii;
     const point = (a,b) => [x+radius*(a*incoming[0]+b*outgoing[0]),y+radius*(a*incoming[1]+b*outgoing[1])]
       .map(n=>n.toFixed(2)).join(' ');
     // Two tangent cubics create a continuous, superellipse-like corner.
@@ -286,21 +285,18 @@ function svgNode(tag, attributes = {}) {
   return node;
 }
 
-// The same 112px artwork box is used by native, SVG and HTML icons.
-// Animate corner curvature only, keeping each side and the artwork stationary.
+// Move corners inward so the clip never exposes the edges of the 112px artwork.
 const rimWidth = 4, gap = 2;
 const storyInset = (140 - 112) / 2 - rimWidth - gap;
-const storyPoses = [
-  [22,22,22,22], [26,20,24,21], [21,25,20,26],
-  [24,21,26,20], [20,26,21,25], [22,22,22,22]
-].map(radii=>roundedShape(Array(4).fill([0,0]),storyInset,radii,140,140));
 
 function frameStory(icon, art) {
   const id = 'story-shape-' + ++nextStoryShape;
+  const poses = Array.from({length:5},()=>roundedShape(inwardCornerOffsets(6),storyInset,22,140,140));
+  poses.push(poses[0]);
   const svg = svgNode('svg',{class:'story-outline',viewBox:'0 0 140 140','aria-hidden':'true'});
   const defs = svgNode('defs');
-  const path = svgNode('path',{id,d:storyPoses[0]});
-  path.append(svgNode('animate',{attributeName:'d',values:storyPoses.join(';'),
+  const path = svgNode('path',{id,d:poses[0]});
+  path.append(svgNode('animate',{attributeName:'d',values:poses.join(';'),
     dur:'16s',repeatCount:'indefinite',calcMode:'spline',
     keyTimes:'0;0.2;0.4;0.6;0.8;1',keySplines:Array(5).fill('0.42 0 0.58 1').join(';')}));
   const clip = svgNode('clipPath',{id:id+'-clip'});
