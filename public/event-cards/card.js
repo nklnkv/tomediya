@@ -256,12 +256,24 @@ export function roundedShape(offsets,inset,radii,width,height) {
 function mountStoryFlow(root, art) {
   const width = parseFloat(root?.style.width);
   const height = parseFloat(root?.style.height);
-  if (!(width > 0 && height > 0) || !root.querySelector(':scope > [data-flow-role]')) return false;
+  if (!(width > 0 && height > 0)) return false;
   const scale = 140 / Math.max(width, height);
   const canvas = element('span', 'story-flow-canvas');
   canvas.style.width = width * scale + 'px';
   canvas.style.height = height * scale + 'px';
-  renderSiteFlow(root, canvas, Object.create(null), scale + 'px');
+  if (root.querySelector(':scope > [data-flow-role]')) {
+    renderSiteFlow(root, canvas, Object.create(null), scale + 'px');
+  } else {
+    // Older exports have one self-contained SVG. Keep it isolated as an image.
+    const svg = root.querySelector(':scope > svg.export-art:only-child');
+    if (!svg) return false;
+    const image = new Image();
+    image.alt = '';
+    image.draggable = false;
+    image.style.cssText = 'display:block;width:100%;height:100%';
+    image.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg));
+    canvas.append(image);
+  }
   art.replaceChildren(canvas);
   return true;
 }

@@ -243,7 +243,9 @@ function renderImportantEvents(upcoming) {
     seen.add(id);
     const start = new Date(event.start);
     const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),
-      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,importantFlow:event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
+      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,
+      // A scaled iframe rounds its contents separately from the animated rim.
+      importantFlow:seen.size===1 || event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     fragment.append(link);
   }
   rail.replaceChildren(fragment);

@@ -165,8 +165,29 @@ async function checkCalendarMask(browser,site){
       event.start=events[0].start;
       event.important=true;
     }
+    const soloBundle=unzipSync(await readFile(join(project,'publisher/bundled/solo-recording.zip')));
+    events[0].webLayouts={important:'/test-icon'};
+    await page.route('**/test-icon',route=>route.fulfill({contentType:'text/html',
+      body:strFromU8(soloBundle['important.html']).replaceAll('{{PHOTO}}','/event-cards/comedian.png')}));
     await page.reload();
-    await page.locator('.story-link').first().waitFor();
+    const first=page.locator('.story-link').first();
+    await first.locator('.story-flow-canvas img').nth(1).waitFor({timeout:5000});
+    assert.equal(await first.locator('iframe').count(),0);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const sizes=await first.evaluate(async link=>{
+      const icon=link.querySelector('.story-icon');
+      const images=[...icon.querySelectorAll('img')];
+      await Promise.all(images.map(img=>img.decode()));
+      const breath=icon.getAnimations().find(a=>a.animationName==='story-breathe');
+      breath.pause();
+      return [0,1200,2400].map(t=>{
+        breath.currentTime=t;
+        return [icon,...images].map(el=>Math.round(el.getBoundingClientRect().width*100)/100);
+      });
+    });
+    assert.deepEqual(sizes,[[140,112,112],[144.9,115.92,115.92],[149.8,119.84,119.84]]);
+    assert.equal(await first.locator('.story-rim').evaluate(el=>getComputedStyle(el,'::before').animationDuration),'8s');
+    await page.emulateMedia({reducedMotion:'reduce'});
     await page.evaluate(()=>document.fonts.ready);
     for(const width of [375,714,1008,1200]){
       await page.setViewportSize({width,height:667});
@@ -472,10 +493,11 @@ test('panel writes → preview, export and public website read the same data acr
     try{
       const page=await viewer.newPage({reducedMotion:'reduce'});
       await page.goto(site);
-      for(const selector of ['.event-card .catalog-artwork','.story-art .catalog-artwork']){
+      for(const selector of ['.event-card .catalog-artwork','.story-flow-canvas > img']){
         const frame=page.locator(selector).first();
         await frame.scrollIntoViewIfNeeded();
-        await frame.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
+        if(selector.endsWith('img')) await frame.evaluate(img=>img.decode());
+        else await frame.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
         const image=await sharp(await frame.screenshot()).removeAlpha().raw().toBuffer({resolveWithObject:true});
         const center=(Math.floor(image.info.height/2)*image.info.width+Math.floor(image.info.width/2))*image.info.channels;
         assert.deepEqual([...image.data.subarray(center,center+3)],[18,52,86]);
