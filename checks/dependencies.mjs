@@ -66,6 +66,11 @@ async function checkCalendarMask(browser,site){
     await dates.locator('.date').first().waitFor();
     await page.locator('.rail img').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
     await page.evaluate(()=>document.fonts.ready);
+    const hints=await page.locator('.shortcuts button:disabled small').evaluateAll(nodes=>nodes.map(el=>{
+      const hint=el.getBoundingClientRect(),button=el.parentElement.getBoundingClientRect();
+      return [hint.top-button.top,hint.height>0 && hint.bottom<=button.bottom];
+    }));
+    assert.deepEqual(hints,[[22,true],[22,true]]);
     assert.equal(await page.locator('nav').evaluate(nav=>getComputedStyle(nav).backgroundColor),'rgba(0, 0, 0, 0)');
     assert.ok(await page.locator('.calendar-blur').isVisible());
     const card=page.locator('.event-list-item').nth(2);
@@ -113,6 +118,12 @@ async function checkCalendarMask(browser,site){
     await checkEdges(true,true);
     await page.setViewportSize({width:820,height:667});
     await checkEdges(false,false);
+    for(const width of [320,479,480,714,719,720,1200,1440]){
+      await page.setViewportSize({width,height:667});
+      const gaps=await page.locator('.event-face h2:visible').evaluateAll(nodes=>nodes.map(heading=>
+        heading.nextElementSibling.getBoundingClientRect().top-heading.getBoundingClientRect().bottom));
+      assert.ok(gaps.length && gaps.every(gap=>gap===16),'Date to poster gap at '+width+'px');
+    }
   }finally{await page.close();}
 }
 
@@ -525,6 +536,9 @@ test('panel writes → preview, export and public website read the same data acr
           ...[photo.left,photo.top,photo.width,photo.height].map(Math.round)];
       });
       assert.deepEqual(bounds,[8,8,132,132,'0px',28,32,62,59]);
+      const strokes=await page.locator('.story-outline').evaluate(svg=>
+        [...svg.querySelectorAll('use[stroke]')].map(use=>Number(use.getAttribute('stroke-width'))/2));
+      assert.deepEqual(strokes,[4,6],'4px visible rim and 2px gap inside the clip');
       for (const url of [site, panel+'/event-cards/?template=basic&imported=битва&format=important']) {
         await page.goto(url);
         const thumb=page.locator('.story-link').first();

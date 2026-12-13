@@ -275,7 +275,10 @@ function svgNode(tag, attributes = {}) {
 
 function frameStory(icon, art) {
   const id = 'story-shape-' + ++nextStoryShape;
-  const poses = Array.from({length:5},()=>roundedShape(cornerOffsets(4),10,18,140,140));
+  // The clip hides the outer half of each stroke. Keep the artwork inset at 14px.
+  const rimWidth = 4, gap = 2;
+  const inset = 14 - rimWidth - gap;
+  const poses = Array.from({length:5},()=>roundedShape(cornerOffsets(4),inset,20,140,140));
   poses.push(poses[0]);
   const svg = svgNode('svg',{class:'story-outline',viewBox:'0 0 140 140','aria-hidden':'true'});
   const defs = svgNode('defs');
@@ -286,9 +289,9 @@ function frameStory(icon, art) {
   const clip = svgNode('clipPath',{id:id+'-clip'});
   clip.append(svgNode('use',{href:'#'+id}));
   const mask = svgNode('mask',{id:id+'-rim',maskUnits:'userSpaceOnUse',x:0,y:0,width:140,height:140});
-  mask.append(svgNode('use',{href:'#'+id,fill:'none',stroke:'white','stroke-width':4}));
+  mask.append(svgNode('use',{href:'#'+id,fill:'none',stroke:'white','stroke-width':2*rimWidth}));
   defs.append(path,clip,mask);
-  svg.append(defs,svgNode('use',{href:'#'+id,fill:'none',stroke:'var(--bg)','stroke-width':8}));
+  svg.append(defs,svgNode('use',{href:'#'+id,fill:'none',stroke:'var(--bg)','stroke-width':2*(rimWidth+gap)}));
   const rim = element('span','story-rim');
   rim.style.mask = 'url(#'+id+'-rim)';
   icon.style.clipPath = 'url(#'+id+'-clip)';

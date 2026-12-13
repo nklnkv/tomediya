@@ -58,7 +58,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item { container-type:inline-size; min-width:0; scroll-margin-top:calc(var(--header-height) + var(--day-gap,40px)) }
 .event-list-item { align-self:stretch }
 .event-face { height:100% }
-.event-list-item h2 { display:none; margin:0 0 var(--gap); text-align:center; font-size:12px; line-height:16px; text-box:trim-both cap alphabetic }
+.event-list-item h2 { display:none; margin:0 0 16px; text-align:center; font-size:12px; line-height:16px; text-box:trim-both cap alphabetic }
 .event-list-item[id] h2 { display:block }
 .event-weekday { font-weight:700 }
 .event-list-item + .event-list-item[id] { margin-top:calc(var(--day-gap,40px) - var(--gap)) }
@@ -83,7 +83,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .placeholder-line,.placeholder-poster,.placeholder-stories i {
   display:block; position:relative; overflow:hidden; background:var(--skeleton-base,#343436); border-radius:6px
 }
-.placeholder-line { width:9em; height:12px; margin:0 auto var(--gap,16px) }
+.placeholder-line { width:9em; height:12px; margin:0 auto 16px }
 .placeholder-heading { width:10em; margin-bottom:0 }
 .placeholder-stories { display:flex; gap:36px; overflow:hidden; padding:48px 38px; justify-content:safe center }
 .placeholder-stories i { flex:0 0 112px; height:112px; border-radius:18px }
@@ -161,10 +161,10 @@ nav {
 }
 .rail > button { position:absolute; z-index:2; top:0; right:0; padding:0; background:transparent; touch-action:manipulation }
 .rail #prev { left:0; right:auto }
-.shortcuts { position:relative; --inset:min(48px,calc(50% - 122px)); display:flex; justify-content:center; padding:9px var(--inset); height:48px; margin-top:8px }
-.shortcuts button { position:relative; appearance:none; flex:1; color:inherit; background:transparent; border:2px solid transparent; border-radius:4px; font-size:12px; line-height:14px }
-.shortcuts button:disabled { opacity:1; color:var(--calendar-muted); -webkit-text-fill-color:currentColor; cursor:default }
-.shortcuts small { position:absolute; top:22px; left:0; width:100%; white-space:nowrap; font-size:8px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75 }
+.shortcuts { position:relative; --inset:min(48px,calc(50% - 127px)); display:flex; justify-content:center; padding:9px var(--inset); height:48px; margin-top:8px }
+.shortcuts button { position:relative; appearance:none; flex:1; min-width:0; padding:8px 16px; color:inherit; background:transparent; border-radius:4px; font-size:12px; line-height:14px; white-space:nowrap }
+.shortcuts button:disabled { padding-block:6px 10px; opacity:1; color:var(--muted); -webkit-text-fill-color:currentColor; cursor:default }
+.shortcuts small { position:absolute; top:22px; left:0; width:100%; text-box:trim-both cap alphabetic; font-size:8px; line-height:8px; font-weight:500; font-variation-settings:"wdth" 75 }
 @media (min-width:480px) {
   :is(#events,.placeholder-events) { --gap:24px }
   .shortcuts { --inset:24px }
