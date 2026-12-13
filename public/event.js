@@ -65,7 +65,7 @@ function animateDisclaimer(box) {
   updateMotion();
 }
 
-async function playPhotos(container) {
+async function playPhotos(container,placeholder) {
   let deck=[], current=null;
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const available=[...eventPhotos];
@@ -89,6 +89,7 @@ async function playPhotos(container) {
       continue;
     }
     container.append(next);
+    if(!current)placeholder.remove();
     if(current){
       if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
         await next.animate([{opacity:0},{opacity:1}],{duration:300,easing:'linear'}).finished;
@@ -97,6 +98,7 @@ async function playPhotos(container) {
     current=next;
     if(available.length===1)break;
   }
+  if(!current)placeholder.remove();
 }
 
 function showDaySessions(event,events){
@@ -153,10 +155,12 @@ try{
       animateDisclaimer(box);
     }
     const hero=select('.detail-photos');
+    const placeholder=select('.detail-hero > .placeholder-block');
     if(event.webLayouts?.banner){
       const banner=document.createElement('iframe');
       banner.setAttribute('sandbox','');
       banner.tabIndex=-1;
+      banner.addEventListener('load',()=>placeholder.remove(),{once:true});
       banner.src=event.webLayouts.banner;
       hero.append(banner);
       // WebKit can paint positioned HTML inside an SVG foreignObject at its
@@ -165,7 +169,7 @@ try{
         banner.style.transform='scale('+entry.contentRect.width/banner.offsetWidth+')';
       }).observe(hero);
     }else{
-      void playPhotos(hero);
+      void playPhotos(hero,placeholder);
     }
     status.hidden=true;select('#detail').hidden=false;
 

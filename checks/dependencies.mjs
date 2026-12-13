@@ -552,9 +552,24 @@ test('panel writes → preview, export and public website read the same data acr
     try{
       const page=await viewer.newPage({reducedMotion:'reduce'});
       await page.setViewportSize({width:375,height:716});
-      await page.goto(site+'/events/101-202');
+      const apiRequest=Promise.withResolvers(),bannerRequest=Promise.withResolvers();
+      await page.route('**/api/events',route=>apiRequest.resolve(route),{times:1});
+      await page.route('**/event-layout/**',route=>bannerRequest.resolve(route),{times:1});
+      await page.goto(site+'/events/101-202',{waitUntil:'domcontentloaded'});
+      const skeleton=page.locator('.detail-skeleton');
+      assert.ok(await skeleton.isVisible());
+      assert.equal(await skeleton.locator('.placeholder-hero').evaluate(el=>getComputedStyle(el,'::after').animationName),'none');
+      const heroBounds=await skeleton.locator('.placeholder-hero').boundingBox();
+      await (await apiRequest.promise).continue();
+      await page.locator('.buy-tickets').first().waitFor();
+      assert.ok(await skeleton.isHidden());
+      assert.deepEqual(await page.locator('.detail-hero').boundingBox(),heroBounds);
+      const cover=page.locator('.detail-hero > .placeholder-block');
+      assert.ok(await cover.isVisible());
+      await (await bannerRequest.promise).continue();
       const banner=page.locator('.detail-hero iframe');
       await banner.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
+      await cover.waitFor({state:'detached'});
       for(const width of [393,320,768]){
         await page.setViewportSize({width,height:716});
         await page.waitForFunction(()=>{

@@ -9,10 +9,24 @@
 <span class="header-blur" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>
 <a class="detail-back" href="/" aria-label="Назад к афише"><img src="/event-back.svg" alt=""></a>
 <a href="/" aria-label="Томедия — на главную"><img src="/header-logo.svg" width="158" height="25" alt=""></a></header>
-<div class="page-content"><main><p id="detail-status" role="status">Загружаем мероприятие…</p>
+<div class="page-content"><main>
+<div id="detail-status" role="status">
+  <span class="sr-only">Загружаем мероприятие…</span>
+  <div class="detail-skeleton" aria-hidden="true">
+    <div class="placeholder-block placeholder-hero"></div>
+    <div class="placeholder-block placeholder-title"></div>
+    <div class="placeholder-block placeholder-time"></div>
+    <div class="placeholder-block placeholder-ticket"></div>
+    <div class="placeholder-description">
+      <i class="placeholder-block"></i><i class="placeholder-block"></i>
+      <i class="placeholder-block"></i><i class="placeholder-block"></i>
+    </div>
+  </div>
+</div>
 <article id="detail" hidden>
   <div class="detail-hero">
     <div class="detail-photos" aria-hidden="true"></div>
+    <div class="placeholder-block" aria-hidden="true"></div>
   </div>
   <div class="detail-heading"><h1></h1><div class="detail-start"></div></div>
   <div class="session-tickets"></div>

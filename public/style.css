@@ -79,7 +79,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .btn-accent { background:var(--yellow); color:var(--bg); border-radius:4px; text-decoration:none; padding:12px 9px }
 .empty,#status,#retry,footer { text-align:center }
 #status,.empty { color:var(--muted); margin:28px 16px }
-.placeholder-line,.placeholder-poster,.placeholder-stories i {
+.placeholder-block,.placeholder-line,.placeholder-poster,.placeholder-stories i {
   display:block; position:relative; overflow:hidden; background:var(--skeleton-base,#343436); border-radius:6px
 }
 .placeholder-line { width:9em; height:12px; margin:0 auto 16px }
@@ -89,7 +89,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .placeholder-poster { height:min(calc(56cqw + 17.92px),210px); border-radius:8px }
 @media (min-width:720px) { .placeholder-event .placeholder-line { margin-inline:0 } }
 @media (prefers-reduced-motion:no-preference) {
-  :is(.placeholder-line,.placeholder-poster,.placeholder-stories i)::after {
+  :is(.placeholder-block,.placeholder-line,.placeholder-poster,.placeholder-stories i)::after {
     content:""; position:absolute; inset:0; background:linear-gradient(90deg,transparent,rgb(255 255 255 / 9%),transparent);
     animation:skeleton-sweep 1.4s ease-in-out infinite
   }
