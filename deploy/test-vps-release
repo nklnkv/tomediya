@@ -1,0 +1,84 @@
+#!/usr/bin/env bash
+# Local git remote and Compose parser, no Docker daemon or network required.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+export root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+cd "$root"
+export real_docker=$(command -v docker)
+mkdir bin app app/.publisher
+cp "$here/../compose.yaml" app/
+printf 'QTICKETS_TOKEN=test\nQTICKETS_PARTNERS_TOKEN=test\n' > app/.env
+echo test > app/.publisher/schedule.sqlite
+git init -q -b main upstream
+git -C upstream -c user.name=test -c user.email=test@example.com commit -qm test --allow-empty
+git init -q --bare repo
+git -C repo remote add origin "$root/upstream"
+export old=1111111111111111111111111111111111111111
+export sha=$(git -C upstream rev-parse HEAD)
+cat > config <<'CONF'
+APP_DIR="$root/app"
+SOURCE_REPO="$root/repo"
+COMPOSE_PROJECT_NAME=tomediya
+PRODUCTION_IMAGES="$root/prod.yaml"
+COMPOSE_FILE="$APP_DIR/compose.yaml:$PRODUCTION_IMAGES"
+STAGING_LOCK="$root/stage.lock"
+CONF
+sed "s|source /etc/tomediya-release.conf|source $root/config|" "$here/vps-release" > release
+cat > bin/docker <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+current=$(cat "$root/current")
+case $1 in
+  compose)
+    case $4 in
+      config) exec "$real_docker" "$@" ;;
+      ps) echo "$6" ;;
+      up)
+        [[ $COMPOSE_FILE == "$root/app/compose.yaml:$root/prod.yaml" ]]
+        next=$("$real_docker" compose config --images website)
+        echo "up $next" >> "$root/log"
+        echo "${next##*:}" > "$root/current"
+        [[ ${failure:-} != up || $next == *:"$old" ]] ;;
+      *) exit 2 ;;
+    esac ;;
+  inspect) echo "tomediya-$4:$current" ;;
+  image)
+    case $2 in
+      inspect) echo "$5" ;;
+      ls) printf 'tomediya-website:%s\ntomediya-publisher:%s\ntomediya-staging-website:%s\n' "$old" "$old" "$old" ;;
+      rm) echo "rm $4" >> "$root/log" ;;
+      *) exit 2 ;;
+    esac ;;
+  build) echo "build $5" >> "$root/log"; [[ ${failure:-} != build ]] ;;
+  exec) [[ ${failure:-} != http || $current == "$old" ]] ;;
+  *) exit 2 ;;
+esac
+MOCK
+printf '#!/bin/sh\nexit 0\n' > bin/sleep
+chmod +x bin/*
+export PATH="$root/bin:$PATH"
+echo "$old" > current
+printf 'services:\n  website:\n    image: tomediya-website:%s\n  publisher:\n    image: tomediya-publisher:%s\n    restart: always\n' "$old" "$old" > prod.yaml
+cp prod.yaml initial
+run() { SSH_ORIGINAL_COMMAND="$1" bash release; }
+: > log
+if run "deploy $old" || run "deploy $sha extra"; then exit 1; fi
+[[ ! -s log ]]
+run "check $sha"
+[[ $(grep -c '^rm tomediya-.*:check-' log) == 2 && $(grep -c '^up' log) == 0 ]]
+cmp initial prod.yaml
+for error in build up http; do
+  : > log
+  if failure=$error run "deploy $sha"; then exit 1; fi
+  cmp initial prod.yaml
+  [[ $(cat current) == "$old" && $(grep -c '^rm ' log) == 0 ]]
+  if [[ $error != build ]]; then [[ $(grep -c '^up ' log) == 2 ]]; fi
+done
+: > log
+run "deploy $sha"
+[[ $(cat current) == "$sha" && $(grep -c '^rm ' log) == 2 && $(grep -c staging log) == 0 ]]
+sed "s/$old/$sha/g" initial | cmp - prod.yaml
+run "deploy $sha"
+[[ $(grep -c '^up ' log) == 1 ]]
+echo 'VPS release tests passed'

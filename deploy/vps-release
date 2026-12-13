@@ -17,19 +17,25 @@ cd "${APP_DIR:?}"
 export COMPOSE_PROJECT_NAME
 exec 9>"$SOURCE_REPO/release.lock"
 flock -n 9
+if [[ -n ${STAGING_LOCK:-} ]]; then
+  # The small VPS must not run two builds or the cleanup job together.
+  exec 8>"$STAGING_LOCK"
+  flock -w 600 8 || { echo 'Staging build still running.' >&2; exit 1; }
+fi
 export COMPOSE_FILE
 compose=(docker compose --project-directory "$APP_DIR")
 
-prune_old_releases() {
-  local service container ref image tag active= images failure=0
-  local release_tag='^([0-9a-f]{40}|latest|before-[0-9]{8}-[0-9]{6})$'
+release_tag='^([0-9a-f]{40}|latest|before-[0-9]{8}-[0-9]{6})$'
+verify_release() {
+  local service container ref image tag expected=${1:-}
+  active=
   for service in website publisher; do
     container=$("${compose[@]}" ps -q "$service")
     ref=$(docker inspect --format '{{.Config.Image}}' "$container")
     if [[ $ref == "tomediya-$service" ]]; then ref+=:latest; fi
     tag=${ref##*:}
     if [[ $ref != "tomediya-$service:$tag" || ! $tag =~ $release_tag ||
-          ( -n $active && $tag != "$active" ) || ( $mode == deploy && $tag != "${sha:-}" ) ]]; then
+          ( -n $active && $tag != "$active" ) || ( -n $expected && $tag != "$expected" ) ]]; then
       echo "Cannot confirm a single production release: $service uses $ref" >&2
       return 1
     fi
@@ -53,6 +59,10 @@ prune_old_releases() {
       sleep 1
     done
   done
+}
+
+prune_old_releases() {
+  local images ref tag failure=0
   images=$(docker image ls --format '{{.Repository}}:{{.Tag}}')
   while IFS= read -r ref; do
     case ${ref%:*} in tomediya-website|tomediya-publisher) ;; *) continue ;; esac
@@ -68,6 +78,7 @@ prune_old_releases() {
 }
 
 if [[ $mode == prune ]]; then
+  verify_release
   prune_old_releases
   exit
 fi
@@ -76,14 +87,31 @@ git --git-dir="$SOURCE_REPO" fetch --no-tags origin refs/heads/main
   echo 'Requested commit differs from origin/main' >&2
   exit 1
 }
-test -f .env
-test -f .publisher/schedule.sqlite
+test -s .env
+test -s .publisher/schedule.sqlite
+if [[ -n ${PRODUCTION_IMAGES:-} ]]; then
+  [[ $COMPOSE_FILE == *":$PRODUCTION_IMAGES" && -f $PRODUCTION_IMAGES && ! -L $PRODUCTION_IMAGES ]]
+  verify_release
+  previous=$active
+  [[ $previous =~ ^[0-9a-f]{40}$ ]]
+  for service in website publisher; do
+    [[ $("${compose[@]}" config --images "$service") == "tomediya-$service:$previous" ]] || {
+      echo "Compose and running $service disagree." >&2; exit 1;
+    }
+  done
+  if [[ $mode == deploy && $previous == "$sha" ]]; then
+    echo "Production already at $sha."
+    prune_old_releases
+    exit
+  fi
+fi
 tmp=$(mktemp -d)
 tag=$sha
 check_images=()
 cleanup() {
   local status=$? ref
   for ref in "${check_images[@]}"; do docker image rm --no-prune "$ref" || status=1; done
+  if [[ -n ${candidate:-} ]]; then rm -f -- "$candidate"; fi
   rm -rf "$tmp"
   exit "$status"
 }
@@ -96,16 +124,54 @@ for service in website publisher; do
   docker build --target "$service" -t "$ref" "$tmp/src"
   if [[ $mode == check ]]; then check_images+=("$ref"); fi
 done
-cat > "$tmp/images.yaml" <<YAML
+if [[ -n ${PRODUCTION_IMAGES:-} ]]; then
+  # Never persist a temporary Compose path in the running container labels.
+  candidate=$(mktemp "$PRODUCTION_IMAGES.XXXXXXXX")
+  cp -p "$PRODUCTION_IMAGES" "$tmp/previous.yaml"
+  cp -p "$PRODUCTION_IMAGES" "$candidate"
+  sed -E "s/(tomediya-(website|publisher):)$previous/\1$tag/g" "$tmp/previous.yaml" > "$candidate"
+  original=$COMPOSE_FILE
+  export COMPOSE_FILE="${original%:*}:$candidate"
+else
+  cat > "$tmp/images.yaml" <<YAML
 services:
   website:
     image: tomediya-website:$tag
   publisher:
     image: tomediya-publisher:$tag
 YAML
-export COMPOSE_FILE="$COMPOSE_FILE:$tmp/images.yaml"
-"${compose[@]}" config --quiet
-if [[ $mode == deploy ]]; then
-  "${compose[@]}" up -d --no-deps --no-build --pull never --wait website publisher
-  prune_old_releases
+  export COMPOSE_FILE="$COMPOSE_FILE:$tmp/images.yaml"
 fi
+"${compose[@]}" config --quiet
+for service in website publisher; do
+  [[ $("${compose[@]}" config --images "$service") == "tomediya-$service:$tag" ]] || {
+    echo "Unexpected candidate image for $service." >&2; exit 1;
+  }
+done
+if [[ $mode == check ]]; then
+  echo "Checked main $sha. Production unchanged."
+  exit
+fi
+up() {
+  "${compose[@]}" up -d --no-deps --no-build --pull never --wait --wait-timeout 120 website publisher
+}
+if [[ -n ${PRODUCTION_IMAGES:-} ]]; then
+  export COMPOSE_FILE="$original"
+  [[ $(git --git-dir="$SOURCE_REPO" ls-remote --exit-code origin refs/heads/main) == "$sha"$'\t'refs/heads/main ]] || {
+    echo 'main moved during build.' >&2; exit 1;
+  }
+  cmp -s "$tmp/previous.yaml" "$PRODUCTION_IMAGES"
+  verify_release "$previous"
+  mv -f "$candidate" "$PRODUCTION_IMAGES"
+  if ! up || ! verify_release "$sha"; then
+    echo "Deployment failed. Restoring $previous." >&2
+    cp -p "$tmp/previous.yaml" "$candidate"
+    mv -f "$candidate" "$PRODUCTION_IMAGES"
+    up && verify_release "$previous" || echo 'ROLLBACK FAILED. Check production immediately.' >&2
+    exit 1
+  fi
+else
+  up
+  verify_release "$sha"
+fi
+prune_old_releases

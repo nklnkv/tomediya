@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# First-time setup for the migrated host. Never restart production on install.
+set -euo pipefail
+umask 077
+die() { echo "Остановка: $*" >&2; exit 1; }
+[[ $EUID == 0 ]] || die 'запустите от root.'
+here=$(cd -- "$(dirname -- "$0")" && pwd)
+key=${1:?Укажите путь к открытому ключу GitHub Actions (.pub)}
+[[ $key == *.pub && -s $key ]] || die 'нужен файл открытого ключа.'
+read -r type value _ < "$key"
+[[ $type == ssh-ed25519 && $value =~ ^[A-Za-z0-9+/]+={0,2}$ ]] || die 'ожидался ключ Ed25519.'
+for tool in git flock docker ssh-keygen sudo visudo useradd; do command -v "$tool" >/dev/null || die "нужен $tool"; done
+user=tomediya-deploy
+home=/var/lib/$user
+app=/srv/tomediya
+images=/root/tom-migration/compose.prod-images.yaml
+repo=/srv/tomediya-source.git
+release=/usr/local/sbin/tomediya-release
+config=/etc/tomediya-release.conf
+rule=/etc/sudoers.d/$user
+exec 9>/run/tomediya-install-production.lock
+flock -n 9 || die 'установка уже идёт.'
+if getent passwd "$user" >/dev/null; then die "пользователь $user уже существует. Проверьте его настройки."; fi
+for path in "$home" "$release" "$repo" "$config" "$rule"; do
+  [[ ! -e $path && ! -L $path ]] || die "уже существует $path"
+done
+test -s "$app/.env" && test -s "$app/.publisher/schedule.sqlite" || die 'проверьте данные production.'
+[[ -d /srv/tomediya-staging-source.git && -s $images && ! -L $images ]] || die 'проверьте пути после миграции.'
+bash -n "$here/vps-release"
+dc=(docker compose --project-directory "$app" -p tomediya -f "$app/compose.yaml" -f "$images")
+"${dc[@]}" config --quiet
+current=
+for service in website publisher; do
+  container=tomediya-$service-1
+  files=$(docker inspect -f '{{index .Config.Labels "com.docker.compose.project.config_files"}}' "$container")
+  [[ $files == "$app/compose.yaml,$images" ]] || die "проверьте файлы Compose у $service."
+  ref=$("${dc[@]}" config --images "$service")
+  tag=${ref##*:}
+  [[ $ref == "tomediya-$service:$tag" && $tag =~ ^[0-9a-f]{40}$ && ${current:-$tag} == "$tag" ]] || die "неожиданный образ $service."
+  [[ $(docker inspect -f '{{.State.Running}} {{.Config.Image}}' "$container") == "true $ref" ]] || die "проверьте контейнер $service."
+  [[ $(docker inspect -f '{{.Image}}' "$container") == "$(docker image inspect -f '{{.Id}}' "$ref")" ]] || die "тег $ref изменился."
+  grep -Fq "$ref" "$images" || die "в override отсутствует $ref."
+  current=$tag
+done
+tmp=$(mktemp -d)
+trap 'rm -rf -- "$tmp"' EXIT
+printf '%s %s\n' "$type" "$value" > "$tmp/key.pub"
+ssh-keygen -lf "$tmp/key.pub"
+cat > "$tmp/config" <<CONF
+APP_DIR=$app
+SOURCE_REPO=$repo
+COMPOSE_PROJECT_NAME=tomediya
+COMPOSE_FILE=$app/compose.yaml:$images
+PRODUCTION_IMAGES=$images
+STAGING_LOCK=/srv/tomediya-staging-source.git/staging-release.lock
+CONF
+# Only a forced command may invoke the root-owned dispatcher. No Docker group,
+# no access to the production .env or to the administrator's home directory.
+cat > "$tmp/rule" <<RULE
+Defaults!$release env_keep += "SSH_ORIGINAL_COMMAND"
+$user ALL=(root) NOPASSWD: NOSETENV: $release ""
+RULE
+visudo -cf "$tmp/rule"
+printf 'restrict,command="/usr/bin/sudo -n %s" %s %s tomediya-actions\n' "$release" "$type" "$value" > "$tmp/authorized_keys"
+git init -q --bare "$tmp/source.git"
+git -C "$tmp/source.git" remote add origin https://github.com/nklnkv/tomediya.git
+GIT_TERMINAL_PROMPT=0 git -C "$tmp/source.git" fetch --no-tags --depth=1 origin refs/heads/main
+cmp -s "$here/vps-release" <(git -C "$tmp/source.git" show FETCH_HEAD:deploy/vps-release) || die 'скрипт отличается от текущего main.'
+useradd --system --no-create-home --home-dir "$home" --shell /bin/sh "$user"
+install -d -o root -g root -m 0755 "$home" "$home/.ssh"
+mv "$tmp/source.git" "$repo"
+install -o root -g root -m 0600 "$tmp/config" "$config"
+install -o root -g root -m 0755 "$here/vps-release" "$release"
+install -o root -g root -m 0440 "$tmp/rule" "$rule"
+visudo -c >/dev/null || { rm -f -- "$rule"; die 'ошибка проверки sudoers.'; }
+install -o root -g root -m 0644 "$tmp/authorized_keys" "$home/.ssh/authorized_keys"
+echo "Установлен обработчик GitHub Actions. Прод не переключался: $current."
