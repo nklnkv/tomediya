@@ -130,6 +130,28 @@ async function checkCalendarMask(browser,site){
         heading.nextElementSibling.getBoundingClientRect().top-heading.getBoundingClientRect().bottom));
       assert.ok(gaps.length && gaps.every(gap=>gap===16),'Date to poster gap at '+width+'px');
     }
+    for(const [index,event] of events.slice(0,3).entries()){
+      event.id=(101+index)+'-'+(index+1);
+      event.start=events[0].start;
+      event.important=true;
+    }
+    await page.reload();
+    await page.locator('.story-link').first().waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    for(const width of [375,714,1008,1200]){
+      await page.setViewportSize({width,height:667});
+      const spacing=await page.evaluate(()=>{
+        const rect=selector=>document.querySelector(selector).getBoundingClientRect();
+        const story=rect('.story-face'),cards=[...document.querySelectorAll('.event-card')].map(el=>el.getBoundingClientRect());
+        const firstDate=rect('#events h2');
+        return [story.top-rect('header').bottom,story.left-cards[0].left,
+          rect('.story-link:nth-child(2)').left-story.right,firstDate.top-story.bottom,
+          cards[1].left===cards[0].left?cards[1].top-cards[0].bottom:cards[1].left-cards[0].right,
+          rect('.event-list-item:nth-child(4) h2').top-cards[2].bottom];
+      });
+      assert.deepEqual(spacing.slice(0,5),[16,0,8,48,16]);
+      if(width<720)assert.equal(spacing[5],48);
+    }
   }finally{await page.close();}
 }
 
