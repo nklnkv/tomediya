@@ -21,6 +21,10 @@ export function siteArtwork(layout) {
 
 export function bindHtml(source,values,inherited){
   const tree=parseFragment(source);
+  bindFields(tree,values,inherited);
+  return serialize(tree);
+}
+function bindFields(tree,values,inherited){
   walk(tree,n=>{
     const field=attribute(n,'data-field');
     if(!field)return;
@@ -32,13 +36,49 @@ export function bindHtml(source,values,inherited){
     const parent=tree.childNodes.find(n=>n.tagName==='main')||tree;
     parent.childNodes.push(...tree2.childNodes);
   }
-  return serialize(tree);
+}
+
+// Figma's 140px icon has a static 112px inner box. The animated frame can
+// move 4px beyond it. Bleed the paint underneath the frame, keeping the
+// padding box (and thus the photo, mask and pattern origin) at 14..126.
+function extendIconBackground(tree){
+  const main=tree.childNodes.find(n=>n.tagName==='main');
+  const group=node=>attribute(node,'data-flow-role')==='group';
+  const root=main?.childNodes.find(group);
+  const inner=root?.childNodes.find(group);
+  const style=inner?.attrs.find(a=>a.name==='style');
+  if(!style)return;
+  const css=style.value;
+  const property=(text,key)=>new RegExp('(?:^|;)\\s*'+key+'\\s*:\\s*([^;]+)').exec(text)?.[1].trim();
+  const inset=(text,size)=>property(text,'inset')===size ||
+    ['top','right','bottom','left'].every(side=>property(text,side)===size);
+  if(property(css,'position')!=='absolute' || !inset(css,'14px') || !/background(?:-color|-image)?:/.test(css))return;
+  style.value+=';margin:-6px;border:6px solid transparent;border-radius:0;background-clip:border-box;overflow:visible';
+  if(css.includes('gradient('))style.value+=';background-origin:border-box';
+  // Full-size photo and decoration layers must reach the same edge.
+  for(const layer of inner.childNodes.filter(group)){
+    const paint=layer.attrs.find(a=>a.name==='style');
+    if(!paint || property(paint.value,'position')!=='absolute')continue;
+    const fillsBox=property(paint.value,'left')==='0px' && property(paint.value,'top')==='0px' &&
+      property(paint.value,'width')==='112px' && property(paint.value,'height')==='112px';
+    if(fillsBox || inset(paint.value,'0px')){
+      paint.value+=';left:-6px;top:-6px;width:124px;height:124px';
+    }
+  }
 }
 
 export const webPolicy="sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'";
 export function webDocument(layout,values,photo,format){
   const [w,h]=layout.canvas;
-  const body=(values?bindHtml(layout.html,values):layout.html).replaceAll('{{PHOTO}}',photo||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=');
+  const icon=format==='important' && layout.iconOnly && w===140 && h===140;
+  let html=layout.html;
+  if(values || icon){
+    const tree=parseFragment(html);
+    if(values)bindFields(tree,values);
+    if(icon)extendIconBackground(tree);
+    html=serialize(tree);
+  }
+  const body=html.replaceAll('{{PHOTO}}',photo||'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=');
   if(format==='important'){
     // The story frame is 140 × 140 CSS pixels at every breakpoint. Keep positioned
     // HTML in its own document so mobile browsers scale the photo and mask together.

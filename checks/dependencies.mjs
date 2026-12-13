@@ -514,6 +514,17 @@ test('panel writes → preview, export and public website read the same data acr
     const battleBrowser=await launchRenderer();
     try{
       const page=await battleBrowser.newPage({viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
+      // A template's background must cover the moving edge without shifting its artwork.
+      await page.goto(panel+'/event-cards/?template=basic&imported=шоу+для+женщин&format=important');
+      const icon=page.locator('.story-art iframe').contentFrame();
+      const bounds=await icon.locator('main img').last().evaluate(img=>{
+        const bg=img.closest('[style*="background-image"]');
+        const rect=bg.getBoundingClientRect();
+        const photo=img.getBoundingClientRect();
+        return [rect.left,rect.top,rect.right,rect.bottom,getComputedStyle(bg).borderRadius,
+          ...[photo.left,photo.top,photo.width,photo.height].map(Math.round)];
+      });
+      assert.deepEqual(bounds,[8,8,132,132,'0px',28,32,62,59]);
       for (const url of [site, panel+'/event-cards/?template=basic&imported=битва&format=important']) {
         await page.goto(url);
         const thumb=page.locator('.story-link').first();
@@ -525,7 +536,7 @@ test('panel writes → preview, export and public website read the same data acr
           const canvas=img.closest('.story-flow-canvas');
           const mask=img.parentElement;
           const inner=mask.parentElement;
-          return [canvas.offsetWidth,canvas.offsetHeight,inner.offsetLeft,inner.offsetTop,inner.offsetWidth,inner.offsetHeight,mask.offsetWidth,mask.offsetHeight,
+          return [canvas.offsetWidth,canvas.offsetHeight,inner.offsetLeft+inner.clientLeft,inner.offsetTop+inner.clientTop,inner.clientWidth,inner.clientHeight,mask.offsetWidth,mask.offsetHeight,
             getComputedStyle(mask).clipPath.startsWith('polygon('),getComputedStyle(img).objectFit,
             getComputedStyle(inner).backgroundImage.startsWith('linear-gradient(')];
         });
