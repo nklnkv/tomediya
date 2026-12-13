@@ -43,7 +43,7 @@ header {
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
 main { max-width:1200px; margin:auto; --gutter:16px; --day-gap:48px; --card-gap:16px }
-#important-events { display:flex; gap:8px; overflow-x:auto; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scrollbar-width:none; padding:16px var(--gutter) calc(var(--day-gap) - var(--card-gap)); scroll-padding-inline:var(--gutter) }
+#important-events { display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scrollbar-width:none; padding:16px var(--gutter) calc(var(--day-gap) - var(--card-gap)); scroll-padding-inline:var(--gutter) }
 @media (any-pointer:fine) { #important-events { scroll-snap-type:none } }
 #important-events::-webkit-scrollbar { display:none }
 #events article.event-card { border-radius:0 }

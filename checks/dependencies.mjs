@@ -189,6 +189,13 @@ async function checkCalendarMask(browser,site){
     });
     assert.deepEqual(sizes,[[140,112,112],[144.9,115.92,115.92],[149.8,119.84,119.84]]);
     assert.equal(await first.locator('.story-rim').evaluate(el=>getComputedStyle(el,'::before').animationDuration),'8s');
+    // At 45 degrees the spinning gradient extends furthest beyond the icon.
+    assert.equal(await page.locator('#important-events').evaluate(rail=>{
+      const gradient=rail.getAnimations({subtree:true}).find(a=>a.animationName==='story-gradient');
+      gradient.pause();
+      gradient.currentTime=1000;
+      return rail.scrollHeight-rail.clientHeight;
+    }),0,'The animated rim must not add vertical scrolling to the important events');
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.evaluate(()=>document.fonts.ready);
     for(const width of [375,714,1008,1200]){
