@@ -541,9 +541,22 @@ test('panel writes → preview, export and public website read the same data acr
       await page.goto(site+'/events/101-202');
       const banner=page.locator('.detail-hero iframe');
       await banner.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
-      const bounds=await banner.boundingBox(),heading=await page.locator('.detail-heading').boundingBox();
-      assert.ok(Math.abs(bounds.width/bounds.height-344/115)<0.01);
-      assert.ok(Math.abs(heading.y-bounds.y-bounds.height-16)<1);
+      for(const width of [393,320,768]){
+        await page.setViewportSize({width,height:716});
+        await page.waitForFunction(()=>{
+          const frame=document.querySelector('.detail-hero iframe');
+          return Math.abs(frame.getBoundingClientRect().width-frame.parentElement.clientWidth)<1;
+        },null,{timeout:3000});
+        const bounds=await banner.boundingBox(),heading=await page.locator('.detail-heading').boundingBox();
+        assert.ok(Math.abs(bounds.width/bounds.height-344/115)<0.01);
+        assert.ok(Math.abs(heading.y-bounds.y-bounds.height-16)<1);
+        // Check the paint at both far edges, not just the iframe dimensions.
+        const {data,info}=await sharp(await page.locator('.detail-hero').screenshot()).removeAlpha().raw().toBuffer({resolveWithObject:true});
+        for(const [x,y] of [[info.width-3,Math.floor(info.height/2)],[Math.floor(info.width/2),info.height-3]]){
+          const offset=(y*info.width+x)*info.channels;
+          assert.deepEqual([...data.subarray(offset,offset+3)],[18,52,86]);
+        }
+      }
       await page.setViewportSize({width:1280,height:720});
       await page.goto(site);
       for(const selector of ['.event-card .catalog-artwork','.story-flow-canvas > img']){
