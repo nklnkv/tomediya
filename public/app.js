@@ -237,13 +237,15 @@ const posterSizes = new ResizeObserver(entries=>{
 function renderImportantEvents(upcoming) {
   const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
   const ordered=upcoming.filter(event=>event.important).sort((a,b)=>(a.importantRank??Infinity)-(b.importantRank??Infinity));
+  let featuredDay;
   for (const event of ordered) {
     const id = event.id.split('-')[0];
     if (seen.has(id)) continue;
     seen.add(id);
-    const start = new Date(event.start);
+    const start = new Date(event.start), dateKey = dayKey.format(start);
+    featuredDay ??= dateKey;
     const link = importantCard({template:event.template,title:event.title,dateLabel:dateFmt.format(start),
-      dateKey:dayKey.format(start),webLayout:event.webLayouts?.important,
+      dateKey,webLayout:event.webLayouts?.important,
       // A scaled iframe rounds its contents separately from the animated rim.
       importantFlow:seen.size===1 || event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     fragment.append(link);
@@ -251,6 +253,7 @@ function renderImportantEvents(upcoming) {
   rail.replaceChildren(fragment);
   get('important-section').hidden = !seen.size;
   updateStoryMotion();
+  return featuredDay;
 }
 const reducedStoryMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function updateStoryMotion() {
@@ -332,13 +335,13 @@ function render() {
     groups.get(key).push(event);
   }
   days = [...groups.keys()].sort();
-  renderImportantEvents(days.flatMap(key => groups.get(key)));
+  const featuredDay = renderImportantEvents(days.flatMap(key => groups.get(key)));
   selected = days[0];
   rendered = 0;
   posterSizes.disconnect();
   list.replaceChildren();
   appendThrough(batch);
-  calendar();
+  calendar(featuredDay);
   syncSelection();
   status.hidden = days.length > 0;
   status.textContent = status.hidden ? '' : 'Пока нет ближайших мероприятий.';
@@ -456,7 +459,7 @@ function bindCalendarArrow(button, direction) {
     origin = undefined;
   };
 }
-function calendar() {
+function calendar(featuredDay) {
   dates.replaceChildren();
   dates.scrollLeft = 0;
   let previousMonth, row;
@@ -471,9 +474,12 @@ function calendar() {
       previousMonth = monthKey;
     }
     button.dataset.date = key;
-    button.setAttribute('aria-label',dateLabel(key));
+    const featured = key === featuredDay;
+    if (featured) button.classList.add('featured');
+    button.setAttribute('aria-label',dateLabel(key) + (featured ? ', главное событие' : ''));
     const name = weekday.format(date);
-    button.append(el('b','',String(Number(key.slice(-2)))),el('small',[6,0].includes(date.getUTCDay())?'weekend':'',name));
+    const weekend = !featured && [6,0].includes(date.getUTCDay());
+    button.append(el('b','',String(Number(key.slice(-2)))),el('small',weekend?'weekend':'',name));
     row.append(button);
     bindDay(button,key);
   }

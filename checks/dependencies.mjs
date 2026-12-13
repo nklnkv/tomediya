@@ -94,6 +94,8 @@ async function checkCalendarMask(browser,site){
     await page.goto(site);
     const dates=page.locator('#dates');
     await dates.locator('.date').first().waitFor();
+    const featured=dates.locator('.date.featured');
+    assert.equal(await featured.count(),0);
     await page.locator('.rail img').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
     await page.evaluate(()=>document.fonts.ready);
     const hints=await page.locator('.shortcuts button:disabled small').evaluateAll(nodes=>nodes.map(el=>{
@@ -203,6 +205,25 @@ async function checkCalendarMask(browser,site){
       assert.deepEqual(spacing.slice(0,5),[16,0,8,48,16]);
       if(width<720)assert.equal(spacing[5],48);
     }
+    // The top-ranked event starts on Sunday in Tomsk, still Saturday in UTC.
+    Object.assign(events[3],{id:'104-4',important:true,importantRank:0,start:'2099-01-03T18:00:00Z'});
+    await page.setViewportSize({width:375,height:667});
+    await page.reload();
+    await featured.waitFor({timeout:5000});
+    assert.equal(await featured.getAttribute('data-date'),'2099-01-04');
+    assert.equal(await first.locator('time').getAttribute('datetime'),await featured.getAttribute('data-date'));
+    const featuredStyle=()=>featured.evaluate(el=>{
+      const style=getComputedStyle(el);
+      const outline=getComputedStyle(document.getElementById('dates'),'::before');
+      return [el.ariaPressed,style.backgroundImage.startsWith('conic-gradient'),style.backgroundOrigin,
+        style.color,getComputedStyle(el.querySelector('small')).color,outline.backgroundImage.startsWith('conic-gradient')];
+    });
+    const filled=['false',true,'border-box','rgb(24, 24, 25)','rgb(24, 24, 25)',false];
+    assert.deepEqual(await featuredStyle(),filled);
+    await featured.tap();
+    assert.deepEqual(await featuredStyle(),['true',false,'padding-box','rgb(240, 238, 227)','rgb(163, 162, 154)',true]);
+    await dates.locator('.date').first().tap();
+    assert.deepEqual(await featuredStyle(),filled);
   }finally{await page.close();}
 }
 

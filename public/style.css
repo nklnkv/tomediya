@@ -126,6 +126,8 @@ nav {
 .rail:has(> #next:not([hidden])) { --right-clear:min(7%,28px); --right-solid:min(12%,48px) }
 #dates {
   --pad:11px;
+  --featured-gradient:conic-gradient(#ff4980 30.7deg, #ff7f3e 50deg, var(--yellow) 66.4deg 117deg,
+    #93e663 151.5deg, #27e9d2 178.4deg 245.9deg, #7ea1ff 263.2deg, #ff4980 290.6deg);
   --date-mask:linear-gradient(black,black) top / 100% 15px no-repeat,
     linear-gradient(to right,transparent var(--left-clear,0px),black var(--left-solid,0px),
       black calc(100% - var(--right-solid,0px)),transparent calc(100% - var(--right-clear,0px))) bottom / 100% 40px no-repeat;
@@ -147,8 +149,15 @@ nav {
 .date b { font-size:18px; line-height:14px; font-weight:500 }
 .date small { margin-top:3px; font-size:10px; line-height:12px; font-weight:500; color:var(--muted) }
 .date .weekend { color:#ff4980; font-weight:1000 }
+.date.featured[aria-pressed=false] { background:var(--featured-gradient) border-box; color:var(--bg) }
+.date.featured[aria-pressed=false] small { color:inherit }
 #dates::before, .shortcuts::before { content:""; position:absolute; pointer-events:none; border:2px solid currentColor; box-sizing:border-box; opacity:0 }
-#dates::before { left:-2px; top:15px; width:44px; height:40px; border-radius:6px; transform:translateX(var(--selection-x,var(--pad))) }
+#dates::before { z-index:1; left:-2px; top:15px; width:44px; height:40px; border-radius:6px; transform:translateX(var(--selection-x,var(--pad))) }
+#dates:has(.date.featured[aria-pressed=true])::before {
+  border:0; padding:2px; background:var(--featured-gradient);
+  mask:linear-gradient(black,black) content-box, linear-gradient(black,black);
+  mask-composite:exclude;
+}
 #dates:has(.date[aria-pressed=true])::before, .shortcuts:has([aria-pressed=true])::before { opacity:1 }
 .shortcuts::before { inset-block:9px; left:calc(var(--inset) - 2px); width:calc(50% - var(--inset) + 4px); border-radius:6px }
 .shortcuts[data-position=tomorrow]::before { transform:translateX(calc(100% - 4px)) }
