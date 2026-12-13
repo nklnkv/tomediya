@@ -277,41 +277,38 @@ function mountStoryFlow(root, art) {
   return true;
 }
 
-let nextStoryShape = 0;
-
-function svgNode(tag, attributes = {}) {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key,value] of Object.entries(attributes)) node.setAttribute(key,value);
-  return node;
-}
-
-// Move corners inward so the clip never exposes the edges of the 112px artwork.
+// Keep all three layers in the same 140px coordinate system. The artwork
+// stays fixed while the contours move together inside its 112px bounds.
 const rimWidth = 4, gap = 2;
 const storyInset = (140 - 112) / 2 - rimWidth - gap;
+const storyFrames = new WeakMap();
 
 function frameStory(icon, art) {
-  const id = 'story-shape-' + ++nextStoryShape;
-  const poses = Array.from({length:5},()=>roundedShape(inwardCornerOffsets(6),storyInset,22,140,140));
-  poses.push(poses[0]);
-  const svg = svgNode('svg',{class:'story-outline',viewBox:'0 0 140 140','aria-hidden':'true'});
-  const defs = svgNode('defs');
-  const path = svgNode('path',{id,d:poses[0]});
-  path.append(svgNode('animate',{attributeName:'d',values:poses.join(';'),
-    dur:'16s',repeatCount:'indefinite',calcMode:'spline',
-    keyTimes:'0;0.2;0.4;0.6;0.8;1',keySplines:Array(5).fill('0.42 0 0.58 1').join(';')}));
-  const clip = svgNode('clipPath',{id:id+'-clip'});
-  clip.append(svgNode('use',{href:'#'+id}));
-  const mask = svgNode('mask',{id:id+'-rim',maskUnits:'userSpaceOnUse',x:0,y:0,width:140,height:140});
-  mask.append(svgNode('use',{href:'#'+id,fill:'none',stroke:'white','stroke-width':2*rimWidth}));
-  defs.append(path,clip,mask);
-  svg.append(defs,svgNode('use',{href:'#'+id,fill:'none',stroke:'var(--bg)','stroke-width':2*(rimWidth+gap)}));
   const rim = element('span','story-rim');
-  rim.style.mask = 'url(#'+id+'-rim)';
-  icon.style.clipPath = 'url(#'+id+'-clip)';
-  icon.append(art,svg,rim);
+  const outline = element('span','story-outline');
+  icon.append(rim,outline,art);
+  const poses = Array.from({length:5},()=>inwardCornerOffsets(6));
+  storyFrames.set(icon,{rim,outline,art,poses});
+  setStoryTime(icon,0);
 }
 
-
+export function setStoryTime(icon,ms) {
+  const frame = storyFrames.get(icon);
+  if (!frame || frame.time===ms) return;
+  frame.time=ms;
+  const {poses,rim,outline,art}=frame;
+  const phase=ms/3200;
+  const step=Math.floor(phase), t=phase-step;
+  const eased=t*t*(3-2*t);
+  const from=poses[step%poses.length], to=poses[(step+1)%poses.length];
+  const offsets=from.map(([x,y],i)=>[x+(to[i][0]-x)*eased,y+(to[i][1]-y)*eased]);
+  // One scroll sample drives the outer edge, the dark gap and the photo.
+  // Avoid SVG <use> masks that can retain different animation frames in Safari.
+  const contour=depth=>'path("'+roundedShape(offsets,storyInset+depth,22-depth,140,140)+'")';
+  rim.style.clipPath=contour(0);
+  outline.style.clipPath=contour(rimWidth);
+  art.style.clipPath=contour(rimWidth+gap);
+}
 
 export function importantArtwork({template,photoUrl,webLayout,artworkHtml,importantFlow,flowRoot,colorIndex=1}) {
   const art = element('span','story-art');

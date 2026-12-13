@@ -1,5 +1,5 @@
 import * as booking from '/booking.js';
-import {eventCard, importantCard, inwardCornerOffsets, roundedShape} from '/event-cards/card.js';
+import {eventCard, importantCard, setStoryTime, inwardCornerOffsets, roundedShape} from '/event-cards/card.js';
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
 const shortcuts = document.querySelector('.shortcuts');
@@ -259,11 +259,9 @@ function updateStoryMotion() {
   const maxAngle = Math.PI / 10;
   const scrollTime = reducedStoryMotion.matches ? 0 : Math.abs(storyRail.scrollLeft) * 20;
   for (const item of storyRail.children) {
-    const outline = item.querySelector('.story-outline');
-    if (!outline.animationsPaused()) outline.pauseAnimations();
-    outline.setCurrentTime(scrollTime / 1000);
     const bounds = item.getBoundingClientRect();
     const overlap = Math.min(bounds.right,rail.right) - Math.max(bounds.left,rail.left);
+    if (overlap>0) setStoryTime(item.querySelector('.story-icon'),scrollTime);
     if (!bounds.width || overlap >= bounds.width || reducedStoryMotion.matches) {
       item.classList.remove('at-scroll-edge');
       item.style.removeProperty('opacity');

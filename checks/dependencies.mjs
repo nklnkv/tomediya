@@ -448,8 +448,18 @@ test('panel writes → preview, export and public website read the same data acr
           rail.scrollLeft=x;
           await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
           nodes.forEach((node,i)=>{
-            const {x,y,width,height}=node.querySelector('.story-outline path').getBBox();
-            frames[i].poses.push([x,y,x+width,y+height]);
+            const ctx=document.createElement('canvas').getContext('2d');
+            const edges=['.story-rim','.story-outline','.story-art'].map(selector=>{
+              const clip=node.querySelector(selector).style.clipPath;
+              const path=new Path2D(clip.split('"')[1]);
+              return [[-1,0],[0,-1],[1,0],[0,1]].map(([dx,dy])=>{
+                for(let d=0;d<32;d+=0.1){
+                  if(ctx.isPointInPath(path,70+dx*(70-d),70+dy*(70-d)))return d;
+                }
+                throw Error('Missing story contour: '+selector);
+              });
+            });
+            frames[i].poses.push(edges);
           });
         }
         rail.removeAttribute('style');
@@ -461,8 +471,12 @@ test('panel writes → preview, export and public website read the same data acr
       for(const {poses} of frames){
         assert.deepEqual(poses[0],poses.at(-1));
         assert.notDeepEqual(poses[0],poses[1],'Scrolling moves the corners, not just their curvature');
-        for(const [left,top,right,bottom] of poses){
-          assert.ok(left>=8 && top>=8 && right<=132 && bottom<=132,'Keep the artwork under the 4px rim and 2px gap');
+        for(const [rim,outline,art] of poses){
+          for(let side=0;side<4;side++){
+            assert.ok(art[side]>=13.99,'Clip inside the 112px artwork');
+            assert.ok(Math.abs(outline[side]-rim[side]-4)<0.35,'Consistent 4px rim');
+            assert.ok(Math.abs(art[side]-outline[side]-2)<0.25,'Consistent 2px gap');
+          }
         }
       }
       const animations=()=>links.evaluateAll(nodes=>nodes.map(node=>[
@@ -707,9 +721,8 @@ test('panel writes → preview, export and public website read the same data acr
           ...[photo.left,photo.top,photo.width,photo.height].map(Math.round)];
       });
       assert.deepEqual(bounds,[14,14,126,126,28,32,62,59]);
-      const strokes=await page.locator('.story-outline').evaluate(svg=>
-        [...svg.querySelectorAll('use[stroke]')].map(use=>Number(use.getAttribute('stroke-width'))/2));
-      assert.deepEqual(strokes,[4,6],'4px visible rim and 2px gap inside the clip');
+      const layers=page.locator('.story-icon > .story-rim, .story-icon > .story-outline, .story-icon > .story-art');
+      assert.deepEqual(await layers.evaluateAll(nodes=>nodes.map(el=>getComputedStyle(el).clipPath.startsWith('path('))),[true,true,true]);
       for (const url of [site, panel+'/event-cards/?template=basic&imported=битва&format=important']) {
         await page.goto(url);
         const thumb=page.locator('.story-link').first();
