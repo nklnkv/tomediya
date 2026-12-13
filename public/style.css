@@ -17,7 +17,7 @@ html { background:var(--bg) }
 [hidden] { display:none !important }
 body { margin:0; padding-top:var(--header-height); background:var(--bg); color:var(--text); font:500 14px/1.35 var(--font) }
 .page-content { display:flow-root; min-height:calc(100vh - var(--header-height)); background:var(--bg) }
-body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,127px) + env(safe-area-inset-bottom)) }
+body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,159px) + env(safe-area-inset-bottom)) }
 button,input,select { font:inherit }
 button,summary { cursor:pointer }
 button { border:0 }
@@ -64,6 +64,10 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item + .event-list-item[id] { margin-top:calc(var(--day-gap,40px) - var(--gap)) }
 .event-list-item .event-card { height:min(calc(56cqw + 17.92px),210px) }
 @media (prefers-reduced-motion:no-preference) {
+  #important-events > .story-link:first-child .story-icon { animation:story-breathe 4.8s ease-in-out infinite }
+  #important-events > .story-link:first-child .story-rim::before { animation:story-gradient 12s linear infinite }
+  @keyframes story-breathe { 0%,100% { scale:1 } 50% { scale:1.035 } }
+  @keyframes story-gradient { to { transform:rotate(1turn) } }
   #important-events .story-face { transition:scale 160ms ease-out, transform 140ms ease-out }
   #important-events .story-link:active > .story-face { transform:translateY(2px) scale(.99); transition-duration:65ms }
   .story-link.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
@@ -101,7 +105,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 footer { margin:58px auto 28px; color:var(--muted); font-size:8px }
 nav {
   position:fixed; z-index:2; bottom:0; width:100%; padding-bottom:env(safe-area-inset-bottom);
-  color:var(--text); --calendar-muted:rgb(240 238 227 / 70%);
+  color:var(--text);
 }
 .calendar-blur { --direction:to top }
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
@@ -121,7 +125,7 @@ nav {
   .event-list-item { scroll-margin-top:calc(var(--header-bar) + var(--day-gap,40px)) }
   body:has(#booking[open]) .page-content { overflow-y:hidden }
 }
-.calendar { position:relative; max-width:640px; margin:auto; padding-block:8px }
+.calendar { position:relative; max-width:640px; margin:auto; padding-block:24px }
 .rail { position:relative; height:55px }
 /* Fade just the 40px date band. The sticky month and arrows stay outside the fade. */
 .rail:has(> #prev:not([hidden])) { --left-clear:min(7%,28px); --left-solid:min(12%,48px) }
@@ -140,14 +144,14 @@ nav {
 #dates::after { content:""; flex:none; width:var(--pad) }
 .calendar-month { flex:none; display:flex; flex-direction:column; padding-top:1px; min-width:0 }
 .calendar-month + .calendar-month { margin-left:28px }
-.month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-size:10px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75; text-transform:uppercase; color:var(--calendar-muted); text-box:trim-both cap alphabetic }
+.month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-size:10px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75; text-transform:uppercase; color:#f0eee3b3; text-box:trim-both cap alphabetic }
 .month-days { display:grid; grid-auto-flow:column; grid-auto-columns:40px }
 .date { appearance:none; width:40px; min-width:0; height:36px; border:2px solid transparent; background:transparent; color:inherit; border-radius:4px; padding:3px 0 0; text-transform:uppercase; font-variation-settings:"wdth" 75 }
 .date b,.date small { display:block }
 .tap-switch { position:absolute; inset:0; z-index:1; cursor:inherit }
 :disabled > .tap-switch, [aria-disabled=true] > .tap-switch { pointer-events:none }
 .date b { font-size:18px; line-height:14px; font-weight:500 }
-.date small { margin-top:3px; font-size:10px; line-height:12px; font-weight:500; color:var(--calendar-muted) }
+.date small { margin-top:3px; font-size:10px; line-height:12px; font-weight:500; color:var(--muted) }
 .date .weekend { color:#ff4980; font-weight:1000 }
 #dates::before, .shortcuts::before { content:""; position:absolute; pointer-events:none; border:2px solid currentColor; box-sizing:border-box; opacity:0 }
 #dates::before { left:-2px; top:15px; width:44px; height:40px; border-radius:6px; transform:translateX(var(--selection-x,var(--pad))) }

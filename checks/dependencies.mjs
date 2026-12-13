@@ -73,6 +73,12 @@ async function checkCalendarMask(browser,site){
     assert.deepEqual(hints,[[22,true],[22,true]]);
     assert.equal(await page.locator('nav').evaluate(nav=>getComputedStyle(nav).backgroundColor),'rgba(0, 0, 0, 0)');
     assert.ok(await page.locator('.calendar-blur').isVisible());
+    const calendar=await page.locator('.calendar').evaluate(el=>{
+      const style=getComputedStyle(el);
+      const color=selector=>getComputedStyle(el.querySelector(selector)).color;
+      return [style.paddingTop,style.paddingBottom,el.offsetHeight,color('.date b'),color('.date small:not(.weekend)'),color('.date .weekend')];
+    });
+    assert.deepEqual(calendar,['24px','24px',159,'rgb(240, 238, 227)','rgb(163, 162, 154)','rgb(255, 73, 128)']);
     const card=page.locator('.event-list-item').nth(2);
     for(const reducedMotion of ['no-preference','reduce']){
       await page.emulateMedia({reducedMotion});
@@ -330,6 +336,29 @@ test('panel writes → preview, export and public website read the same data acr
       const links=schedulePage.locator('#important-events .story-link');
       await links.nth(1).waitFor();
       assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/103-204','/events/101-202']);
+      // Swiping changes the corners but never shifts or resizes the artwork.
+      const frames=await links.evaluateAll(nodes=>nodes.map(node=>{
+        const svg=node.querySelector('.story-outline');
+        const path=svg.querySelector('path');
+        const poses=[0,3.2,6.4,9.6,12.8].map(time=>{
+          svg.setCurrentTime(time);
+          const {x,y,width,height}=path.getBBox();
+          return [x,y,width,height,path.getTotalLength()];
+        });
+        return {poses,gradient:getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage};
+      }));
+      assert.deepEqual(frames[0],frames[1]);
+      assert.match(frames[0].gradient,/conic-gradient/);
+      const animations=()=>links.evaluateAll(nodes=>nodes.map(node=>[
+        getComputedStyle(node.querySelector('.story-icon')).animationName,
+        getComputedStyle(node.querySelector('.story-rim'),'::before').animationName
+      ]));
+      assert.deepEqual(await animations(),[['story-breathe','story-gradient'],['none','none']]);
+      await schedulePage.emulateMedia({reducedMotion:'reduce'});
+      assert.deepEqual(await animations(),[['none','none'],['none','none']]);
+      await schedulePage.emulateMedia({reducedMotion:'no-preference'});
+      for(const pose of frames[0].poses)assert.deepEqual(pose.slice(0,4),[8,8,124,124]);
+      assert.notEqual(frames[0].poses[0][4],frames[0].poses[1][4]);
       await schedulePage.goto(panel+'/#important');
       await schedulePage.getByRole('button',{name:'Убрать из важных: Другой артист'}).click();
       await schedulePage.waitForFunction(()=>document.querySelector('.important-order ol')?.getAttribute('aria-busy')==='false');
@@ -388,7 +417,7 @@ test('panel writes → preview, export and public website read the same data acr
     }
     const viewer=await launchRenderer();
     try{
-      const page=await viewer.newPage();
+      const page=await viewer.newPage({reducedMotion:'reduce'});
       await page.goto(site);
       for(const selector of ['.event-card .catalog-artwork','.story-art .catalog-artwork']){
         const frame=page.locator(selector).first();
@@ -525,17 +554,17 @@ test('panel writes → preview, export and public website read the same data acr
     const battleBrowser=await launchRenderer();
     try{
       const page=await battleBrowser.newPage({viewport:{width:390,height:844},deviceScaleFactor:3,isMobile:true,hasTouch:true});
-      // A template's background must cover the moving edge without shifting its artwork.
+      // The shared frame must preserve the exported artwork bounds and portrait.
       await page.goto(panel+'/event-cards/?template=basic&imported=шоу+для+женщин&format=important');
       const icon=page.locator('.story-art iframe').contentFrame();
       const bounds=await icon.locator('main img').last().evaluate(img=>{
         const bg=img.closest('[style*="background-image"]');
         const rect=bg.getBoundingClientRect();
         const photo=img.getBoundingClientRect();
-        return [rect.left,rect.top,rect.right,rect.bottom,getComputedStyle(bg).borderRadius,
+        return [rect.left,rect.top,rect.right,rect.bottom,
           ...[photo.left,photo.top,photo.width,photo.height].map(Math.round)];
       });
-      assert.deepEqual(bounds,[8,8,132,132,'0px',28,32,62,59]);
+      assert.deepEqual(bounds,[14,14,126,126,28,32,62,59]);
       const strokes=await page.locator('.story-outline').evaluate(svg=>
         [...svg.querySelectorAll('use[stroke]')].map(use=>Number(use.getAttribute('stroke-width'))/2));
       assert.deepEqual(strokes,[4,6],'4px visible rim and 2px gap inside the clip');

@@ -231,7 +231,7 @@ export function cornerOffsets(maxRadius) {
     return [radius * Math.cos(angle), radius * Math.sin(angle)];
   });
 }
-export function roundedShape(offsets,inset,radius,width,height) {
+export function roundedShape(offsets,inset,radii,width,height) {
   const corners = [[inset,inset],[width-inset,inset],[width-inset,height-inset],[inset,height-inset]]
     .map(([x,y],i) => [x+offsets[i][0],y+offsets[i][1]]);
   let path = '';
@@ -242,6 +242,7 @@ export function roundedShape(offsets,inset,radius,width,height) {
       return [dx/length,dy/length];
     }
     const incoming = direction((i+3)%4), outgoing = direction((i+1)%4);
+    const radius = Array.isArray(radii) ? radii[i] : radii;
     const point = (a,b) => [x+radius*(a*incoming[0]+b*outgoing[0]),y+radius*(a*incoming[1]+b*outgoing[1])]
       .map(n=>n.toFixed(2)).join(' ');
     // Two tangent cubics create a continuous, superellipse-like corner.
@@ -273,18 +274,22 @@ function svgNode(tag, attributes = {}) {
   return node;
 }
 
+// The same 112px artwork box is used by native, SVG and HTML icons.
+// Animate corner curvature only, keeping each side and the artwork stationary.
+const rimWidth = 4, gap = 2;
+const storyInset = (140 - 112) / 2 - rimWidth - gap;
+const storyPoses = [
+  [22,22,22,22], [26,20,24,21], [21,25,20,26],
+  [24,21,26,20], [20,26,21,25], [22,22,22,22]
+].map(radii=>roundedShape(Array(4).fill([0,0]),storyInset,radii,140,140));
+
 function frameStory(icon, art) {
   const id = 'story-shape-' + ++nextStoryShape;
-  // The clip hides the outer half of each stroke. Keep the artwork inset at 14px.
-  const rimWidth = 4, gap = 2;
-  const inset = 14 - rimWidth - gap;
-  const poses = Array.from({length:5},()=>roundedShape(cornerOffsets(4),inset,20,140,140));
-  poses.push(poses[0]);
   const svg = svgNode('svg',{class:'story-outline',viewBox:'0 0 140 140','aria-hidden':'true'});
   const defs = svgNode('defs');
-  const path = svgNode('path',{id,d:poses[0]});
-  path.append(svgNode('animate',{attributeName:'d',values:poses.join(';'),
-    dur:(14 + Math.random()*6)+'s',repeatCount:'indefinite',calcMode:'spline',
+  const path = svgNode('path',{id,d:storyPoses[0]});
+  path.append(svgNode('animate',{attributeName:'d',values:storyPoses.join(';'),
+    dur:'16s',repeatCount:'indefinite',calcMode:'spline',
     keyTimes:'0;0.2;0.4;0.6;0.8;1',keySplines:Array(5).fill('0.42 0 0.58 1').join(';')}));
   const clip = svgNode('clipPath',{id:id+'-clip'});
   clip.append(svgNode('use',{href:'#'+id}));
@@ -344,7 +349,6 @@ export function importantCard(options) {
   const date = element('time','story-date',dateLabel);
   date.dateTime = dateKey;
   const icon = element('span','story-icon');
-  icon.style.setProperty('--story-gradient-angle', Math.random() * 360 + 'deg');
   const face = element('span','story-face');
   frameStory(icon,importantArtwork(options));
   face.append(date,icon,element('span','story-title',title));
