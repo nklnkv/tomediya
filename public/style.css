@@ -212,11 +212,27 @@ body:has(#booking[open]) { overflow:hidden }
   @keyframes booking-wave { to { background-position-y:calc(-48 * var(--wave-height)) } }
 }
 @media (max-width:719px) {
-  .booking-bar { flex-direction:column; align-items:flex-start; justify-content:center; padding:12px 48px 12px 16px; gap:8px; min-height:48px }
+  #booking {
+    --booking-top:calc(16px + env(safe-area-inset-top));
+    --booking-bottom:calc(16px + env(safe-area-inset-bottom));
+    inset-block:var(--booking-top) var(--booking-bottom);
+    height:calc(100dvh - var(--booking-top) - var(--booking-bottom));
+    overflow:visible;
+  }
+  .booking-bar { position:static; flex-direction:column; justify-content:center; padding:12px 16px; gap:8px; min-height:48px; border-radius:8px 8px 0 0; text-align:center }
   #booking-title { font-size:12px; line-height:13px }
   #booking-title,.booking-date { text-box:trim-both cap alphabetic }
   .booking-date { font-size:8px; line-height:12px; font-weight:900 }
-  .booking-bar button { top:50%; transform:translateY(-50%) }
+  .booking-bar button {
+    z-index:1; left:50%; right:auto; bottom:-8px; transform:translateX(-50%);
+    width:48px; height:48px; border-radius:8px; background-color:var(--yellow);
+  }
+  /* Leave the checkout footer clear of the floating close button. */
+  .booking-body { margin-bottom:40px }
+  .booking-loader { max-width:calc(100vw - 64px) }
+  @media (max-height:400px) {
+    .booking-loader { position:static; transform:none; margin:auto }
+  }
 }
 @media (min-width:720px) {
   #booking { --booking-inset:clamp(24px,5.556vw,80px); border-radius:16px }

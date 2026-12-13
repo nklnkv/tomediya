@@ -54,6 +54,36 @@ async function request(origin,path,body){
 async function json(origin,path,body){return (await request(origin,path,body)).json();}
 async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
 
+async function checkMobileBooking(browser,site){
+  const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true});
+  try{
+    const events=[11,15].map((hour,index)=>({
+      id:'101-'+(202+index),title:'Лучший стендап',start:new Date(Date.UTC(2099,11,4,hour)).toISOString()
+    }));
+    await page.route('**/api/events',route=>route.fulfill({json:{events}}));
+    await page.route('https://cdn.qtickets.tech/openapi.js',route=>route.fulfill({
+      contentType:'text/javascript',body:'window.qTickets=class{constructor(options){window.checkout=options}}'
+    }));
+    await page.goto(site+'/events/101-202');
+    await page.locator('.buy-tickets').nth(1).tap();
+    const dialog=page.locator('#booking[open]');
+    await dialog.waitFor();
+    await page.evaluate(()=>document.fonts.ready);
+    assert.match(await dialog.locator('.booking-date').textContent(),/22:00/);
+    const geometry=await dialog.evaluate(el=>{
+      const rect=selector=>el.querySelector(selector).getBoundingClientRect();
+      const close=rect('button'),bar=rect('.booking-bar'),title=rect('#booking-title');
+      return [bar.x,bar.y,bar.width,bar.height,Math.abs(title.x+title.width/2-187.5)<0.1,close.width,close.height,
+        close.x+close.width/2,close.bottom-el.getBoundingClientRect().bottom,rect('.booking-body').bottom<=close.top];
+    });
+    assert.deepEqual(geometry,[16,16,343,48,true,48,48,187.5,8,true]);
+    await page.waitForFunction(()=>window.checkout?.request.show_id===203);
+    await page.evaluate(()=>window.checkout.handlers.complete());
+    await dialog.locator('button').tap();
+    await dialog.waitFor({state:'hidden'});
+  }finally{await page.close();}
+}
+
 async function checkCalendarMask(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
   try{
@@ -309,6 +339,7 @@ test('panel writes → preview, export and public website read the same data acr
     let archive,flowArchive;
     try{
       await checkCalendarMask(browser,site);
+      await checkMobileBooking(browser,site);
       const secondRecord=await json(panel,'/api/schedule-record?id=3');
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
       const initialOrder=await json(panel,'/api/important-order');
