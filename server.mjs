@@ -28,12 +28,9 @@ async function readLibraryVersion() {
   }))).join('|');
 }
 let preparedPhotos = new Map();
-async function preparePhotos(cards, files) {
+async function preparePhotos(cards, files, layouts) {
   const next = new Map();
-  for (const card of cards) {
-    const file = files.get(card.photo);
-    if (!file) continue;
-    const solo = card.template === 'сольный концерт';
+  async function prepare(file, solo) {
     const key = file + (solo ? ':portrait' : ':cover');
     let photo = next.get(key);
     if (!photo) {
@@ -48,10 +45,19 @@ async function preparePhotos(cards, files) {
           photo = {url, bytes, mtimeMs, size};
         }
         next.set(key,photo);
-      } catch { continue; } // Keep the original URL if conversion fails.
+      } catch { return null; } // Keep the original URL if conversion fails.
     }
     files.set(photo.url,photo.bytes);
-    card.photo = photo.url;
+    return photo.url;
+  }
+  for(const card of cards){
+    const file=files.get(card.photo);
+    if(!file)continue;
+    const solo=card.template==='сольный концерт';
+    card.photo=await prepare(file,solo)??card.photo;
+    // The wide banner needs the original framing, before the portrait crop for the feed.
+    const banner=layouts.get(card.webLayouts.banner);
+    if(solo && banner?.layout.html.includes('{{PHOTO}}'))banner.photo=await prepare(file,false);
   }
   preparedPhotos = next;
 }
@@ -112,10 +118,10 @@ function versionLayouts(cards, layouts) {
         date:start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'}),
         time:match.times?.join(' и ') || start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'})
       };
-      match.photo = card.photo;
-      // Legacy sandboxed frames need a self-contained photo on authenticated sites.
-      match.embedPhoto = format === 'important' && !card.importantFlow && match.layout.html.includes('{{PHOTO}}');
-      match.version = digest(JSON.stringify([rendererVersion,versions.get(match.layout),match.values,card.photo,match.embedPhoto]));
+      match.photo ??= card.photo;
+      // Sandboxed frames need a self-contained photo on authenticated sites.
+      match.embedPhoto = (format === 'banner' || (format === 'important' && !card.importantFlow)) && match.layout.html.includes('{{PHOTO}}');
+      match.version = digest(JSON.stringify([rendererVersion,versions.get(match.layout),match.values,match.photo,match.embedPhoto]));
       card.webLayouts[format] = path + '?v=' + match.version;
     }
   }
@@ -131,7 +137,7 @@ async function updateCards(events,version) {
   } catch {
     decorated=applyCardLibrary(visibleEvents,cardLibrary);
   }
-  await preparePhotos(decorated.cards,decorated.files);
+  await preparePhotos(decorated.cards,decorated.files,decorated.webFiles);
   versionLayouts(decorated.cards,decorated.webFiles);
   photoFiles=decorated.files;
   webFiles=decorated.webFiles;
@@ -222,7 +228,7 @@ http.createServer(async (req,res) => {
       return res.end();
     }
     let photo=match.photo;
-    const format=path.endsWith('/important')?'important':'site';
+    const format=path.split('/').at(-1);
     if(match.embedPhoto && photo){
       // A sandboxed thumbnail may not carry the preview site's login cookie on a nested request.
       const source=photoFiles.get(photo);

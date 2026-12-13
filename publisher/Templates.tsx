@@ -8,7 +8,7 @@ import {Choice} from './Choice';
 import {api} from './api';
 
 type Application={key:string;label:string;size:[number,number]};
-export type Template={key:string;id?:string;applications:Application[];photoFormats?:string[];groupPhoto?:boolean;portraitSlots?:number;siteLayout?:string;webFormats?:string[]};
+export type Template={key:string;id?:string;applications:Application[];photoFormats?:string[];groupPhoto?:boolean;portraitSlots?:number;siteLayout?:string;hasBanner?:boolean;webFormats?:string[]};
 const formatSizes={qtickets:[640,379],post:[1080,1350],story:[1080,1920]};
 function downloadExample(format:keyof typeof formatSizes){
   const [w,h]=formatSizes[format];
@@ -64,6 +64,7 @@ export function Templates({entries,refresh,onChange}:{
         <Button view="flat-danger" title="Удалить шаблон" aria-label={'Удалить шаблон «'+entry.key+'»'} onClick={()=>open('delete',entry)}><Icon data={TrashBin}/></Button></div></div>
       <div className="tools">{entry.applications.map(app=><Button key={app.key} onClick={()=>show(entry,app)}>{app.label}</Button>)}
         {(entry.siteLayout||entry.webFormats?.includes('site'))&&<Button onClick={()=>show(entry,{key:'site',label:'Блок сайта',size:[375,210]})}>Блок сайта</Button>}
+        {entry.hasBanner&&<Button onClick={()=>show(entry,{key:'banner',label:'Баннер мероприятия',size:[344,115]})}>Баннер мероприятия</Button>}
         <Button onClick={()=>show(entry,{key:'important',label:'Важное мероприятие',size:[140,140]})}>Важное мероприятие</Button>
         <Button view="flat" title="Добавить вариант применения" aria-label={'Добавить вариант применения для «'+entry.key+'»'} onClick={()=>open('application',entry)}><Icon data={Plus}/></Button></div>
     </li>)}</ul>
@@ -96,12 +97,14 @@ export function Templates({entries,refresh,onChange}:{
     <Dialog open={!!preview} onOpenChange={v=>{if(!v)setPreview(null);}} aria-labelledby="application-preview-title">
       {preview&&<><Dialog.Header id="application-preview-title" caption={preview.entry.key+' · '+preview.app.label}/>
         <Dialog.Body><div className="template-form">
-          {preview.app.key==='important'?<iframe className="important-layout-preview" title={preview.entry.key+' · Важное мероприятие'}
+          {preview.app.key==='banner'?<iframe sandbox="" title={preview.entry.key+' · Баннер мероприятия'}
+            style={{width:344,maxWidth:'100%',height:'auto',aspectRatio:'344 / 115',border:0}}
+            src={'/api/web-template?'+new URLSearchParams({key:preview.entry.key,format:'banner'})}/>:preview.app.key==='important'?<iframe className="important-layout-preview" title={preview.entry.key+' · Важное мероприятие'}
             src={'/event-cards/?'+new URLSearchParams({format:'important',template:preview.entry.siteLayout||'basic',title:preview.entry.key,...(preview.entry.webFormats?.includes('important')?{imported:preview.entry.key}:{})})}/>:preview.app.key==='site'?<div className="site-layout-frame"><iframe className="site-layout-preview" title={preview.entry.key+' · Блок сайта'}
             src={'/event-cards/?'+new URLSearchParams({title:preview.entry.key,template:preview.entry.siteLayout||'basic',...(preview.entry.webFormats?.includes('site')?{imported:preview.entry.key}:{})})}/></div>:<HtmlPoster expanded title={preview.entry.key+' · '+preview.app.label} size={preview.app.size}
               url={'/api/template-preview?'+new URLSearchParams({key:preview.entry.key,format:preview.app.key})}/>}
           <Text color="secondary">{preview.app.key==='important'?'Иконка · ':''}{preview.app.size.join(' × ')} px</Text>
-          {!['site','important'].includes(preview.app.key)&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}
+          {!['site','important','banner'].includes(preview.app.key)&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}
         </div></Dialog.Body></>}
     </Dialog>
   </section>;

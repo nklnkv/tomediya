@@ -487,9 +487,9 @@ test('panel writes → preview, export and public website read the same data acr
       const page=await browser.newPage();
       await page.setContent(strFromU8(plugin['ui.html']));
       archive=await page.evaluate(async()=>{
-        const files=Object.entries({site:[375,210],important:[140,174],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
+        const files=Object.entries({site:[375,210],important:[140,174],banner:[344,115],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
           const [width,height]=format==='important'?[140,140]:size;
-          const fields=format==='important'?[]:[{field:'name',layer:'name',value:'Название',css:{color:'white'},rect:{x:4,y:4,w:100,h:20}}];
+          const fields=['important','banner'].includes(format)?[]:[{field:'name',layer:'name',value:'Название',css:{color:'white'},rect:{x:4,y:4,w:100,h:20}}];
           return {format,name:format,label:format,size,width,height,iconOnly:format==='important',fields,groups:[],
             svg:'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'"><rect width="100%" height="100%" fill="#123456"/><text id="name">Макет</text></svg>'};
         });
@@ -517,11 +517,15 @@ test('panel writes → preview, export and public website read the same data acr
     }finally{await browser.close();}
     const bundle={key:solo,action:'bundle',archive};
     const plan=await json(panel,'/api/template-manage',bundle);
-    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','post','qtickets','story']);
-    assert.deepEqual((await publicCard()).webLayouts,{});
+    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','banner','post','qtickets','story']);
+    assert.equal(plan.plan.find(v=>v.key==='banner').replace,true);
+    const previewUrl='/api/web-template?'+new URLSearchParams({key:solo,format:'banner'});
+    assert.match(await (await request(panel,previewUrl)).text(),/data:image\/webp;base64,/);
+    const defaultBanner=(await publicCard()).webLayouts.banner;
+    assert.match(await (await request(site,defaultBanner)).text(),/data:image\/webp;base64,/);
     await json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision});
     for(const card of (await json(site,'/api/events')).events){
-      for(const format of ['site','important']){
+      for(const format of ['site','important','banner']){
         const layout=await request(site,card.webLayouts[format]);
         assert.match(layout.headers.get('content-security-policy'),/sandbox/);
         const html=await layout.text();
@@ -529,9 +533,18 @@ test('panel writes → preview, export and public website read the same data acr
         if(format==='site')assert.ok(html.includes('>'+card.title+'</div>'));
       }
     }
+    assert.match(await (await request(panel,previewUrl)).text(),/#123456/);
     const viewer=await launchRenderer();
     try{
       const page=await viewer.newPage({reducedMotion:'reduce'});
+      await page.setViewportSize({width:375,height:716});
+      await page.goto(site+'/events/101-202');
+      const banner=page.locator('.detail-hero iframe');
+      await banner.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
+      const bounds=await banner.boundingBox(),heading=await page.locator('.detail-heading').boundingBox();
+      assert.ok(Math.abs(bounds.width/bounds.height-344/115)<0.01);
+      assert.ok(Math.abs(heading.y-bounds.y-bounds.height-16)<1);
+      await page.setViewportSize({width:1280,height:720});
       await page.goto(site);
       for(const selector of ['.event-card .catalog-artwork','.story-flow-canvas > img']){
         const frame=page.locator(selector).first();
@@ -663,7 +676,8 @@ test('panel writes → preview, export and public website read the same data acr
       const html=await (await request(site,url)).text();
       assert.ok(html.includes('data-photo-composition="group-four"'));
       assert.match(url,/\?v=[a-f0-9]{64}$/);
-      assert.ok(html.includes(groupCard.photo));
+      if(url===groupCard.webLayouts.banner)assert.match(html,/data:image\/webp;base64,/);
+      else assert.ok(html.includes(groupCard.photo));
       assert.match((await request(site,url)).headers.get('cache-control'),/immutable/);
     }
     const battleBrowser=await launchRenderer();

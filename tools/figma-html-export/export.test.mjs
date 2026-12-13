@@ -75,6 +75,18 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.equal(portrait.children[0].photo,true);
   assert.equal(portrait.children[0].css['object-fit'],'cover');
 
+  const banner=group('Property 1=banner','NONE',[photo],344,115);
+  banner.type='COMPONENT';banner.parent=important.parent;parents(banner);
+  photo.fills=[{type:'IMAGE',scaleMode:'CROP',imageTransform:[[1,0,0],[0,0.25,0.375]]}];
+  figma.currentPage.selection=[banner];
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  assert.equal(result.files[0].format,'banner');
+  const cropped=result.files[0].flow.children[0];
+  assert.ok(cropped.groupPhoto);
+  assert.deepEqual({...cropped.children[0].crop},{width:'100%',height:'400%',left:'0%',top:'-150%'});
+  figma.currentPage.selection=[important];
+
   const smoke=group('smoke','NONE',[],112,112);
   const cyan={r:0,g:1,b:1,a:1},pink={r:1,g:0,b:0.5,a:1};
   Object.assign(smoke,{type:'VECTOR',opacity:1,strokes:[],effects:[],

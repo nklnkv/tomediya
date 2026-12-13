@@ -1,4 +1,4 @@
-import {siteArtwork} from './web-template.mjs';
+import {siteArtwork,bundledBanner} from './web-template.mjs';
 import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -93,14 +93,18 @@ export function applyCardLibrary(events,library){
     const row=record&&sessionPosterRow(record,schedule);
     const variant=layouts[template];
     const keys=eventTemplates.get(eventId);
-    const web=library?.webTemplates?.get(row?.templateKey||(keys?.size===1?[...keys][0]:''));
-    const four=usesFourPortraits(web?.layouts.site?.html);
+    const key=row?.templateKey||(keys?.size===1?[...keys][0]:'');
+    const web=library?.webTemplates?.get(key);
+    const banner=web?.layouts.banner??bundledBanner(key)??bundledBanner(template);
+    const bannerNeedsPhoto=banner?.html.includes('{{PHOTO}}');
+    const composition=web?.layouts.site?.html??banner?.html;
+    const four=usesFourPortraits(composition);
     const names=posterParticipants(row?.participants||[],template,four);
     let file;
-    if(variant==='best'||variant==='solo'||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
+    if(variant==='best'||variant==='solo'||bannerNeedsPhoto||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
       const people=names.length?names:variant==='solo'?[event.title]:[];
       const lineupKey=people.map(n=>norm(n).replaceAll('ё','е')).join('|');
-      const keys=row?posterPhotoKeys({...row,groupPhoto:usesGroupPhoto(web?.layouts.site?.html)},lineupKey):[lineupKey];
+      const keys=row?posterPhotoKeys({...row,groupPhoto:usesGroupPhoto(composition)},lineupKey):[lineupKey];
       const photoKey=keys.map(key=>hash(key)+'.png').find(key=>library.photos.includes(key));
       if((!four||people.length===4)&&people.length&&photoKey)file=join(posterPhotoDirectory,photoKey);
       else if(!four&&people.length===1){
@@ -111,10 +115,10 @@ export function applyCardLibrary(events,library){
     const photo=file?'/event-photo/'+hash(file)+'.png':null;
     if(photo)files.set(photo,file);
     const webLayouts={};
-    for(const format of ['site','important']){
-      const layout=web?.layouts?.[format];
-      if(!layout)continue;
-      const path='/event-layout/'+event.id+'/'+web.id+'/'+format;
+    for(const format of ['site','important','banner']){
+      const layout=format==='banner'?banner:web?.layouts?.[format];
+      if(!layout||(format==='banner'&&bannerNeedsPhoto&&!photo))continue;
+      const path='/event-layout/'+event.id+'/'+(web?.id||'builtin')+'/'+format;
       webFiles.set(path,{eventId:event.id,layout,times:row?.posterTimes});
       webLayouts[format]=path;
     }

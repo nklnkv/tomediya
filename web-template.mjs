@@ -1,4 +1,17 @@
 import {parseFragment,serialize} from 'parse5';
+import banners from './assets/event-banners.json' with {type:'json'};
+
+// Defaults from Figma, section 4533:3250. A banner imported via ZIP takes precedence.
+const bannerLayouts=new Map(Object.entries(banners).map(([key,html])=>[key,{html,canvas:[344,115],size:[344,115]}]));
+export function bundledBanner(template){
+  const key=String(template||'').trim().toLowerCase().replaceAll('ё','е');
+  if(key==='шоу для женщин')return bannerLayouts.get('стендап для женщин');
+  if(key==='комедийная битва')return bannerLayouts.get('битва');
+  if(key==='съемка сольника')return bannerLayouts.get('съёмка сольника');
+  if(key.startsWith('подкаты:'))return bannerLayouts.get('подкаты');
+  return bannerLayouts.get(key);
+}
+
 const attribute=(node,name)=>node.attrs?.find(a=>a.name===name)?.value;
 function walk(node,fn){
   fn(node);

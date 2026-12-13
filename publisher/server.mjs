@@ -1,11 +1,12 @@
 import {upgradePodkatyArtwork} from './bundled/podkaty/upgrade.mjs';
 import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
-import {webDocument,webPolicy,siteArtwork} from '../web-template.mjs';
+import {webDocument,webPolicy,siteArtwork,bundledBanner} from '../web-template.mjs';
 import http from 'node:http';
+import sharp from 'sharp';
 import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
-import {customSet,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
+import {customSet,listTemplates,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
 import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
 import {analyzeBatch,beginReview,commitReview} from './calendar-import.mjs';
@@ -103,10 +104,20 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/api/web-template'){
       const params=new URL(req.url,origin).searchParams;
       const key=params.get('key'),format=params.get('format');
-      const layout=['site','important'].includes(format)&&(await customSet(key))?.web?.[format];
+      let layout=['site','important','banner'].includes(format)&&(await customSet(key))?.web?.[format];
+      if(!layout&&format==='banner'){
+        layout=bundledBanner(key)??bundledBanner((await listTemplates()).find(t=>t.key===key)?.siteLayout);
+      }
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
-      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,null,usesFourPortraits(layout.html)?await templateFourPhoto(key,layout.html):'/event-cards/comedian.png',format));
+      let photo='/event-cards/comedian.png';
+      if(usesFourPortraits(layout.html))photo=await templateFourPhoto(key,layout.html);
+      else if(format==='banner'&&layout.html.includes('{{PHOTO}}')){
+        const source=await readFile(new URL('../public/event-cards/comedian.png',import.meta.url));
+        const thumbnail=await sharp(source).resize({width:688}).webp().toBuffer();
+        photo='data:image/webp;base64,'+thumbnail.toString('base64');
+      }
+      return res.end(webDocument(format==='site'?siteArtwork(layout):layout,null,photo,format));
     }
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;

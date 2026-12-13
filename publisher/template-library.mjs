@@ -1,5 +1,5 @@
 import {usesGroupPhoto,usesFourPortraits} from '../sheet-values.mjs';
-import {siteArtwork} from '../web-template.mjs';
+import {siteArtwork,bundledBanner} from '../web-template.mjs';
 import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
 import {readFile,mkdir,writeFile,rename,rm} from 'node:fs/promises';
@@ -67,7 +67,8 @@ export async function listTemplatesWithPhotoFormats(){
       const source=custom?(custom[format]??custom.extra?.find(a=>a.key===format)?.html):await builtinHtml(entry,format);
       if(source.includes('{{PHOTO}}'))photoFormats.push(format);
     }
-    return {...entry,applications,photoFormats,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
+    const hasBanner=!!(custom?.web?.banner||bundledBanner(entry.key)||bundledBanner(entry.siteLayout));
+    return {...entry,applications,photoFormats,hasBanner,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
   }));
 }
 export async function saveTemplate({type,variant,mode,files,textLayout,engine}){
@@ -149,13 +150,19 @@ export async function manageTemplate(input,syncName){
       const variants=await readBundle(input.archive);
       const plan=planBundle(variants,set.extra||[],input.choices,set.web);
       const revision=entry?.id|| (entry?'builtin':'new');
-      const report=plan.map(p=>({...p,replace:p.key==='site'?!!(entry?.siteLayout||set.web?.site):p.key==='important'?!!entry:!!(set[p.key]||set.extra?.some(a=>a.key===p.key))}));
+      function replaces(format){
+        if(format==='site')return !!(entry?.siteLayout||set.web?.site);
+        if(format==='important')return !!entry;
+        if(format==='banner')return !!(entry&&(set.web?.banner||bundledBanner(key)||bundledBanner(entry.siteLayout)));
+        return !!(set[format]||set.extra?.some(a=>a.key===format));
+      }
+      const report=plan.map(p=>({...p,replace:replaces(p.key)}));
       if(!input.apply)return {key,revision,plan:report};
       if(input.revision!==revision)throw Error('Шаблон изменился. Откройте ZIP ещё раз.');
       for(const [i,p] of plan.entries()){
         const v=variants[i];
         if(!p.key)throw Error('Выберите назначение для '+p.label);
-        if(p.key==='site'||p.key==='important'){
+        if(['site','important','banner'].includes(p.key)){
           const layout={html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly};
           set.web={...set.web,[p.key]:p.key==='site'?siteArtwork(layout):layout};
         }else if(p.key==='new'||set.extra?.some(a=>a.key===p.key)){
@@ -170,6 +177,9 @@ export async function manageTemplate(input,syncName){
           set.htmlFormats=[...new Set([...(set.htmlFormats||[]),p.key])];
         }
       }
+    }
+    if(action==='rename'&&!set.web?.banner&&bundledBanner(entry.key)){
+      set.web={...set.web,banner:bundledBanner(entry.key)};
     }
     await writeFile(join(dir,id+'.json'),JSON.stringify(set));
     next.push({key,type:key,variant:'Основной',id,webFormats:Object.keys(set.web||{}),siteLayout:entry?.siteLayout||null});

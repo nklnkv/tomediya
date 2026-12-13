@@ -152,7 +152,16 @@ try{
       box.hidden=false;
       animateDisclaimer(box);
     }
-    void playPhotos(select('.detail-photos'));
+    const hero=select('.detail-photos');
+    if(event.webLayouts?.banner){
+      const banner=document.createElement('iframe');
+      banner.setAttribute('sandbox','');
+      banner.tabIndex=-1;
+      banner.src=event.webLayouts.banner;
+      hero.append(banner);
+    }else{
+      void playPhotos(hero);
+    }
     status.hidden=true;select('#detail').hidden=false;
 
   }
