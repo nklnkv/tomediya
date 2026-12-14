@@ -6561,15 +6561,27 @@
 
   // tools/figma-html-export/code.js
   var dynamicNames = ["name", "description", "date", "time"];
-  var purposes = ["qtickets", "post", "story", "site", "important", "banner"];
+  var purposes = ["qtickets", "post", "story", "site", "important", "banner", "opengraph"];
   function purpose(frame) {
     const values = Object.values(frame.variantProperties || {}).concat(frame.name.split("=").pop());
-    return values.map((v) => String(v).trim().toLowerCase()).find((v) => purposes.includes(v)) || (Math.round(frame.width) === 344 && Math.round(frame.height) === 115 ? "banner" : void 0);
+    return values.map((v) => String(v).trim().toLowerCase()).find((v) => purposes.includes(v)) || (Math.round(frame.width) === 1200 && Math.round(frame.height) === 630 ? "opengraph" : void 0) || (Math.round(frame.width) === 344 && Math.round(frame.height) === 115 ? "banner" : void 0);
   }
   var px = (value) => Math.round(value * 1e3) / 1e3 + "px";
   function color(paint2) {
     const c = paint2.color;
     return "rgba(" + [c.r, c.g, c.b].map((n) => Math.round(n * 255)).concat(paint2.opacity === void 0 ? 1 : paint2.opacity).join(",") + ")";
+  }
+  function linearBackground(n, paints) {
+    const top = paints[paints.length - 1];
+    if ((top == null ? void 0 : top.type) === "SOLID" && top.opacity === 1) return color(top);
+    if (paints.length !== 1 || top.type !== "GRADIENT_LINEAR") return;
+    const [[x, y, offset]] = top.gradientTransform;
+    const range = Math.abs(x) + Math.abs(y);
+    if (!range) return;
+    const start = offset + Math.min(x, 0) + Math.min(y, 0);
+    const angle = Math.atan2(x / n.width, -y / n.height) * 180 / Math.PI;
+    const stops = top.gradientStops.map((stop) => color({ color: stop.color, opacity: stop.color.a * top.opacity }) + " " + (stop.position - start) * 100 / range + "%");
+    return "linear-gradient(" + angle + "deg," + stops.join(",") + ")";
   }
   function rect(node, frame) {
     const n = node.absoluteBoundingBox, f = frame.absoluteBoundingBox;
@@ -6671,10 +6683,10 @@
     }).join("");
     return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + w + " " + h + '" preserveAspectRatio="none"><defs><clipPath id="outline">' + paths + '</clipPath></defs><g clip-path="url(#outline)"><rect width="' + w + '" height="' + h + '" fill="' + sectors[0].fill + '"/><g transform="matrix(' + matrix.join(" ") + ')">' + wedges + "</g></g></svg>";
   }
-  async function artworkSource(node, scale, photo = false) {
+  async function artworkSource(node, scale, photo = false, fullBounds = false) {
     const rasterFill = Array.isArray(node.fills) && node.fills.some((p) => p.visible !== false && p.type === "IMAGE");
     if (!photo && !rasterFill) {
-      const svg = angularVector(node) || await node.exportAsync({ format: "SVG_STRING", svgOutlineText: true });
+      const svg = angularVector(node) || await node.exportAsync({ format: "SVG_STRING", svgOutlineText: true, useAbsoluteBounds: fullBounds });
       if (isVectorArt(svg)) {
         const encoded = encodeURIComponent(svg).replace(/%([0-9A-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
         return "data:image/svg+xml;base64," + figma.base64Encode(Uint8Array.from(encoded, (c) => c.charCodeAt(0)));
@@ -6700,6 +6712,7 @@
     function dynamic(n) {
       return isButton(n) || isField(n) || slot(n) || photoLayer(n) || visible(n).some(dynamic);
     }
+    const openGraph = purpose(frame) === "opengraph";
     const buttons = [];
     function collectButtons(parent) {
       for (const node of visible(parent)) {
@@ -6726,7 +6739,8 @@
           const pos = n.absoluteBoundingBox[axis === "Horizontal" ? "x" : "y"] - parent.absoluteBoundingBox[axis === "Horizontal" ? "x" : "y"];
           const constraint = ((_a2 = n.constraints) == null ? void 0 : _a2[axis.toLowerCase()]) || "MIN";
           const far = parent[dim] - pos - box[dim];
-          if (constraint === "MAX") css[end] = px(far);
+          if (openGraph && parent === frame && name(n) === "info" && axis === "Vertical") css.top = px(pos);
+          else if (constraint === "MAX") css[end] = px(far);
           else if (constraint === "CENTER") css[start] = "calc(50% + " + px(pos - parent[dim] / 2) + ")";
           else if (constraint === "SCALE") {
             css[start] = 100 * pos / parent[dim] + "%";
@@ -6795,13 +6809,13 @@
       const supported = geometry2 && simplePaint && !(n.effects || []).some((e) => e.visible !== false) && (!strokes.length || solidStroke) && !n.isMask && !visible(n).some((c) => c.isMask) && Math.abs(n.rotation || 0) < 1e-3;
       if (parent && (photoLayer(n) || !dynamic(n) && !inButton && !supported)) {
         const photo = photoLayer(n);
-        const src = await artworkSource(n, site ? 2 : 1, photo);
+        const src = await artworkSource(n, site ? 2 : 1, photo, openGraph && !n.rotation);
         const imageCss = { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" };
         const layer = { role: "group", css, children: [{ role: "image", css: imageCss, src, photo }] };
         if (photo) {
           const fill = paints.find((p) => p.type === "IMAGE");
           imageCss["object-fit"] = fill.scaleMode === "FIT" ? "contain" : "cover";
-          if (purpose(frame) === "banner" && fill.scaleMode === "CROP" && fill.imageTransform) {
+          if ((openGraph || purpose(frame) === "banner") && fill.scaleMode === "CROP" && fill.imageTransform) {
             const [[w, xy, x], [yx, h, y]] = fill.imageTransform;
             if (!xy && !yx && w > 0 && h > 0) {
               css.overflow = "hidden";
@@ -6840,6 +6854,7 @@
           if (styles[key] && !/var\(|url\(/.test(styles[key])) css[key] = styles[key];
         }
         if (solidBase && simplePaint) css.background = color(solidBase);
+        if (openGraph && !parent && !simplePaint && !css.background) css.background = linearBackground(n, paints);
         if (tiled) {
           const paint2 = pattern;
           if (paint2.tileType !== "RECTANGULAR" || paint2.spacing.x || paint2.spacing.y || paint2.opacity !== 1)

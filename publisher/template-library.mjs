@@ -1,5 +1,5 @@
 import {usesGroupPhoto,usesFourPortraits} from '../sheet-values.mjs';
-import {siteArtwork,bundledBanner} from '../web-template.mjs';
+import {siteArtwork,bundledBanner,bundledOpenGraph} from '../web-template.mjs';
 import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
 import {readFile,mkdir,writeFile,rename,rm} from 'node:fs/promises';
@@ -68,7 +68,8 @@ export async function listTemplatesWithPhotoFormats(){
       if(source.includes('{{PHOTO}}'))photoFormats.push(format);
     }
     const hasBanner=!!(custom?.web?.banner||bundledBanner(entry.key)||bundledBanner(entry.siteLayout));
-    return {...entry,applications,photoFormats,hasBanner,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
+    const hasOpenGraph=!!(custom?.web?.opengraph||bundledOpenGraph(entry.key)||bundledOpenGraph(entry.siteLayout));
+    return {...entry,applications,photoFormats,hasBanner,hasOpenGraph,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
   }));
 }
 export async function saveTemplate({type,variant,mode,files,textLayout,engine}){
@@ -153,6 +154,7 @@ export async function manageTemplate(input,syncName){
       function replaces(format){
         if(format==='site')return !!(entry?.siteLayout||set.web?.site);
         if(format==='important')return !!entry;
+        if(format==='opengraph')return !!(entry&&(set.web?.opengraph||bundledOpenGraph(key)||bundledOpenGraph(entry.siteLayout)));
         if(format==='banner')return !!(entry&&(set.web?.banner||bundledBanner(key)||bundledBanner(entry.siteLayout)));
         return !!(set[format]||set.extra?.some(a=>a.key===format));
       }
@@ -162,7 +164,7 @@ export async function manageTemplate(input,syncName){
       for(const [i,p] of plan.entries()){
         const v=variants[i];
         if(!p.key)throw Error('Выберите назначение для '+p.label);
-        if(['site','important','banner'].includes(p.key)){
+        if(['site','important','banner','opengraph'].includes(p.key)){
           const layout={html:v.html,canvas:v.canvas,size:v.size,iconOnly:v.iconOnly};
           set.web={...set.web,[p.key]:p.key==='site'?siteArtwork(layout):layout};
         }else if(p.key==='new'||set.extra?.some(a=>a.key===p.key)){
@@ -177,6 +179,9 @@ export async function manageTemplate(input,syncName){
           set.htmlFormats=[...new Set([...(set.htmlFormats||[]),p.key])];
         }
       }
+    }
+    if(action==='rename'&&!set.web?.opengraph&&bundledOpenGraph(entry.key)){
+      set.web={...set.web,opengraph:bundledOpenGraph(entry.key)};
     }
     if(action==='rename'&&!set.web?.banner&&bundledBanner(entry.key)){
       set.web={...set.web,banner:bundledBanner(entry.key)};

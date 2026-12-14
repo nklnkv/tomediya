@@ -1,9 +1,10 @@
+import {previewDocument} from './html-posters.mjs';
 import {sendPanelAsset} from './panel-assets.mjs';
 import {portraitPreview,withPhotoVersion,warmCatalog} from './portrait-previews.mjs';
 import {upgradePodkatyArtwork} from './bundled/podkaty/upgrade.mjs';
 import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
-import {webDocument,webPolicy,siteArtwork,bundledBanner} from '../web-template.mjs';
+import {webDocument,webPolicy,siteArtwork,bundledBanner,bundledOpenGraph} from '../web-template.mjs';
 import http from 'node:http';
 import sharp from 'sharp';
 import {openAccess} from './access.mjs';
@@ -129,6 +130,12 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
       const template=(await listTemplatesWithPhotoFormats()).find(t=>t.key===params.get('key'));
+      if(template?.hasOpenGraph && params.get('format')==='opengraph'){
+        const layout=(await customSet(template.key))?.web?.opengraph??bundledOpenGraph(template.key)??bundledOpenGraph(template.siteLayout);
+        let photo='/event-cards/comedian.png';
+        if(usesFourPortraits(layout.html))photo=await templateFourPhoto(template.key,layout.html);
+        return sendPosterHtml(previewDocument(layout.html.replaceAll('{{PHOTO}}',photo)));
+      }
       const app=template?.applications.find(a=>a.key===params.get('format'));
       if(!app)throw Error('Вариант отсутствует.');
       let html=await renderVariant(template.key,app.key);

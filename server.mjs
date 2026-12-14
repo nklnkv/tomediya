@@ -1,3 +1,4 @@
+import {socialHead,socialImage} from './opengraph.mjs';
 import {eventPhotos} from './public/event-photos.js';
 import {webDocument,webPolicy} from './web-template.mjs';
 import http from 'node:http';
@@ -17,7 +18,7 @@ const token = process.env.QTICKETS_TOKEN;
 const refreshInterval = 5 * 60_000;
 let cache = null, pending = null, refreshFailed = false;
 let eventsRevision;
-let webFiles=new Map();
+let webFiles=new Map(),previews=new Map();
 let cardLibrary, photoFiles = new Map();
 let sourceEvents, libraryVersion, localRefresh;
 async function readLibraryVersion() {
@@ -28,7 +29,7 @@ async function readLibraryVersion() {
   }))).join('|');
 }
 let preparedPhotos = new Map();
-async function preparePhotos(cards, files, layouts) {
+async function preparePhotos(cards, files, layouts, previews) {
   const next = new Map();
   async function prepare(file, solo) {
     const key = file + (solo ? ':portrait' : ':cover');
@@ -57,6 +58,8 @@ async function preparePhotos(cards, files, layouts) {
     card.photo=await prepare(file,solo)??card.photo;
     // The wide banner needs the original framing, before the portrait crop for the feed.
     const banner=layouts.get(card.webLayouts.banner);
+    const preview=previews.get(card.id);
+    if(preview?.layout.html.includes('{{PHOTO}}'))preview.photo=await prepare(file,false);
     if(solo && banner?.layout.html.includes('{{PHOTO}}'))banner.photo=await prepare(file,false);
   }
   preparedPhotos = next;
@@ -105,11 +108,15 @@ async function sync() {
 }
 const digest = value => createHash('sha256').update(value).digest('hex');
 const rendererVersion = digest(await readFile(new URL('./web-template.mjs', import.meta.url)));
-function versionLayouts(cards, layouts) {
+function versionLayouts(cards, layouts, previews, photos) {
   const versions = new Map();
   for (const card of cards) {
-    for (const [format, path] of Object.entries(card.webLayouts)) {
-      const match = layouts.get(path);
+    const preview=previews.get(card.id);
+    if(preview?.layout.html.includes('{{PHOTO}}')&&!Buffer.isBuffer(photos.get(preview.photo)))previews.delete(card.id);
+    const entries=Object.entries(card.webLayouts);
+    if(previews.has(card.id))entries.push(['opengraph',null]);
+    for (const [format,path] of entries) {
+      const match = path?layouts.get(path):preview;
       if (!versions.has(match.layout)) versions.set(match.layout, digest(JSON.stringify(match.layout)));
       const start = new Date(card.start);
       const zone = {timeZone:'Asia/Tomsk'};
@@ -118,6 +125,11 @@ function versionLayouts(cards, layouts) {
         date:start.toLocaleDateString('ru-RU',{...zone,day:'numeric',month:'long'}),
         time:match.times?.join(' и ') || start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'})
       };
+      if(format==='opengraph'){
+        match.version=digest(JSON.stringify([rendererVersion,versions.get(match.layout),match.values,match.photo]));
+        match.photo=photos.get(match.photo);
+        continue;
+      }
       match.photo ??= card.photo;
       // Sandboxed frames need a self-contained photo on authenticated sites.
       match.embedPhoto = (format === 'banner' || (format === 'important' && !card.importantFlow)) && match.layout.html.includes('{{PHOTO}}');
@@ -137,8 +149,9 @@ async function updateCards(events,version) {
   } catch {
     decorated=applyCardLibrary(visibleEvents,cardLibrary);
   }
-  await preparePhotos(decorated.cards,decorated.files,decorated.webFiles);
-  versionLayouts(decorated.cards,decorated.webFiles);
+  await preparePhotos(decorated.cards,decorated.files,decorated.webFiles,decorated.previews);
+  versionLayouts(decorated.cards,decorated.webFiles,decorated.previews,decorated.files);
+  previews=decorated.previews;
   photoFiles=decorated.files;
   webFiles=decorated.webFiles;
   sourceEvents=events;
@@ -219,6 +232,22 @@ http.createServer(async (req,res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
   const url = new URL(req.url,'http://localhost');
   const path = url.pathname;
+  const image=/^\/opengraph\/(index|\d+-\d+)\.jpg$/.exec(path);
+  if(image){
+    try{
+      const id=image[1];
+      if(id!=='index'){
+        const current=await getEvents();
+        if(!current.events.some(e=>e.id===id)){res.writeHead(404);return res.end();}
+      }
+      const bytes=await socialImage(previews.get(id));
+      res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'public, max-age=3600'});
+      return res.end(bytes);
+    }catch{
+      res.writeHead(503,{'Cache-Control':'no-store','Retry-After':'10'});
+      return res.end();
+    }
+  }
   if(path.startsWith('/event-layout/')){
     const match=webFiles.get(path);
     const version=url.searchParams.get('v');
@@ -281,7 +310,14 @@ http.createServer(async (req,res) => {
   }
   const file = /^\/events\/\d+-\d+\/?$/.test(path) ? ['event.html','text/html; charset=utf-8'] : files[path];
   if (!file) { res.writeHead(404); return res.end('Не найдено'); }
-  try { const data = await readFile(new URL(`./public/${file[0]}`,import.meta.url)); res.setHeader('Content-Type',file[1]);
+  try { let data = await readFile(new URL(`./public/${file[0]}`,import.meta.url)); res.setHeader('Content-Type',file[1]);
+    if(file[0]==='event.html'||path==='/'){
+      // The staging gateway forwards its internal upstream name in live-data mode.
+      const staging=previewSchedule||stagingQticketsRead||['stage.tomediya.ru','website:3000'].includes(req.headers.host);
+      const origin=staging?'https://stage.tomediya.ru':'https://tomediya.ru';
+      const event=path==='/'?null:await getEvents().then(data=>data.events.find(e=>e.id===path.split('/')[2])).catch(()=>null);
+      if(path==='/'||event)data=Buffer.from(socialHead(data.toString(),origin,event,previews.get(event?.id)));
+    }
     const tag='"'+digest(data)+'"';
     res.setHeader('Cache-Control','private, no-cache');
     res.setHeader('ETag',tag);

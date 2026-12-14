@@ -8,7 +8,7 @@ import {Choice} from './Choice';
 import {api} from './api';
 
 type Application={key:string;label:string;size:[number,number]};
-export type Template={key:string;id?:string;applications:Application[];photoFormats?:string[];groupPhoto?:boolean;portraitSlots?:number;siteLayout?:string;hasBanner?:boolean;webFormats?:string[]};
+export type Template={key:string;id?:string;applications:Application[];photoFormats?:string[];groupPhoto?:boolean;portraitSlots?:number;siteLayout?:string;hasBanner?:boolean;hasOpenGraph?:boolean;webFormats?:string[]};
 const formatSizes={qtickets:[640,379],post:[1080,1350],story:[1080,1920]};
 function downloadExample(format:keyof typeof formatSizes){
   const [w,h]=formatSizes[format];
@@ -70,6 +70,7 @@ export function Templates({entries,refresh,onChange}:{
         <Button view="flat-danger" title="Удалить шаблон" aria-label={'Удалить шаблон «'+entry.key+'»'} onClick={()=>open('delete',entry)}><Icon data={TrashBin}/></Button></div></div>
       <div className="tools">{entry.applications.map(app=><Button key={app.key} onClick={()=>show(entry,app)}>{app.label}</Button>)}
         {(entry.siteLayout||entry.webFormats?.includes('site'))&&<Button onClick={()=>show(entry,{key:'site',label:'Блок сайта',size:[375,210]})}>Блок сайта</Button>}
+        {entry.hasOpenGraph&&<Button onClick={()=>show(entry,{key:'opengraph',label:'Open Graph',size:[1200,630]})}>Open Graph</Button>}
         {entry.hasBanner&&<Button onClick={()=>show(entry,{key:'banner',label:'Баннер мероприятия',size:[344,115]})}>Баннер мероприятия</Button>}
         <Button onClick={()=>show(entry,{key:'important',label:'Важное мероприятие',size:[140,140]})}>Важное мероприятие</Button>
         <Button view="flat" title="Добавить вариант применения" aria-label={'Добавить вариант применения для «'+entry.key+'»'} onClick={()=>open('application',entry)}><Icon data={Plus}/></Button></div>
@@ -110,7 +111,7 @@ export function Templates({entries,refresh,onChange}:{
             src={'/event-cards/?'+new URLSearchParams({title:preview.entry.key,template:preview.entry.siteLayout||'basic',...(preview.entry.webFormats?.includes('site')?{imported:preview.entry.key}:{})})}/></div>:<HtmlPoster expanded title={preview.entry.key+' · '+preview.app.label} size={preview.app.size}
               url={'/api/template-preview?'+new URLSearchParams({key:preview.entry.key,format:preview.app.key})}/>}
           <Text color="secondary">{preview.app.key==='important'?'Иконка · ':''}{preview.app.size.join(' × ')} px</Text>
-          {!['site','important','banner'].includes(preview.app.key)&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}
+          {!['site','important','banner','opengraph'].includes(preview.app.key)&&<Button onClick={()=>{open('application',preview.entry,preview.app);setPreview(null);}}>Заменить HTML</Button>}
         </div></Dialog.Body></>}
     </Dialog>
   </section>;

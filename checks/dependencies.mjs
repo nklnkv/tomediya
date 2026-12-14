@@ -167,6 +167,7 @@ async function checkCalendarMask(browser,site){
       event.start=events[0].start;
       event.important=true;
     }
+    events[0].title='Важное мероприятие в Томедии';
     const soloBundle=unzipSync(await readFile(join(project,'publisher/bundled/solo-recording.zip')));
     events[0].webLayouts={important:'/test-icon'};
     await page.route('**/test-icon',route=>route.fulfill({contentType:'text/html',
@@ -210,6 +211,10 @@ async function checkCalendarMask(browser,site){
           rect('.event-list-item:nth-child(4) h2').top-cards[2].bottom];
       });
       assert.deepEqual(spacing.slice(0,5),[16,0,8,48,16]);
+      assert.deepEqual(await first.evaluate(el=>['.story-date','.story-title'].map(sel=>{
+        const style=getComputedStyle(el.querySelector(sel));
+        return [style.fontSize,style.lineHeight];
+      })),[['10px','12px'],['12px','14px']]);
       if(width<720)assert.equal(spacing[5],48);
     }
     // The top-ranked event starts on Sunday in Tomsk, still Saturday in UTC.
@@ -578,7 +583,7 @@ test('panel writes → preview, export and public website read the same data acr
       const page=await browser.newPage();
       await page.setContent(strFromU8(plugin['ui.html']));
       archive=await page.evaluate(async()=>{
-        const files=Object.entries({site:[375,210],important:[140,174],banner:[344,115],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
+        const files=Object.entries({site:[375,210],important:[140,174],banner:[344,115],opengraph:[1200,630],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
           const [width,height]=format==='important'?[140,140]:size;
           const fields=['important','banner'].includes(format)?[]:[{field:'name',layer:'name',value:'Название',css:{color:'white'},rect:{x:4,y:4,w:100,h:20}}];
           return {format,name:format,label:format,size,width,height,iconOnly:format==='important',fields,groups:[],
@@ -608,13 +613,32 @@ test('panel writes → preview, export and public website read the same data acr
     }finally{await browser.close();}
     const bundle={key:solo,action:'bundle',archive};
     const plan=await json(panel,'/api/template-manage',bundle);
-    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','banner','post','qtickets','story']);
+    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','banner','opengraph','post','qtickets','story']);
     assert.equal(plan.plan.find(v=>v.key==='banner').replace,true);
     const previewUrl='/api/web-template?'+new URLSearchParams({key:solo,format:'banner'});
     assert.match(await (await request(panel,previewUrl)).text(),/data:image\/webp;base64,/);
+    const socialUrl=async path=>{
+      const html=await (await request(site,path)).text();
+      assert.ok(html.includes('property="og:url" content="https://tomediya.ru'+path+'"'));
+      assert.ok(html.includes('name="twitter:card" content="summary_large_image"'));
+      if(path!=='/')assert.ok(html.includes('property="og:title" content="'+name+' — Томедия"'));
+      return html.match(/property="og:image" content="https:\/\/tomediya.ru([^"]+)"/)[1];
+    };
+    const brand=await socialUrl('/');
+    assert.match(brand,/^\/opengraph\/index.jpg/);
+    const originalPreview=await socialUrl('/events/101-202');
+    assert.match(originalPreview,/^\/opengraph\/101-202.jpg/);
     const defaultBanner=(await publicCard()).webLayouts.banner;
     assert.match(await (await request(site,defaultBanner)).text(),/data:image\/webp;base64,/);
     await json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision});
+    const updatedPreview=await socialUrl('/events/101-202');
+    assert.notEqual(updatedPreview,originalPreview);
+    assert.ok((await (await request(panel,'/api/template-preview?'+new URLSearchParams({key:solo,format:'opengraph'}))).text()).includes('#123456'));
+    const picture=await bytes(site,updatedPreview);
+    const socialMeta=await sharp(picture).metadata();
+    assert.deepEqual([socialMeta.format,socialMeta.width,socialMeta.height],['jpeg',1200,630]);
+    const rgb=await sharp(picture).extract({left:600,top:315,width:1,height:1}).raw().toBuffer();
+    assert.ok([18,52,86].every((v,i)=>Math.abs(rgb[i]-v)<4));
     for(const card of (await json(site,'/api/events')).events){
       for(const format of ['site','important','banner']){
         const layout=await request(site,card.webLayouts[format]);
@@ -641,6 +665,13 @@ test('panel writes → preview, export and public website read the same data acr
       await page.locator('.buy-tickets').first().waitFor();
       assert.ok(await skeleton.isHidden());
       assert.deepEqual(await page.locator('.detail-hero').boundingBox(),heroBounds);
+      await page.evaluate(()=>document.fonts.ready);
+      assert.deepEqual(await page.evaluate(()=>{
+        const rect=s=>document.querySelector(s).getBoundingClientRect();
+        const gap=(a,b)=>rect(b).top-rect(a).bottom;
+        return [gap('.detail-heading','.session-tickets'),gap('.session-tickets','.description'),
+          gap('.description','.disclaimer'),...['h1','.detail-start','.description','.disclaimer p'].map(s=>getComputedStyle(document.querySelector(s)).fontSize)];
+      }),[24,48,48,'14px','10px','12px','12px']);
       const cover=page.locator('.detail-hero > .placeholder-block');
       assert.ok(await cover.isVisible());
       await (await bannerRequest.promise).continue();

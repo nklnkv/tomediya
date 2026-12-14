@@ -70,6 +70,10 @@ export {bindHtml} from '../web-template.mjs';
 export function documentHtml(body,width,height){
   return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src data: \'self\'; style-src \'unsafe-inline\'; font-src data:"><style>@font-face{font-family:Martian;src:url(data:font/ttf;base64,'+font+') format("truetype");font-weight:100 1000;font-stretch:75% 200%}'+css+'body{width:'+width+'px;height:'+height+'px;overflow:hidden}</style><body>'+body+'</body></html>';
 }
+export function previewDocument(html){
+  // Figma ZIPs embed their own font. The bundled fragments use our local copy.
+  return documentHtml(html.replaceAll('&quot;Martian Grotesk&quot;', 'Martian'),1200,630);
+}
 export async function launchRenderer(){
   const candidates=[process.env.POSTER_CHROMIUM_PATH,chromium.executablePath(),
     'C:/Program Files/Google/Chrome/Application/chrome.exe','C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','/usr/bin/chromium','/usr/bin/google-chrome'].filter(Boolean);

@@ -1,15 +1,19 @@
 import {parseFragment,serialize} from 'parse5';
+import previews from './assets/event-opengraph.json' with {type:'json'};
 import banners from './assets/event-banners.json' with {type:'json'};
 
-// Defaults from Figma, section 4533:3250. A banner imported via ZIP takes precedence.
+// Defaults from Figma, section 4533:3250. A variant imported via ZIP takes precedence.
 const bannerLayouts=new Map(Object.entries(banners).map(([key,html])=>[key,{html,canvas:[344,115],size:[344,115]}]));
-export function bundledBanner(template){
+const previewLayouts=new Map(Object.entries(previews).map(([key,html])=>[key,{html,canvas:[1200,630],size:[1200,630]}]));
+export const bundledBanner=template=>lookup(bannerLayouts,template);
+export const bundledOpenGraph=template=>lookup(previewLayouts,template);
+function lookup(layouts,template){
   const key=String(template||'').trim().toLowerCase().replaceAll('ё','е');
-  if(key==='шоу для женщин')return bannerLayouts.get('стендап для женщин');
-  if(key==='комедийная битва')return bannerLayouts.get('битва');
-  if(key==='съемка сольника')return bannerLayouts.get('съёмка сольника');
-  if(key.startsWith('подкаты:'))return bannerLayouts.get('подкаты');
-  return bannerLayouts.get(key);
+  if(key==='шоу для женщин')return layouts.get('стендап для женщин');
+  if(key==='комедийная битва')return layouts.get('битва');
+  if(key==='съемка сольника')return layouts.get('съёмка сольника');
+  if(key.startsWith('подкаты:'))return layouts.get('подкаты');
+  return layouts.get(key);
 }
 
 const attribute=(node,name)=>node.attrs?.find(a=>a.name===name)?.value;

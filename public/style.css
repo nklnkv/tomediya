@@ -82,8 +82,8 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .placeholder-block,.placeholder-line,.placeholder-poster,.placeholder-stories i {
   display:block; position:relative; overflow:hidden; background:var(--skeleton-base,#343436); border-radius:6px
 }
-.placeholder-line { width:9em; height:12px; margin:0 auto 16px }
-.placeholder-stories { display:flex; gap:36px; overflow:hidden; padding:40px calc(var(--gutter) + 14px) 70px }
+.placeholder-line { width:9em; height:10px; margin:0 auto 16px }
+.placeholder-stories { display:flex; gap:36px; overflow:hidden; padding:42px calc(var(--gutter) + 14px) 74px }
 .placeholder-stories i { flex:0 0 112px; height:112px; border-radius:18px }
 .placeholder-event { container-type:inline-size }
 .placeholder-poster { height:min(calc(56cqw + 17.92px),210px); border-radius:8px }

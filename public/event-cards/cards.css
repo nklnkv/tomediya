@@ -142,7 +142,7 @@ article.event-card { border-radius:8px }
 
 .story-link { flex:0 0 140px; min-width:0; display:flex; flex-direction:column; align-items:center; gap:4px; scroll-snap-align:start; color:var(--text); text-decoration:none }
 .story-face { width:100%; display:flex; flex-direction:column; align-items:center; gap:4px }
-.story-date { font-size:8px; line-height:12px; font-variation-settings:"wdth" 200; font-weight:900; text-transform:uppercase; text-box:trim-both cap alphabetic }
+.story-date { text-align:center; font-size:10px; line-height:12px; font-variation-settings:"wdth" 200; font-weight:900; text-transform:uppercase; text-box:trim-both cap alphabetic }
 .story-icon { position:relative; width:140px; height:140px; overflow:clip }
 /* Only the gradient rotates inside the outer contour. */
 .story-rim::before { content:""; position:absolute; inset:-22%; background:conic-gradient(from var(--story-gradient-angle,-34deg),#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
@@ -164,7 +164,7 @@ article.event-card { border-radius:8px }
 .story-art[data-layout=beer] { background:linear-gradient(to bottom,var(--text) 46px,var(--yellow) 46px) }
 .story-art[data-layout=long] { background:var(--text) }
 .story-ruler { position:absolute; inset:0 0 auto; height:46px; --ruler-inset:22px; --ruler-band:32px; --ruler-pitch:42.75px }
-.story-title { text-align:center; font-size:10px; line-height:12px; text-box:trim-both cap alphabetic; overflow-wrap:anywhere }
+.story-title { text-align:center; font-size:12px; line-height:14px; text-box:trim-both cap alphabetic; overflow-wrap:anywhere }
 
 .card-preview.important-preview { --bg:#181819; --text:#f0eee3; --yellow:#ffdd34; background:var(--bg); color:var(--text); font:500 14px/1.35 Martian,Arial,sans-serif }
 .important-preview main { width:140px }

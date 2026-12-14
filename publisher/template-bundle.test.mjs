@@ -4,6 +4,8 @@ import {planBundle} from './template-bundle.mjs';
 
 test('импорт сопоставляет по назначению и размеру, разрешает совпадения и отклоняет повтор формата',()=>{
   const variant=(file,size,format)=>({file,size,canvas:size,format,label:file,html:'<main><h1 data-field="name">Тест</h1></main>'});
+  assert.equal(planBundle([variant('og',[1200,630])],[])[0].key,'opengraph');
+  assert.throws(()=>planBundle([variant('og',[640,379],'opengraph')],[]),/1200 × 630/);
   const extras=[{key:'extra-a',label:'Экран',size:[800,800]},{key:'extra-b',label:'Квадрат',size:[800,800]}];
   const files=[variant('a',[800,800]),variant('b',[500,700]),variant('c',[1080,1350])];
   const plan=planBundle(files,extras);

@@ -104,6 +104,18 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.match(svg,/clip-rule="evenodd" d="M0 0h112v112z"/);
   assert.match(svg,/#ff0080/);
 
+  const og=group('Property 1=OpenGraph','NONE',[text('name','Тест',800)],1200,630);
+  og.type='COMPONENT';og.parent=important.parent;parents(og);
+  og.getCSSAsync=async()=>({});
+  og.fills=[{...smoke.fills[0],type:'GRADIENT_LINEAR'}];
+  figma.currentPage.selection=[og];
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  assert.equal(result.files[0].format,'opengraph');
+  assert.match(result.files[0].flow.css.background,/^linear-gradient/);
+  assert.equal(result.files[0].flow.children[0].role,'name');
+  figma.currentPage.selection=[important];
+
   const heart=group('heart','NONE',[],87,69);
   heart.type='VECTOR';heart.effects=[];heart.strokes=[];heart.fills=[];
   const heartSvg=await readFile(new URL('../../publisher/bundled/podkaty/heart.svg',import.meta.url),'utf8');
