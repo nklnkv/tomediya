@@ -202,7 +202,7 @@ function selectDay(key) {
   scrollToDay(get('day-'+key));
 }
 function card(event) {
-  const price = event.price == null ? '' : 'от ' + new Intl.NumberFormat('ru-RU').format(event.price) + ' ' + (event.currency === 'RUB' ? '₽' : event.currency);
+  const price = event.price == null ? '' : 'от ' + new Intl.NumberFormat('ru-RU').format(event.price) + '\u00a0' + (event.currency === 'RUB' ? '₽' : event.currency);
   const start=new Date(event.start),day=groups.get(dayKey.format(start));
   const times=event.template==='сольный концерт'&&day
     ? [...new Set(day.filter(other=>other.id.split('-')[0]===event.id.split('-')[0]).map(other=>timeFmt.format(new Date(other.start))))].sort()

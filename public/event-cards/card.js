@@ -45,6 +45,17 @@ async function readFieldColors(url) {
 
 // Rebuild only supported layout nodes. Imported markup stays outside the page DOM.
 const flowStyles = new Set(('object-fit object-position position left right top bottom width height min-width min-height max-width max-height display flex flex-direction flex-shrink flex-wrap justify-content align-items align-self gap row-gap padding padding-left padding-right padding-top padding-bottom box-sizing background background-color border border-radius box-shadow opacity -webkit-text-stroke-color -webkit-text-stroke-width overflow font-family font-weight font-size font-variation-settings font-style line-height letter-spacing text-align text-transform text-box-trim text-box-edge white-space overflow-wrap color margin -webkit-text-stroke paint-order').split(' '));
+// Reserve the actual wrapped copy height for both built-in and imported art.
+let cardCopySizes;
+function observeCopy(row) {
+  cardCopySizes ??= new ResizeObserver(entries=>{
+    for (const {target,contentRect} of entries) {
+      target.closest('.event-card')?.style.setProperty('--copy-height',contentRect.height+'px');
+    }
+  });
+  cardCopySizes.observe(row);
+}
+
 function renderSiteFlow(root,card,fields,unit) {
   function build(node) {
     const role=node.dataset.flowRole;
@@ -58,9 +69,14 @@ function renderSiteFlow(root,card,fields,unit) {
       el.alt='';
       el.draggable=false;
     }
-    el.style.cssText='all:unset;display:block;box-sizing:border-box';
+    // Keep layout and colors from the archive, but use the live card type scale.
+    const buyLabel = fields.button && role==='text' && node.closest('[data-flow-role="button"]');
+    if (buyLabel) el.className='event-buy-label';
+    const liveType = field || buyLabel;
+    el.style.cssText=(liveType ? '' : 'all:unset;')+'display:block;box-sizing:border-box';
     for (const key of node.style) {
       if (!flowStyles.has(key) && !/^(?:flex-(?:basis|grow)|border-(?:(?:top|right|bottom|left)-(?:color|style|width)|(?:top|bottom)-(?:left|right)-radius)|background-(?:color|image|size|position(?:-[xy])?|repeat|origin|clip)|column-gap|margin-(?:top|bottom|left|right))$/.test(key)) continue;
+      if (liveType && /^(font-|line-height|letter-spacing|text-transform)/.test(key)) continue;
       let value=node.style.getPropertyValue(key);
       if(key==='background-image' && /^url\(["']?data:image\/(?:png|svg\+xml);base64,[A-Za-z0-9+/=]+["']?\)$/i.test(value)) {
         el.style.backgroundImage=value;
@@ -89,6 +105,17 @@ function renderSiteFlow(root,card,fields,unit) {
       el.append(defs);
       el.style.filter='url(#'+id+')';
     }
+    // Scale each fixed-size illustration as one unit. Full-bleed layers keep
+    // their original constraints. Centered art needs room below the clock.
+    if (fields.name && node.parentElement===layer && node.querySelector('[data-flow-role="image"]') &&
+        node.style.width.endsWith('px') && node.style.height.endsWith('px')) {
+      const width=parseFloat(node.style.width),height=parseFloat(node.style.height);
+      const centered=node.style.left.includes('50%');
+      const top=centered ? 32 : parseFloat(node.style.top) || 0;
+      const inset=centered ? 16 : 104;
+      el.style.top=top+'px';
+      el.style.setProperty('--flow-unit','min(var(--unit), (var(--art-bottom) - '+top+'px) / '+height+', (100cqw - '+inset+'px) / '+width+')');
+    }
     if (role==='button') {
       if(el.matches('a'))el.style.cursor='pointer';
       el.replaceChildren();
@@ -114,7 +141,17 @@ function renderSiteFlow(root,card,fields,unit) {
   if (!layer?.hasAttribute('data-flow-role'))return;
   const content=build(layer);
   content.classList.add('site-flow');
+  if (fields.name) {
+    const row=fields.name.parentElement?.parentElement;
+    if (row?.parentElement===content && row.contains(fields.button) && row.style.bottom && row.style.display==='flex') {
+      row.classList.add('event-info');
+      fields.name.parentElement.style.display='contents';
+      observeCopy(row);
+    }
+  }
   card.style.setProperty('--flow-unit',unit || 'calc(100cqh / '+(parseFloat(root.style.height)||210)+')');
+  const previous=card.querySelector(':scope > .event-info');
+  if (previous) cardCopySizes.unobserve(previous);
   card.replaceChildren(content);
 }
 
@@ -136,18 +173,6 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   } else if (!webLayout && variant === 'long') {
     card.append(element('span','event-illustration event-ruler'));
   }
-  if ((variant === 'best' || variant === 'night') && !document.getElementById('event-title-outside')) {
-    // Subtract the glyph itself from its expanded silhouette.
-    const defs = document.createElement('template');
-    defs.innerHTML = `<svg width="0" height="0" aria-hidden="true" focusable="false" style="position:absolute">
-      <defs><filter id="event-title-outside" x="-10%" y="-50%" width="120%" height="200%" color-interpolation-filters="sRGB">
-        <feMorphology in="SourceAlpha" operator="dilate" radius="3" result="expanded"/>
-        <feComposite in="expanded" in2="SourceAlpha" operator="out" result="outline"/>
-        <feFlood flood-color="#f0eee3"/>
-        <feComposite in2="outline" operator="in"/>
-      </filter></defs></svg>`;
-    document.body.append(defs.content);
-  }
   function showColor() {
     let hash = 0;
     for (const char of String(showId || title)) hash = (Math.imul(hash, 31) + char.charCodeAt(0)) >>> 0;
@@ -168,6 +193,7 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   const copy = element('div', 'event-copy');
   if (caption) copy.append(element('p', 'event-caption', caption));
   const heading = element('h3','event-title');
+  if (/\S{10}/u.test(title)) heading.classList.add('long-word');
   if(detailUrl){
     const link=element('a','event-title-link',title);
     link.href=detailUrl;
@@ -200,6 +226,7 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   }
   info.append(copy, buy);
   card.append(clock, info);
+  observeCopy(info);
   if(webLayout){
     card.classList.add('imported-site-card');
     if (flowRoot || siteFlow) {

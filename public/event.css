@@ -13,18 +13,18 @@
 .detail-heading,.placeholder-title { margin-top:16px }
 .detail-heading { text-align:center; text-transform:uppercase; font-variation-settings:"wdth" 200 }
 .detail-heading h1 { margin:0 }
-.detail-heading h1,.placeholder-title { font-size:clamp(14px,3.75cqw,24px); font-weight:1000; line-height:1.143; overflow-wrap:anywhere }
-.detail-start,.placeholder-time { margin-top:4px; font-size:clamp(10px,2.67cqw,14px); font-weight:800; line-height:1.3 }
+.detail-heading h1,.placeholder-title { font-size:clamp(var(--type-xl),1rem + 1vw,var(--type-xxl)); font-weight:1000; line-height:1.2; text-wrap:balance; overflow-wrap:anywhere }
+.detail-start,.placeholder-time { margin-top:4px; font-size:var(--type-s); font-weight:500; line-height:var(--leading-s) }
 .session-tickets,.placeholder-ticket { margin-top:40px }
 .session-tickets { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr)); gap:8px }
-.buy-tickets { width:100%; display:grid; place-items:center; padding:16px 10px; border-radius:8px; font:1000 14px/16px var(--font); font-variation-settings:"wdth" 200; text-transform:uppercase }
+.buy-tickets { width:100%; display:grid; place-items:center; padding:16px 10px; border-radius:8px; font:1000 var(--type-s)/var(--leading-s) var(--font); font-variation-settings:"wdth" 200; text-transform:uppercase }
 .description,.disclaimer p { white-space:pre-line; overflow-wrap:anywhere }
-.description,.placeholder-description { font-size:clamp(10px,2.667cqw,14px); line-height:1.4; margin:24px 0 0 }
+.description,.placeholder-description { font-size:clamp(var(--type-m),.875rem + .5vw,var(--type-l)); line-height:1.5; margin:24px 0 0 }
 .description:empty { display:none }
 .placeholder-title,.placeholder-time { margin-inline:auto; height:1lh }
 .placeholder-title { width:68% }
 .placeholder-time { width:36% }
-.placeholder-ticket { height:48px; border-radius:8px }
+.placeholder-ticket { height:calc(32px + var(--leading-s)); border-radius:8px }
 @supports (text-box:trim-both cap alphabetic) {
   .placeholder-ticket { height:calc(32px + 1cap) }
 }
@@ -32,7 +32,7 @@
 .placeholder-description i { height:.8em }
 .placeholder-description i:nth-child(2) { width:94% }
 .placeholder-description i:last-child { width:58% }
-.disclaimer { position:relative; margin:44px 0 0; border:2px solid var(--yellow); border-radius:8px; padding:22px; color:var(--yellow); text-align:center; font-size:clamp(8px,2.14cqw,12px); line-height:1.4 }
+.disclaimer { position:relative; margin:44px 0 0; border:2px solid var(--yellow); border-radius:8px; padding:22px; color:var(--yellow); text-align:center; font-size:var(--type-s); line-height:var(--leading-s) }
 .disclaimer-outline { position:absolute; left:-1px; top:-1px; width:calc(100% + 2px); height:calc(100% + 2px); overflow:visible; pointer-events:none; visibility:hidden; fill:none; stroke:currentColor; stroke-width:2 }
 @media (prefers-reduced-motion:no-preference) {
   .disclaimer.has-outline { border-color:transparent }

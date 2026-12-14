@@ -65,6 +65,12 @@ async function checkMobileBooking(browser,site){
       contentType:'text/javascript',body:'window.qTickets=class{constructor(options){window.checkout=options}}'
     }));
     await page.goto(site+'/events/101-202');
+    const detailType=()=>page.evaluate(()=>['h1','.detail-start','.description','.buy-tickets'].map(
+      selector=>getComputedStyle(document.querySelector(selector)).fontSize));
+    assert.deepEqual(await detailType(),['20px','14px','16px','14px']);
+    await page.setViewportSize({width:1440,height:800});
+    assert.deepEqual(await detailType(),['24px','14px','18px','14px']);
+    await page.setViewportSize({width:375,height:667});
     await page.locator('.buy-tickets').nth(1).tap();
     const dialog=page.locator('#booking[open]');
     await dialog.waitFor();
@@ -98,11 +104,13 @@ async function checkCalendarMask(browser,site){
     assert.equal(await featured.count(),0);
     await page.locator('.rail img').evaluateAll(imgs=>Promise.all(imgs.map(img=>img.decode())));
     await page.evaluate(()=>document.fonts.ready);
+    assert.deepEqual(await page.evaluate(()=>['.date b','.date small','.month-name','.shortcuts button','.event-list-item h2','.event-title','.event-clock','.event-buy'].map(
+      selector=>getComputedStyle(document.querySelector(selector)).fontSize)),['20px','12px','12px','14px','14px','16px','14px','12px']);
     const hints=await page.locator('.shortcuts button:disabled small').evaluateAll(nodes=>nodes.map(el=>{
       const hint=el.getBoundingClientRect(),button=el.parentElement.getBoundingClientRect();
-      return [hint.top-button.top,hint.height>0 && hint.bottom<=button.bottom];
+      return [hint.bottom-button.bottom,hint.height>0 && hint.top-button.top>=18];
     }));
-    assert.deepEqual(hints,[[22,true],[22,true]]);
+    assert.deepEqual(hints,[[0,true],[0,true]]);
     assert.equal(await page.locator('nav').evaluate(nav=>getComputedStyle(nav).backgroundColor),'rgba(0, 0, 0, 0)');
     assert.ok(await page.locator('.calendar-blur').isVisible());
     const calendar=await page.locator('.calendar').evaluate(el=>{
@@ -175,6 +183,8 @@ async function checkCalendarMask(browser,site){
     const first=page.locator('.story-link').first();
     await first.locator('.story-flow-canvas img').nth(1).waitFor({timeout:5000});
     assert.equal(await first.locator('iframe').count(),0);
+    assert.deepEqual(await first.evaluate(el=>['.story-date','.story-title'].map(
+      selector=>getComputedStyle(el.querySelector(selector)).fontSize)),['12px','14px']);
     await page.emulateMedia({reducedMotion:'no-preference'});
     const sizes=await first.evaluate(async link=>{
       const icon=link.querySelector('.story-icon');
@@ -693,6 +703,8 @@ test('panel writes → preview, export and public website read the same data acr
         const button=card.locator('.event-buy');
         await button.waitFor({timeout:5000});
         assert.equal(await button.textContent(),'Купить билет');
+        assert.equal(await button.locator('.event-buy-label').evaluate(el=>getComputedStyle(el).fontSize),'12px');
+        assert.equal(await card.locator('.event-title').evaluate(el=>getComputedStyle(el).fontSize),'16px');
         assert.equal(await button.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(255, 51, 102)');
         for (const width of [375,820]) {
           await page.setViewportSize({width,height:800});
