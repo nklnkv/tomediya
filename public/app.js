@@ -37,7 +37,7 @@ for (const type of ['touchmove','wheel','keydown']) {
     manualScroll = true;
   }, {passive:true});
 }
-const edgeOpacity = visibility => String(0.5 + 0.5 * visibility);
+const edgeOpacity = visibility => String(0.3 + 0.7 * visibility);
 const posterEdgeMotion = matchMedia('(prefers-reduced-motion:no-preference)');
 posterEdgeMotion.addEventListener('change',queueVisibilityUpdate);
 function queueVisibilityUpdate() {

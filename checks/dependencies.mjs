@@ -127,8 +127,8 @@ async function checkCalendarMask(browser,site){
       });
       assert.equal(opacity[0],1);
       assert.ok(opacity[1]<0.98 && opacity[1]>0.85,'Start fading at the top of the calendar');
-      assert.ok(Math.abs(opacity[2]-0.75)<0.01);
-      assert.ok(Math.abs(opacity[3]-0.5)<0.01,'Finish fading at the bottom of the calendar');
+      assert.ok(Math.abs(opacity[2]-0.65)<0.01);
+      assert.ok(Math.abs(opacity[3]-0.3)<0.01,'Finish fading at the bottom of the calendar');
     }
     // Isolate the actual mask from the dates, selection and artwork underneath.
     await page.addStyleTag({content:`
@@ -534,7 +534,7 @@ test('panel writes → preview, export and public website read the same data acr
             });
             frames[i].poses.push(edges);
             const opacity=Number(getComputedStyle(node).opacity);
-            if(opacity<0.5||opacity>1)throw Error('Important card opacity outside 50–100%');
+            if(opacity<0.3||opacity>1)throw Error('Important card opacity outside 30–100%');
             const paint=getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage;
             if(paint!==frames[i].gradient)throw Error('Scrolling must preserve the gradient angle');
           });
