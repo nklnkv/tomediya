@@ -145,7 +145,12 @@ export function Comedians({page,onRename,onCreate,dirty}:EditGuard&{page:string;
     {status&&<p role="status">{status}</p>}
     {!visible.length&&<p>{query?'Ничего не найдено.':archived?'Архив пуст.':'Добавьте первого комика.'}</p>}
     <div className="portrait-grid">{visible.map(p=><div className="comic-card" key={p.id}>
-      <a href={'#comedians/'+p.id}>{p.photoVersion?<img loading="lazy" decoding="async" width={320} height={320} src={photo(p,320)} alt=""/>:<span className="comic-photo"><Icon data={Person} size={32}/></span>}<strong>{p.name}</strong></a>
+      <a href={'#comedians/'+p.id}>
+        <span className="comic-photo">{p.photoVersion
+          ?<img loading="lazy" decoding="async" width={320} height={320} src={photo(p,320)} alt=""/>
+          :<Icon data={Person} size={32}/>}</span>
+        <strong>{p.name}</strong>
+      </a>
       <Button view="flat-secondary" disabled={Boolean(pending)} loading={pending===p.id}
         aria-label={(archived?'Вернуть из архива — ':'В архив — ')+p.name} onClick={()=>void toggle(p)}>
         {archived?'Вернуть из архива':'В архив'}
