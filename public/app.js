@@ -37,6 +37,7 @@ for (const type of ['touchmove','wheel','keydown']) {
     manualScroll = true;
   }, {passive:true});
 }
+const edgeOpacity = visibility => String(0.5 + 0.5 * visibility);
 const posterEdgeMotion = matchMedia('(prefers-reduced-motion:no-preference)');
 posterEdgeMotion.addEventListener('change',queueVisibilityUpdate);
 function queueVisibilityUpdate() {
@@ -83,7 +84,7 @@ function queueVisibilityUpdate() {
       // Fade as soon as the card enters the calendar. Keep the tilt on its own curve.
       const fade = overlap ? Math.min(eased, Math.max(0, 1 - overlap / calendarHeight)) : eased;
       item.classList.add('at-scroll-edge');
-      item.style.opacity = String(0.1 + 0.9 * fade);
+      item.style.opacity = edgeOpacity(fade);
       if (!posterEdgeMotion.matches) continue;
       const tilt = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
       // Recede along the drum and keep even the nearer edge behind its front plane.
@@ -277,7 +278,7 @@ function updateStoryMotion() {
     const tilt = Math.sign(bounds.width / 2 - center) * maxAngle * (1 - eased);
     const depth = Math.max(rail.width / (2 * maxAngle) * (1 - Math.cos(tilt)), bounds.width / 2 * Math.abs(Math.sin(tilt)));
     item.classList.add('at-scroll-edge');
-    item.style.opacity = String(0.1 + 0.9 * eased);
+    item.style.opacity = edgeOpacity(eased);
     item.style.setProperty('--wheel-tilt', tilt + 'rad');
     item.style.setProperty('--wheel-depth', -depth + 'px');
     item.style.setProperty('--wheel-eye', center + 'px 50%');
