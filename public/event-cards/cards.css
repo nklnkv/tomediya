@@ -145,7 +145,7 @@ article.event-card { border-radius:8px }
 .story-date { font-size:8px; line-height:12px; font-variation-settings:"wdth" 200; font-weight:900; text-transform:uppercase; text-box:trim-both cap alphabetic }
 .story-icon { position:relative; width:140px; height:140px; overflow:clip }
 /* Only the gradient rotates inside the outer contour. */
-.story-rim::before { content:""; position:absolute; inset:-22%; background:conic-gradient(from -34deg,#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
+.story-rim::before { content:""; position:absolute; inset:-22%; background:conic-gradient(from var(--story-gradient-angle,-34deg),#ff4980 17.17%,#ff7f3e 20.28%,#ffdd34 23.42% 48.13%,#93e663 52.12%,#27e9d2 56.54% 81.25%,#7ea1ff 85.34%,#ff4980 89.11%) }
 .story-outline,.story-art,.story-rim { position:absolute; inset:0 }
 .story-outline { background:var(--bg); pointer-events:none }
 .story-rim { pointer-events:none }

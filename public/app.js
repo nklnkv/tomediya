@@ -236,6 +236,7 @@ function renderImportantEvents(upcoming) {
   const rail = get('important-events'), seen = new Set(), fragment = document.createDocumentFragment();
   const ordered=upcoming.filter(event=>event.important).sort((a,b)=>(a.importantRank??Infinity)-(b.importantRank??Infinity));
   let featuredDay;
+  let rimAngle = Math.random() * 360;
   for (const event of ordered) {
     const id = event.id.split('-')[0];
     if (seen.has(id)) continue;
@@ -246,6 +247,9 @@ function renderImportantEvents(upcoming) {
       dateKey,webLayout:event.webLayouts?.important,
       // A scaled iframe rounds its contents separately from the animated rim.
       importantFlow:seen.size===1 || event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
+    link.style.setProperty('--story-gradient-angle',rimAngle+'deg');
+    // Keep neighboring frames at least 60° apart, independent of scroll and shape.
+    rimAngle = (rimAngle + 60 + Math.random() * 240) % 360;
     fragment.append(link);
   }
   rail.replaceChildren(fragment);

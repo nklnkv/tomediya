@@ -533,14 +533,16 @@ test('panel writes → preview, export and public website read the same data acr
               });
             });
             frames[i].poses.push(edges);
+            const paint=getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage;
+            if(paint!==frames[i].gradient)throw Error('Scrolling must preserve the gradient angle');
           });
         }
         rail.removeAttribute('style');
         return frames;
       });
       assert.notDeepEqual(frames[0].poses,frames[1].poses);
-      assert.equal(frames[0].gradient,frames[1].gradient);
-      assert.match(frames[0].gradient,/conic-gradient/);
+      assert.notEqual(frames[0].gradient,frames[1].gradient);
+      for(const frame of frames)assert.match(frame.gradient,/conic-gradient/);
       for(const {poses} of frames){
         assert.deepEqual(poses[0],poses.at(-1));
         assert.notDeepEqual(poses[0],poses[1],'Scrolling moves the corners, not just their curvature');
