@@ -1,0 +1,22 @@
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--g-color-base-background); color: var(--g-color-text-primary); }
+main { max-width: 76rem; margin: auto; padding: var(--g-spacing-6); }
+h1,h2,h3 {margin:0}
+header {display:flex;align-items:center;justify-content:space-between;gap:var(--g-spacing-2);padding-bottom:var(--g-spacing-4)}
+.admin-logo {display:block;width:min(15rem,100%);min-width:0;height:auto}
+.g-root_theme_light .admin-logo {filter:brightness(0)}
+.g-root_theme_dark {color-scheme:dark}
+.g-root_theme_light {color-scheme:light}
+.g-root {
+  --g-color-text-secondary:color-mix(in srgb,var(--g-color-text-primary) 72%,var(--g-color-base-background));
+  --g-color-text-hint:color-mix(in srgb,var(--g-color-text-primary) 68%,var(--g-color-base-background));
+}
+.g-root :is(a,button,input,textarea,select,summary):focus-visible {outline:2px solid var(--g-color-line-focus);outline-offset:2px}
+.g-root :is(input,textarea)::placeholder {color:var(--g-color-text-hint)}
+@media(max-width:45rem){
+  main {padding:var(--g-spacing-4)}
+  .admin-logo {width:min(55vw,13rem)}
+}
+@media(pointer:coarse){
+  .g-root :is(.g-text-input__control,.g-text-area__control) {font-size:1rem}
+}

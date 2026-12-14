@@ -7,7 +7,7 @@
 .enrollment .auth-columns { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--g-spacing-8); }
 .auth-fields,.auth-factor,.account-field { display:grid; align-content:start; gap:var(--g-spacing-4); min-width:0; }
 .account-field { gap:var(--g-spacing-2); }
-.auth-factor { justify-items:start; }
+.auth-factor { justify-items:start; overflow-wrap:anywhere; }
 .auth-factor code { word-break:break-all; }
 .account-qr { width:min(100%,14rem); height:auto; image-rendering:pixelated; }
 .team { max-width:48rem; }
@@ -20,7 +20,9 @@
 .member-action { justify-self:end; }
 .logout { margin-top:var(--g-spacing-4); }
 @media(max-width:38rem){
-  .enrollment .auth-columns { grid-template-columns:1fr; }
+  .auth-form,.team { margin-block:var(--g-spacing-6); }
+  .enrollment .auth-columns { grid-template-columns:minmax(0,1fr); gap:var(--g-spacing-6); }
+  .team-heading>.g-button {width:100%}
   .member-row { grid-template-columns:minmax(0,1fr) auto; }
   .member-action:not(:empty) { grid-column:1/-1; justify-self:start; }
   .member-action:empty { display:none; }

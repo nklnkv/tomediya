@@ -1,4 +1,4 @@
-import {readFile} from 'node:fs/promises';
+import {sendPanelAsset} from './panel-assets.mjs';
 import {revision} from './release-revision.mjs';
 import QRCode from 'qrcode';
 import {lifetime,newSeed} from './access.mjs';
@@ -45,8 +45,7 @@ export function accountGate(store,origin){
         if(path==='/account/status'){res.writeHead(who?204:401);res.end();return;}
         if(publicAssets.has(path)){
           const [file,type]=publicAssets.get(path);
-          res.setHeader('Content-Type',type);
-          res.end(await readFile(new URL(file,import.meta.url)));return;
+          await sendPanelAsset(req,res,file,type);return;
         }
         if(path==='/account/login'){
           if (/^[0-9a-f]{40}$/.test(revision)) res.setHeader('X-Release-Revision',revision);

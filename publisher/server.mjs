@@ -1,3 +1,5 @@
+import {sendPanelAsset} from './panel-assets.mjs';
+import {portraitPreview,withPhotoVersion,warmCatalog} from './portrait-previews.mjs';
 import {upgradePodkatyArtwork} from './bundled/podkaty/upgrade.mjs';
 import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
@@ -168,9 +170,17 @@ const server=http.createServer(async(req,res)=>{
       if(posterMatch[2].endsWith('.html'))res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; base-uri 'none'; form-action 'none'");
       res.writeHead(200,{'Content-Type':types[extname(posterMatch[2])]||'image/png'});return res.end(file);
     }
-    if(req.method==='GET'&&path==='/api/comedian-profiles')return json(200,listProfiles());
+    if(req.method==='GET'&&path==='/api/comedian-profiles')return json(200,await Promise.all(listProfiles().map(withPhotoVersion)));
     if(req.method==='GET'&&path==='/api/comedians')return json(200,await listComedians());
     if(req.method==='GET'&&path.startsWith('/portraits/')){
+      const preview=/^\/portraits\/([\da-f-]{36})\/([\da-f]{24})\/(320|800)\.webp$/.exec(path);
+      if(preview){
+        const result=await portraitPreview(preview[1],Number(preview[3]));
+        if(!result)return json(404,{error:'Портрет не найден.'});
+        const cache=result.key===preview[2]?'private, max-age=86400, immutable':'private, no-store';
+        res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':cache,Vary:'Cookie','Content-Length':result.bytes.length});
+        return res.end(result.bytes);
+      }
       const image=await readComedian(decodeURIComponent(path.slice(11)));
       res.writeHead(200,{'Content-Type':'image/png'});return res.end(image);
     }
@@ -319,7 +329,7 @@ const server=http.createServer(async(req,res)=>{
           return json(200,await posterQueue.start({...input,separateKey:editorData(input.row).record.separateKey}));
         }
         if(path==='/api/photo-source')return json(200,await prepareSource(input));
-        if(path==='/api/comedian-profiles')return json(200,await saveProfile(input));
+        if(path==='/api/comedian-profiles')return json(200,await withPhotoVersion(await saveProfile(input)));
         if(path==='/api/comedians')return json(201,await addComedian(input));
         if(path==='/api/replace-portrait')return json(200,await replacePortrait(input));
         if(path==='/api/figma')return json(200,await beginPoster(input));
@@ -342,6 +352,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&(path==='/'||/^\/[\w.-]+$/.test(path))){
       const name=path==='/'?'index.html':basename(path);
       if(!types[extname(name)])return json(404,{error:'Файл не найден.'});
+      if(!name.endsWith('.html'))return await sendPanelAsset(req,res,'./dist/'+name,types[extname(name)]);
       const file=await readFile(new URL('./dist/'+name,import.meta.url));
       if(access&&name==='index.html'){
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
@@ -353,6 +364,7 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){json(e.code==='ENOENT'?404:400,{error:e.message});}
 }).listen(port,process.env.PUBLISHER_HOST||'127.0.0.1',()=>{
   console.log('Томедия · публикация: http://127.0.0.1:'+port);
+  void warmCatalog().catch(e=>console.warn('Кеш портретов недоступен',e.code));
   void recoverPosters();
   setInterval(recoverPosters,60000).unref();
 });

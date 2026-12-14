@@ -313,6 +313,11 @@ test('panel writes → preview, export and public website read the same data acr
     const boot=async(script,cwd)=>{const service=await startService(script,cwd,env);services.push(service);return service.origin;};
     const panel=await boot('publisher/server.mjs',panelCwd);
     const site=await boot('server.mjs',siteCwd);
+    const script=await request(panel,'/app.js');
+    assert.equal(script.headers.get('content-encoding'),'gzip');
+    assert.ok((await script.arrayBuffer()).byteLength>Number(script.headers.get('content-length')));
+    const cached=await fetch(panel+'/app.js',{headers:{'if-none-match':script.headers.get('etag')}});
+    assert.equal(cached.status,304);
     const preview=await json(panel,'/api/preview');
     assert.equal(preview.qticketsError,undefined);
     assert.ok(preview.groups.some(g=>g.eventId===event.id));
@@ -323,14 +328,34 @@ test('panel writes → preview, export and public website read the same data acr
     assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
     const [profile]=await json(panel,'/api/comedian-profiles');
+    const portraitUrl=(entry,size)=>'/portraits/'+entry.id+'/'+entry.photoVersion+'/'+size+'.webp';
+    const small=await request(panel,portraitUrl(profile,320));
+    assert.equal(small.headers.get('content-type'),'image/webp');
+    assert.match(small.headers.get('cache-control'),/private, max-age=86400, immutable/);
+    assert.equal(small.headers.get('vary'),'Cookie');
+    const smallBytes=Buffer.from(await small.arrayBuffer());
+    assert.equal((await sharp(smallBytes).metadata()).format,'webp');
+    assert.deepEqual(await bytes(panel,portraitUrl(profile,320)),smallBytes);
     const renamedProfile=await json(panel,'/api/comedian-profiles',{...profile,name:'Новое имя',archived:true});
+    assert.equal(renamedProfile.photoVersion,profile.photoVersion);
     assert.deepEqual(await json(panel,'/api/comedians'),[]);
     assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(renamedProfile.name)),portrait);
     const renamedRecord=await json(panel,'/api/schedule-record?id=2');
     assert.deepEqual(renamedRecord.record.participants,[renamedProfile.name]);
     assert.deepEqual((await json(panel,'/api/preview')).groups.find(g=>g.eventId===event.id).records[0].participants,[renamedProfile.name]);
     await json(panel,'/api/schedule-save',{mode:'session',id:2,revision:renamedRecord.revision,changes:{participants:[renamedProfile.name]}});
-    await json(panel,'/api/comedian-profiles',{...renamedProfile,name,archived:false});
+    const newPortrait=await json(panel,'/api/comedian-profiles',{...renamedProfile,name,archived:false,bytes:processed.toString('base64')});
+    assert.notEqual(newPortrait.photoVersion,profile.photoVersion);
+    for(const size of [320,800]){
+      const content=await bytes(panel,portraitUrl(newPortrait,size));
+      const info=await sharp(content).metadata();
+      assert.deepEqual([info.format,info.width,info.height],['webp',size,size]);
+    }
+    const stale=await request(panel,portraitUrl(profile,320));
+    assert.match(stale.headers.get('cache-control'),/no-store/);
+    await stale.arrayBuffer();
+    await json(panel,'/api/replace-portrait',{name,bytes:portrait.toString('base64')});
+    assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
     assert.deepEqual((await json(panel,'/api/schedule-record?id=2')).record.participants,[name]);
     assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     const thumbnail='/api/poster-thumbnail?row=2&format=post';
@@ -348,7 +373,8 @@ test('panel writes → preview, export and public website read the same data acr
     const soloPhase=async()=>(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase;
     try{
       for(let i=0;i<100&&!edits;i++)await delay(30);
-      assert.equal(await soloPhase(),'submitted');
+      const preparing=(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id);
+      assert.equal(preparing?.phase,'submitted',preparing?.error);
       const current=await json(panel,'/api/schedule-record?id=2');
       await json(panel,'/api/schedule-save',{mode:'event',id:2,revision:current.revision,changes:{caption:'Подпись во время обработки'}});
       await assert.rejects(json(panel,'/api/render-posters',photoInput),/уже выполняется задача/);
@@ -404,6 +430,30 @@ test('panel writes → preview, export and public website read the same data acr
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
       const initialOrder=await json(panel,'/api/important-order');
       assert.deepEqual(initialOrder.items.map(item=>item.key),['id:101','id:103']);
+      const catalogPage=await browser.newPage();
+      const catalogRequests=[];
+      catalogPage.on('request',req=>{
+        if(req.url().includes('/api/'))catalogRequests.push(new URL(req.url()).pathname);
+      });
+      await catalogPage.goto(panel+'/#comedians');
+      const thumb=catalogPage.locator('.comic-card img').first();
+      await thumb.evaluate(img=>img.decode());
+      const thumbUrl=await thumb.getAttribute('src');
+      assert.match(thumbUrl,/\/320\.webp$/);
+      assert.deepEqual(catalogRequests,['/api/comedian-profiles']);
+      // A decoded in-memory image can be reused without a second Resource Timing entry.
+      const transferred=()=>catalogPage.evaluate(url=>performance.getEntriesByName(location.origin+url)
+        .reduce((total,entry)=>total+entry.transferSize,0),thumbUrl);
+      const firstTransfer=await transferred();
+      assert.ok(firstTransfer>0);
+      await thumb.click();
+      const editorImage=catalogPage.locator('.comic-photo img');
+      await editorImage.evaluate(img=>img.decode());
+      assert.equal(await editorImage.getAttribute('src'),thumbUrl.replace('320.webp','800.webp'));
+      await catalogPage.getByText('К списку комиков',{exact:true}).click();
+      await thumb.evaluate(img=>img.decode());
+      assert.equal(await transferred(),firstTransfer);
+      await catalogPage.close();
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
       const tile=schedulePage.locator('.session .live-tile').first();
@@ -432,10 +482,22 @@ test('panel writes → preview, export and public website read the same data acr
       await schedulePage.getByRole('tabpanel',{name:'Важные мероприятия',exact:true}).waitFor();
       assert.equal(new URL(schedulePage.url()).hash,'#important');
       await schedulePage.route('**/api/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Qtickets unavailable"}'}));
+      const importantRequests=[];
+      schedulePage.on('request',req=>{if(req.url().includes('/api/'))importantRequests.push(new URL(req.url()).pathname);});
       await schedulePage.reload();
       const handles=schedulePage.locator('.order-grip');
       await handles.nth(1).waitFor();
+      assert.deepEqual(importantRequests,['/api/important-order']);
       const firstHandle=await handles.first().boundingBox(),secondHandle=await handles.nth(1).boundingBox();
+      await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+15);
+      await schedulePage.mouse.down();
+      await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+3);
+      await schedulePage.locator('.important-order .moving').waitFor();
+      await schedulePage.waitForFunction(y=>Math.abs(document.querySelector('.moving .order-grip').getBoundingClientRect().y-y)<1,secondHandle.y-12);
+      await schedulePage.keyboard.press('Escape');
+      await schedulePage.mouse.up();
+      assert.equal(await schedulePage.locator('.important-order .moving').count(),0);
+      assert.equal((await json(panel,'/api/important-order')).revision,initialOrder.revision);
       const saved=schedulePage.waitForResponse(r=>r.url().endsWith('/api/important-order')&&r.request().method()==='POST');
       await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+15);
       await schedulePage.mouse.down();

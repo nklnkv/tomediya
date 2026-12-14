@@ -65,9 +65,10 @@ export function listProfiles(){
 export function listComedians(){
   return listProfiles().filter(p=>!p.archived).map(p=>p.name);
 }
+export const portraitPath=name=>join(folder,filename(name));
 export function readComedian(name){
   const key=withScheduleDatabase(false,db=>db.prepare('SELECT portrait FROM comedian_profiles WHERE name=?').get(name)?.portrait);
-  return readFile(join(folder,filename(key??name)));
+  return readFile(portraitPath(key??name));
 }
 
 function saveFields(db,input){

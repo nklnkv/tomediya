@@ -1,13 +1,14 @@
+import {PanelLoading} from './PanelLoading';
 import {CountBadge} from './CountBadge';
 import {useEffect,useRef,useState} from 'react';
-import {Button,Icon,Label,Spin,Text,TextArea,TextInput} from '@gravity-ui/uikit';
+import {Button,Icon,Label,Text,TextArea,TextInput} from '@gravity-ui/uikit';
 import {ArrowLeft,Plus,Person} from '@gravity-ui/icons';
 import {api} from './api';
 
-type Profile={id:string;name:string;alias:string;youtube:string;telegram:string;description:string;archived:boolean;revision:number};
+type Profile={id:string;photoVersion:string|null;name:string;alias:string;youtube:string;telegram:string;description:string;archived:boolean;revision:number};
 const empty={name:'',alias:'',youtube:'',telegram:'',description:'',archived:false};
 const normalize=(s:string)=>s.toLocaleLowerCase('ru').replaceAll('ё','е').trim();
-const photo=(p:Profile)=>'/portraits/'+encodeURIComponent(p.name)+'?v='+p.revision;
+const photo=(p:Profile,size:320|800)=>'/portraits/'+p.id+'/'+p.photoVersion+'/'+size+'.webp';
 const catalog=(archived:boolean)=>archived?'#comedians/archive':'#comedians';
 const errorMessage=(e:unknown)=>e instanceof Error?e.message:'Не удалось сохранить изменения.';
 
@@ -52,7 +53,7 @@ function ProfileEditor({profile,onSave,dirty}:EditGuard&{profile?:Profile;onSave
       setDraft(updated);setImage('');setSaved(true);onSave(updated);
     }catch(e){setError(errorMessage(e));}finally{setBusy(false);}
   }
-  const src=image||(profile&&photo(profile));
+  const src=image||(profile?.photoVersion&&photo(profile,800));
   const alias=draft.alias.trim().toLowerCase();
   return <section className="library portrait-library">
     <div className="section-heading">
@@ -61,7 +62,7 @@ function ProfileEditor({profile,onSave,dirty}:EditGuard&{profile?:Profile;onSave
     </div>
     <form className="comic-editor" onSubmit={e=>{e.preventDefault();void save();}}>
       <div className="comic-portrait">
-        <div className="comic-photo">{src?<img src={src} alt="Портрет комика"/>:<Icon data={Person} size={48}/>}</div>
+        <div className="comic-photo">{src?<img decoding="async" src={src} alt="Портрет комика"/>:<Icon data={Person} size={48}/>}</div>
         <div className="comic-upload">
           <input hidden ref={fileInput} type="file" accept="image/png" onChange={e=>{
             const file=e.target.files?.[0];e.target.value='';if(file)void pick(file);
@@ -102,9 +103,13 @@ function ProfileEditor({profile,onSave,dirty}:EditGuard&{profile?:Profile;onSave
 export function Comedians({page,onRename,onCreate,dirty}:EditGuard&{page:string;onRename:()=>void;onCreate:(id:string)=>void}){
   const [profiles,setProfiles]=useState<Profile[]>(),[error,setError]=useState(''),[pending,setPending]=useState('');
   const [query,setQuery]=useState(''),[status,setStatus]=useState('');
-  useEffect(()=>{api('comedian-profiles').then(setProfiles).catch(e=>setError(e.message));},[]);
+  function load(){
+    setError('');
+    api('comedian-profiles').then(setProfiles).catch(e=>setError(e.message));
+  }
+  useEffect(load,[]);
   useEffect(()=>{setStatus('');window.scrollTo(0,0);},[page]);
-  if(!profiles)return <section className="library">{error?<p role="alert">{error}</p>:<Spin/>}</section>;
+  if(!profiles)return <section className="library portrait-library">{error?<div className="tools" role="alert">{error}<Button onClick={load}>Повторить</Button></div>:<PanelLoading label="Загрузка комиков" portraits/>}</section>;
   const archived=page==='archive';
   const activeCount=profiles.filter(p=>!p.archived).length;
   function update(profile:Profile){
@@ -140,7 +145,7 @@ export function Comedians({page,onRename,onCreate,dirty}:EditGuard&{page:string;
     {status&&<p role="status">{status}</p>}
     {!visible.length&&<p>{query?'Ничего не найдено.':archived?'Архив пуст.':'Добавьте первого комика.'}</p>}
     <div className="portrait-grid">{visible.map(p=><div className="comic-card" key={p.id}>
-      <a href={'#comedians/'+p.id}><img loading="lazy" src={photo(p)} alt=""/><strong>{p.name}</strong></a>
+      <a href={'#comedians/'+p.id}>{p.photoVersion?<img loading="lazy" decoding="async" width={320} height={320} src={photo(p,320)} alt=""/>:<span className="comic-photo"><Icon data={Person} size={32}/></span>}<strong>{p.name}</strong></a>
       <Button view="flat-secondary" disabled={Boolean(pending)} loading={pending===p.id}
         aria-label={(archived?'Вернуть из архива — ':'В архив — ')+p.name} onClick={()=>void toggle(p)}>
         {archived?'Вернуть из архива':'В архив'}

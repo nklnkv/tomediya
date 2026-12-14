@@ -22,6 +22,9 @@ const captions:Record<Action,string>={create:'Добавить шаблон',ren
 export function Templates({entries,refresh,onChange}:{
   entries:Template[];refresh:()=>Promise<void>;onChange:(oldName:string,newName?:string)=>void;
 }){
+  const [query,setQuery]=useState('');
+  const normalize=(text:string)=>text.trim().toLocaleLowerCase('ru').replaceAll('ё','е');
+  const visible=entries.filter(entry=>normalize(entry.key).includes(normalize(query)));
   const [importEntry,setImportEntry]=useState<string|null>(null);
   const [dialog,setDialog]=useState<{action:Action;entry?:Template;replace?:Application}|null>(null);
   const [preview,setPreview]=useState<{entry:Template;app:Application}|null>(null);
@@ -44,7 +47,7 @@ export function Templates({entries,refresh,onChange}:{
       const result=await api('template-manage',{action,key:entry?.key,name,format,label,size:[Number(width),Number(height)],html:upload?await file!.text():undefined});
       if(entry&&action==='rename')onChange(entry.key,result.key);
       if(entry&&action==='delete')onChange(entry.key);
-      setDialog(null);
+      setDialog(null);setQuery('');
       await refresh();
       setStatus(action==='delete'?'Шаблон удалён.':action==='rename'?'Название обновлено в каталоге и расписании.':'Шаблон сохранён.');
     }catch(e){setError(e instanceof Error?e.message:'Не удалось сохранить изменения.');}
@@ -55,10 +58,13 @@ export function Templates({entries,refresh,onChange}:{
   return <section className="library template-library">
     <div className="template-heading"><Text as="h2" variant="header-2">Шаблоны афиш <CountBadge count={entries.length}/></Text>
       <div className="tools"><Button onClick={()=>setImportEntry('')}>Импорт ZIP</Button><Button view="action" onClick={()=>open('create')}>Добавить шаблон</Button></div></div>
+    {entries.length>0&&<TextInput className="template-search" value={query} onUpdate={setQuery} hasClear
+      placeholder="Найти шаблон" controlProps={{'aria-label':'Найти шаблон'}}/>}
+    {entries.length>0&&!visible.length&&<p role="status">Шаблонов с таким названием нет.</p>}
     {status&&<div role="status">{status}</div>}
     {!dialog&&error&&<Alert theme="danger" message={error}/>}
     {!entries.length&&<Text color="secondary">В каталоге пока нет шаблонов.</Text>}
-    <ul className="template-list">{entries.map(entry=><li key={entry.key}>
+    <ul className="template-list">{visible.map(entry=><li key={entry.key}>
       <div className="template-heading"><Text as="h3" variant="subheader-2">{entry.key}</Text>
         <div className="tools"><Tooltip content="Обновить из ZIP"><Button className="photo-refresh" aria-label={'Обновить из ZIP шаблон «'+entry.key+'»'} onClick={()=>setImportEntry(entry.key)}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip><Button view="flat" title="Переименовать шаблон" aria-label={'Переименовать шаблон «'+entry.key+'»'} onClick={()=>open('rename',entry)}><Icon data={Pencil}/></Button>
         <Button view="flat-danger" title="Удалить шаблон" aria-label={'Удалить шаблон «'+entry.key+'»'} onClick={()=>open('delete',entry)}><Icon data={TrashBin}/></Button></div></div>
@@ -68,7 +74,7 @@ export function Templates({entries,refresh,onChange}:{
         <Button onClick={()=>show(entry,{key:'important',label:'Важное мероприятие',size:[140,140]})}>Важное мероприятие</Button>
         <Button view="flat" title="Добавить вариант применения" aria-label={'Добавить вариант применения для «'+entry.key+'»'} onClick={()=>open('application',entry)}><Icon data={Plus}/></Button></div>
     </li>)}</ul>
-    {importEntry!==null&&<TemplateImport entry={importEntry} onClose={()=>setImportEntry(null)} onSaved={async()=>{await refresh();setStatus('Комплект сохранён.');}}/>}
+    {importEntry!==null&&<TemplateImport entry={importEntry} onClose={()=>setImportEntry(null)} onSaved={async()=>{setQuery('');await refresh();setStatus('Комплект сохранён.');}}/>}
     <Dialog open={!!dialog} onOpenChange={v=>{if(!v&&!busy)setDialog(null);}} aria-labelledby="template-action-title">
       {dialog&&<><Dialog.Header id="template-action-title" caption={dialog.replace?'Заменить макет':captions[dialog.action]}/>
       <Dialog.Body><div className="template-form">
