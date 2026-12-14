@@ -182,12 +182,12 @@ async function checkCalendarMask(browser,site){
       await Promise.all(images.map(img=>img.decode()));
       const breath=icon.getAnimations().find(a=>a.animationName==='story-breathe');
       breath.pause();
-      return [0,1200,2400].map(t=>{
+      return [0,800,1600,3200].map(t=>{
         breath.currentTime=t;
         return [icon,...images].map(el=>Math.round(el.getBoundingClientRect().width*100)/100);
       });
     });
-    assert.deepEqual(sizes,[[140,112,112],[144.9,115.92,115.92],[149.8,119.84,119.84]]);
+    assert.deepEqual(sizes,[[140,112,112],[144.9,115.92,115.92],[149.8,119.84,119.84],[140,112,112]]);
     assert.equal(await first.locator('.story-rim').evaluate(el=>getComputedStyle(el,'::before').animationDuration),'8s');
     // At 45 degrees the spinning gradient extends furthest beyond the icon.
     assert.equal(await page.locator('#important-events').evaluate(rail=>{

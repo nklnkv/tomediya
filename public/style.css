@@ -60,7 +60,7 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item + .event-list-item[id] { margin-top:calc(var(--day-gap) - var(--card-gap)) }
 .event-list-item .event-card { height:min(calc(56cqw + 17.92px),210px) }
 @media (prefers-reduced-motion:no-preference) {
-  #important-events > .story-link:first-child .story-icon { animation:story-breathe 4.8s ease-in-out infinite }
+  #important-events > .story-link:first-child .story-icon { animation:story-breathe 3.2s ease-in-out infinite }
   #important-events > .story-link:first-child .story-rim::before { animation:story-gradient 8s linear infinite }
   @keyframes story-breathe { 0%,100% { transform:scale(1) } 50% { transform:scale(1.07) } }
   @keyframes story-gradient { to { transform:rotate(1turn) } }
