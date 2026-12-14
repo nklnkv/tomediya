@@ -14,13 +14,13 @@ import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
-import {importantOrder,saveImportantOrder,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
+import {importantOrder,saveImportantOrder,displayParticipant,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {posterThumbnail} from './poster-thumbnail.mjs';
 import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {usesFourPortraits} from '../sheet-values.mjs';
 import {prepareSource} from './photo-source.mjs';
-import {listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
+import {initializeComedians,listProfiles,saveProfile,listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
 
 import {beginPoster,pluginRequest} from './figma-jobs.mjs';
 import {readFile} from 'node:fs/promises';
@@ -48,6 +48,7 @@ const limit=15*1024*1024;
 let busy=false;
 const rendering=new Map(); // Only exports hold the panel write lock.
 initializeSchedule();
+await initializeComedians();
 await installBundledTemplates();
 if(panelOrigin==='https://panel.stage.tomediya.ru'){
   await installBundledTemplates({restoreFourComedians:true});
@@ -98,7 +99,11 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':types[extname(file)]||({'.png':'image/png','.ttf':'font/ttf'})[extname(file)]});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/api/schedule-record')return json(200,editorData(Number(new URL(req.url,origin).searchParams.get('id'))));
+    if(req.method==='GET'&&path==='/api/schedule-record'){
+      const data=editorData(Number(new URL(req.url,origin).searchParams.get('id')));
+      data.record.participants=data.record.participants.map(displayParticipant());
+      return json(200,data);
+    }
     if(req.method==='GET'&&path==='/api/templates')return json(200,await listTemplatesWithPhotoFormats());
     if(req.method==='GET'&&path==='/api/poster-jobs')return json(200,posterQueue.statuses());
     if(req.method==='GET'&&path==='/api/web-template'){
@@ -163,6 +168,7 @@ const server=http.createServer(async(req,res)=>{
       if(posterMatch[2].endsWith('.html'))res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; base-uri 'none'; form-action 'none'");
       res.writeHead(200,{'Content-Type':types[extname(posterMatch[2])]||'image/png'});return res.end(file);
     }
+    if(req.method==='GET'&&path==='/api/comedian-profiles')return json(200,listProfiles());
     if(req.method==='GET'&&path==='/api/comedians')return json(200,await listComedians());
     if(req.method==='GET'&&path.startsWith('/portraits/')){
       const image=await readComedian(decodeURIComponent(path.slice(11)));
@@ -192,6 +198,10 @@ const server=http.createServer(async(req,res)=>{
         return {...rest,canDeleteDraft:isEventDraft(related)&&!g.eventId&&!history[g.key]?.eventId&&history[g.key]?.state!=='pending',fieldRevisions,local:activeRows[0],differences,editRevision:digest(related),count:shows.length,idsPending:Boolean(history[g.key]?.idsPending),pending:history[g.key]?.state==='pending',
           prices:g.donorPrices||shows[0]?.payload?.prices?.map(p=>p.default_price)||[],description:fields?.description,history:history[g.key]};
       });
+      const displayName=displayParticipant();
+      for(const group of groups){
+        for(const record of [...group.records,group.local])record.participants=record.participants.map(displayName);
+      }
       const conflicts=bindingCandidates(sheet.rows,events).filter(c=>skipped.some(s=>s.startsWith(c.name+' (Qtickets '+c.id+',')));
       return json(200,{source:sheet.source,at:sheet.at,groups,conflicts,skipped,qticketsError:remote.error,unpublished:remote.error?[]:unpublishedSessions(sheet.rows,events)});
     }
@@ -309,6 +319,7 @@ const server=http.createServer(async(req,res)=>{
           return json(200,await posterQueue.start({...input,separateKey:editorData(input.row).record.separateKey}));
         }
         if(path==='/api/photo-source')return json(200,await prepareSource(input));
+        if(path==='/api/comedian-profiles')return json(200,await saveProfile(input));
         if(path==='/api/comedians')return json(201,await addComedian(input));
         if(path==='/api/replace-portrait')return json(200,await replacePortrait(input));
         if(path==='/api/figma')return json(200,await beginPoster(input));

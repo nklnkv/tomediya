@@ -23,11 +23,11 @@ async function fields(req){
 }
 const writes=new Set([
   'important-order','binding-review','binding-save',
-  'calendar-feed','calendar-review','calendar-analyze','calendar-save','schedule-save','delete-draft','delete-session','templates','template-manage','comedians','replace-portrait','export-poster',
+  'calendar-feed','calendar-review','calendar-analyze','calendar-save','schedule-save','delete-draft','delete-session','templates','template-manage','comedian-profiles','comedians','replace-portrait','export-poster',
   'week-assets','photo-source','drive-upload','publish','publish-session','publish-cover','update-event-field','import-event-description','reconcile',
   'sync-ids','result','render-posters','drive-connect'
 ].map(path=>'/api/'+path));
-const reads=new Set(['calendar-status','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','poster-thumbnail','drive-status','comedians','preview'].map(p=>'/api/'+p));
+const reads=new Set(['calendar-status','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','poster-thumbnail','drive-status','comedian-profiles','comedians','preview'].map(p=>'/api/'+p));
 export function accountGate(store,origin){
   return async function gate(req,res,path){
     const key=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);

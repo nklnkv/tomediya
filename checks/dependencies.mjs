@@ -322,6 +322,17 @@ test('panel writes → preview, export and public website read the same data acr
     await json(panel,'/api/comedians',{name,bytes:portrait.toString('base64')});
     assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
+    const [profile]=await json(panel,'/api/comedian-profiles');
+    const renamedProfile=await json(panel,'/api/comedian-profiles',{...profile,name:'Новое имя',archived:true});
+    assert.deepEqual(await json(panel,'/api/comedians'),[]);
+    assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(renamedProfile.name)),portrait);
+    const renamedRecord=await json(panel,'/api/schedule-record?id=2');
+    assert.deepEqual(renamedRecord.record.participants,[renamedProfile.name]);
+    assert.deepEqual((await json(panel,'/api/preview')).groups.find(g=>g.eventId===event.id).records[0].participants,[renamedProfile.name]);
+    await json(panel,'/api/schedule-save',{mode:'session',id:2,revision:renamedRecord.revision,changes:{participants:[renamedProfile.name]}});
+    await json(panel,'/api/comedian-profiles',{...renamedProfile,name,archived:false});
+    assert.deepEqual((await json(panel,'/api/schedule-record?id=2')).record.participants,[name]);
+    assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     const thumbnail='/api/poster-thumbnail?row=2&format=post';
     const original=await bytes(panel,thumbnail);
     const record=await json(panel,'/api/schedule-record?id=2');

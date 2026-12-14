@@ -7,7 +7,7 @@ import adminLogo from './admin-logo.svg';
 import {CountBadge} from './CountBadge';
 import {SessionStartEditor} from './SessionStartEditor';
 import {settings} from '@gravity-ui/date-utils';
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Alert,Button,Card,Checkbox,Dialog,Icon,Label,Provider,Spin,Tab,TabList,TabPanel,TabProvider,Text,Tooltip} from '@gravity-ui/uikit';
 import {ArrowRotateRight,Check,Plus,TrashBin} from '@gravity-ui/icons';
@@ -86,14 +86,36 @@ function App(){
     setCalendarOpen(false);
     if(location.hash==='#calendar')history.replaceState(null,'',location.pathname+location.search);
   }
-  const [tab,setTab]=useState("schedule");
+  const [tab,setTab]=useState(()=>location.hash.startsWith('#comedians')?'comedians':'schedule');
+  const [comicPage,setComicPage]=useState(()=>location.hash.split('/')[1]||'');
+  const dirtyComic=useRef(false);
+  function leaveComic(){
+    return !dirtyComic.current||window.confirm('Выйти из профиля без сохранения изменений?');
+  }
+  function chooseTab(next:string){
+    if(next==='comedians'){location.hash='comedians';return;}
+    if(tab==='comedians'){
+      if(!leaveComic())return;
+      setComicPage('');
+      history.replaceState(null,'',location.pathname+location.search);
+    }
+    setTab(next);
+  }
   const [comedians,setComedians]=useState<string[]>([]);
   useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
   const [scheduleView,setScheduleView]=useState<string>(()=>location.hash==='#important'?'important':'all');
   const missingOnly=scheduleView==='missing';
   useEffect(()=>{
-    function openSection(){
-      if(location.hash==='#important'){setTab('schedule');setScheduleView('important');}
+    function openSection(event:HashChangeEvent){
+      if(!leaveComic()){
+        history.replaceState(null,'',event.oldURL);
+        return;
+      }
+      if(location.hash.startsWith('#comedians')){
+        setTab('comedians');setComicPage(location.hash.split('/')[1]||'');return;
+      }
+      setComicPage('');setTab('schedule');
+      if(location.hash==='#important')setScheduleView('important');
       else setScheduleView('all');
     }
     window.addEventListener('hashchange',openSection);
@@ -249,7 +271,7 @@ function App(){
   }
   return <main aria-busy={busy}>
     <header><img className="admin-logo" src={adminLogo} alt="Томедия Admin"/>{location.protocol==='https:'&&<Button href="/account" view="outlined">Команда</Button>}</header>
-    <TabProvider value={tab} onUpdate={setTab}>
+    <TabProvider value={tab} onUpdate={chooseTab}>
     <TabList aria-label="Разделы панели" size="l">
       <Tab value="schedule">Расписание</Tab><Tab value="comedians">Комики</Tab><Tab value="templates">Шаблоны афиш</Tab>
     </TabList>
@@ -433,7 +455,9 @@ function App(){
     </TabProvider>
     </div>
     </TabPanel>
-    <TabPanel value="comedians"><Comedians/></TabPanel>
+    <TabPanel value="comedians"><Comedians dirty={dirtyComic} page={comicPage} onRename={()=>void task(reload)} onCreate={id=>{
+      history.replaceState(null,'','#comedians/'+id);setComicPage(id);
+    }}/></TabPanel>
     <TabPanel value="templates"><Templates entries={templates} refresh={refreshTemplates} onChange={(oldName,newName)=>{
       if(newName)setData(prev=>prev&&({...prev,groups:prev.groups.map(g=>({...g,records:g.records.map(r=>normalize(r.template||'')===normalize(oldName)?{...r,template:newName}:r)}))}));
     }}/></TabPanel>

@@ -3,7 +3,7 @@ import {soloPhotoSource} from './solo-photo-source.mjs';
 import {capture,launchRenderer} from './html-posters.mjs';
 import {createHash} from 'node:crypto';
 import catalogHashes from './figma-portrait-hashes.json' with {type:'json'};
-import {listComedians,readComedian} from './comedians.mjs';
+import {listProfiles,readComedian} from './comedians.mjs';
 import {loadSheet} from './sources.mjs';
 import {customSet} from './template-library.mjs';
 import {usesGroupPhoto,usesFourPortraits,posterParticipants,sessionPosterRow} from '../sheet-values.mjs';
@@ -49,7 +49,7 @@ export async function renderSource(participants,groupPhoto=false){
   if(people.length===4&&!groupPhoto)return contactSheet(people,name=>renderSource([name]),1024);
   const slots=layouts[people.length];
   if(people.length!==1&&!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
-  const library=await listComedians();
+  const library=listProfiles().map(p=>p.portrait);
   const layers=[];
   for(const [index,person] of people.entries()){
     const matches=library.filter(n=>normalize(n)===normalize(person));
