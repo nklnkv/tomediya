@@ -6,12 +6,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends chromium fonts-
 ENV POSTER_CHROMIUM_PATH=/usr/bin/chromium
 COPY opengraph.mjs server.mjs lib.mjs qtickets.mjs site-card-library.mjs web-template.mjs sheet-values.mjs card-data-paths.mjs ./
 COPY publisher/html-posters.mjs publisher/vector-art.mjs publisher/model.mjs publisher/schedule-db.mjs publisher/qtickets-cities.json publisher/qtickets-form.json ./publisher/
-COPY public ./public
 COPY assets/event-banners.json assets/event-opengraph.json ./assets/
 COPY assets/poster-templates/MartianGrotesk.ttf assets/poster-templates/layout.css ./assets/poster-templates/
 
 FROM common AS publisher
+# Keep the encoder layer reusable when the site's CSS or scripts change.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+COPY public ./public
 COPY assets/poster-templates ./assets/poster-templates
 COPY tools/figma-html-export.zip ./tools/figma-html-export.zip
 COPY publisher ./publisher
@@ -20,5 +21,6 @@ USER node
 CMD ["node", "publisher/server.mjs"]
 
 FROM common AS website
+COPY public ./public
 USER node
 CMD ["node", "server.mjs"]
