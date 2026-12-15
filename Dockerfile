@@ -11,6 +11,7 @@ COPY assets/event-banners.json assets/event-opengraph.json ./assets/
 COPY assets/poster-templates/MartianGrotesk.ttf assets/poster-templates/layout.css ./assets/poster-templates/
 
 FROM common AS publisher
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY assets/poster-templates ./assets/poster-templates
 COPY tools/figma-html-export.zip ./tools/figma-html-export.zip
 COPY publisher ./publisher

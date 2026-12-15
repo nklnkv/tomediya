@@ -17,7 +17,10 @@ export function WeekDownload({week}:{week:number}){
     finally{setPending(false);}
   }
   return <section aria-label="Графика недели"><div className="section-heading">
-    <Text as="h2" variant="subheader-3">{weekLabel(week)}</Text>
+    <div>
+      <Text as="h2" variant="subheader-3">{weekLabel(week)}</Text>
+      <Text variant="caption-2" color="secondary">Анонс в MP4 и афиши в PNG для постов и сториз</Text>
+    </div>
     <Button disabled={!Number.isFinite(week)} loading={pending} onClick={()=>void download()}>Скачать графику</Button>
   </div>{error&&<Alert theme="danger" message={error}/>}</section>;
 }
