@@ -54,7 +54,7 @@ async function request(origin,path,body){
 async function json(origin,path,body){return (await request(origin,path,body)).json();}
 async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
 
-async function checkMobileBooking(browser,site){
+async function checkBooking(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true});
   try{
     const events=[11,15].map((hour,index)=>({
@@ -78,6 +78,18 @@ async function checkMobileBooking(browser,site){
     });
     assert.deepEqual(geometry,[16,16,343,48,true,48,48,187.5,8,true]);
     await page.waitForFunction(()=>window.checkout?.request.show_id===203);
+    for(const width of [320,719,720,1440,375]){
+      await page.setViewportSize({width,height:667});
+      const type=await dialog.evaluate(el=>['#booking-title','.booking-date'].map(selector=>{
+        const style=getComputedStyle(el.querySelector(selector));
+        return [style.fontSize,style.lineHeight,style.fontWeight,style.fontVariationSettings];
+      }));
+      const mobile=width<720;
+      assert.deepEqual(type,[
+        [mobile?'12px':'16px',mobile?'12px':'16px','1000','"wdth" 200'],
+        [mobile?'9px':'12px',mobile?'12px':'16px','700','"wdth" 200']
+      ],'Booking typography at '+width+'px');
+    }
     await page.evaluate(()=>window.checkout.handlers.complete());
     await dialog.locator('button').tap();
     await dialog.waitFor({state:'hidden'});
@@ -211,10 +223,11 @@ async function checkCalendarMask(browser,site){
           rect('.event-list-item:nth-child(4) h2').top-cards[2].bottom];
       });
       assert.deepEqual(spacing.slice(0,5),[16,0,8,48,16]);
-      assert.deepEqual(await first.evaluate(el=>['.story-date','.story-title'].map(sel=>{
-        const style=getComputedStyle(el.querySelector(sel));
+      assert.deepEqual(await page.evaluate(()=>['.story-date','.story-title','.event-list-item h2','.event-weekday',
+        '.month-name','.shortcuts button','footer'].map(sel=>{
+        const style=getComputedStyle(document.querySelector(sel));
         return [style.fontSize,style.lineHeight];
-      })),[['10px','12px'],['12px','14px']]);
+      })),[['10px','12px'],['12px','16px'],['12px','12px'],['12px','16px'],['10px','12px'],['12px','12px'],['8px','12px']]);
       if(width<720)assert.equal(spacing[5],48);
     }
     // The top-ranked event starts on Sunday in Tomsk, still Saturday in UTC.
@@ -430,7 +443,7 @@ test('panel writes → preview, export and public website read the same data acr
     let archive,flowArchive;
     try{
       await checkCalendarMask(browser,site);
-      await checkMobileBooking(browser,site);
+      await checkBooking(browser,site);
       const secondRecord=await json(panel,'/api/schedule-record?id=3');
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
       const initialOrder=await json(panel,'/api/important-order');
