@@ -30,28 +30,62 @@ export function socialHead(html,origin,event,preview){
   return html.replace(/<title>.*?<\/title>/,()=>'<title>'+escape(title)+'</title>\n'+meta);
 }
 
-// Only render a requested preview once. Limit concurrent Chromium work on the VPS.
-const images=new Map(),pending=new Map();
-let queue=Promise.resolve();
-export async function socialImage(preview){
-  if(!preview)return brand;
-  const {version,layout,values,photo}=preview;
-  if(images.has(version))return images.get(version);
-  if(pending.has(version))return pending.get(version);
-  if(pending.size>=6)throw Error('Preview queue full');
-  const render=queue.then(async()=>{
-    const source=photo?layout.html.replaceAll('{{PHOTO}}','data:image/webp;base64,'+photo.toString('base64')):layout.html;
-    const html=previewDocument(bindHtml(source,values));
-    const browser=await launchRenderer();
+// Each capture uses a fresh offline browser context. Reuse Chrome for the batch.
+async function renderPreview(browser,{layout,values,photo}){
+  const source=photo?layout.html.replaceAll('{{PHOTO}}','data:image/webp;base64,'+photo.toString('base64')):layout.html;
+  const html=previewDocument(bindHtml(source,values));
+  const png=await capture(browser,html,[1200,630],1);
+  return sharp(png).jpeg({quality:90,chromaSubsampling:'4:4:4'}).toBuffer();
+}
+
+export function createPreviewCache(launch=launchRenderer,render=renderPreview){
+  const limit=48;
+  const images=new Map(),pending=new Map();
+  let queue=Promise.resolve(),generation=0;
+
+  async function get(preview,browser){
+    if(!preview)return brand;
+    const {version}=preview;
+    if(images.has(version))return images.get(version);
+    if(pending.has(version))return pending.get(version);
+    if(pending.size>=6)throw Error('Preview queue full');
+    const task=queue.then(async()=>{
+      const worker=browser||await launch();
+      try{
+        const bytes=await render(worker,preview);
+        if(images.size>=limit)images.delete(images.keys().next().value);
+        images.set(version,bytes);
+        return bytes;
+      }finally{if(!browser)await worker.close();}
+    }).finally(()=>pending.delete(version));
+    queue=task.catch(()=>{});
+    pending.set(version,task);
+    return task;
+  }
+
+  // Never enqueue a whole season in front of a real request. Superseded
+  // schedules stop after the current frame. Failed images can be retried on GET.
+  async function warm(previews){
+    const current=++generation;
+    let browser;
     try{
-      const png=await capture(browser,html,[1200,630],1);
-      const bytes=await sharp(png).jpeg({quality:90,chromaSubsampling:'4:4:4'}).toBuffer();
-      if(images.size>=48)images.delete(images.keys().next().value);
-      images.set(version,bytes);
-      return bytes;
-    }finally{await browser.close();}
-  }).finally(()=>pending.delete(version));
-  queue=render.catch(()=>{});
-  pending.set(version,render);
-  return render;
+      const seen=new Set();
+      for(const preview of previews){
+        if(seen.size>=limit||current!==generation)break;
+        const {version}=preview;
+        if(seen.has(version))continue;
+        seen.add(version);
+        if(images.has(version)||pending.has(version))continue;
+        await queue;
+        if(current!==generation)break;
+        browser??=await launch();
+        try{await get(preview,browser);}
+        catch(error){
+          if(!browser.isConnected())throw error;
+          console.warn('Не удалось подготовить превью',version.slice(0,12));
+        }
+      }
+    }finally{await browser?.close();}
+  }
+  return {get,warm};
 }

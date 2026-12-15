@@ -1,4 +1,4 @@
-import {socialHead,socialImage} from './opengraph.mjs';
+import {socialHead,createPreviewCache} from './opengraph.mjs';
 import {eventPhotos} from './public/event-photos.js';
 import {webDocument,webPolicy} from './web-template.mjs';
 import http from 'node:http';
@@ -19,6 +19,7 @@ const refreshInterval = 5 * 60_000;
 let cache = null, pending = null, refreshFailed = false;
 let eventsRevision;
 let webFiles=new Map(),previews=new Map();
+const previewCache=createPreviewCache();
 let cardLibrary, photoFiles = new Map();
 let sourceEvents, libraryVersion, localRefresh;
 async function readLibraryVersion() {
@@ -126,7 +127,10 @@ function versionLayouts(cards, layouts, previews, photos) {
         time:match.times?.join(' и ') || start.toLocaleTimeString('ru-RU',{...zone,hour:'2-digit',minute:'2-digit'})
       };
       if(format==='opengraph'){
-        match.version=digest(JSON.stringify([rendererVersion,versions.get(match.layout),match.values,match.photo]));
+        // Reuse identical artwork for repeat shows. Imported layouts can include a schedule.
+        const {name,description}=match.values;
+        const fields=match.layout.usesSchedule===false?{name,description}:match.values;
+        match.version=digest(JSON.stringify([rendererVersion,versions.get(match.layout),fields,match.photo]));
         match.photo=photos.get(match.photo);
         continue;
       }
@@ -152,6 +156,7 @@ async function updateCards(events,version) {
   await preparePhotos(decorated.cards,decorated.files,decorated.webFiles,decorated.previews);
   versionLayouts(decorated.cards,decorated.webFiles,decorated.previews,decorated.files);
   previews=decorated.previews;
+  void previewCache.warm(previews.values()).catch(()=>console.warn('Превью будут созданы при запросе.'));
   photoFiles=decorated.files;
   webFiles=decorated.webFiles;
   sourceEvents=events;
@@ -240,7 +245,7 @@ http.createServer(async (req,res) => {
         const current=await getEvents();
         if(!current.events.some(e=>e.id===id)){res.writeHead(404);return res.end();}
       }
-      const bytes=await socialImage(previews.get(id));
+      const bytes=await previewCache.get(previews.get(id));
       res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'public, max-age=3600'});
       return res.end(bytes);
     }catch{

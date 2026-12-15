@@ -4,7 +4,7 @@ import banners from './assets/event-banners.json' with {type:'json'};
 
 // Defaults from Figma, section 4533:3250. A variant imported via ZIP takes precedence.
 const bannerLayouts=new Map(Object.entries(banners).map(([key,html])=>[key,{html,canvas:[344,115],size:[344,115]}]));
-const previewLayouts=new Map(Object.entries(previews).map(([key,html])=>[key,{html,canvas:[1200,630],size:[1200,630]}]));
+const previewLayouts=new Map(Object.entries(previews).map(([key,html])=>[key,{html,canvas:[1200,630],size:[1200,630],usesSchedule:false}]));
 export const bundledBanner=template=>lookup(bannerLayouts,template);
 export const bundledOpenGraph=template=>lookup(previewLayouts,template);
 function lookup(layouts,template){
