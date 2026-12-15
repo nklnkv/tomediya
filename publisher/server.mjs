@@ -13,6 +13,7 @@ import {checkProvodKey} from './provod.mjs';
 import {checkAitunnelKey} from './image-providers.mjs';
 import {customSet,listTemplates,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
+import {pricePreview} from './price-modifiers.mjs';
 import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
 import {analyzeBatch,beginReview,commitReview} from './calendar-import.mjs';
 import {callback,connect,connected,panelOrigin} from './drive.mjs';
@@ -221,21 +222,32 @@ const server=http.createServer(async(req,res)=>{
       const events=remote.events;
       const skipped=events.length?importQticketsShows(events):[];
       const [sheet,covers]=await Promise.all([loadSheet(),savedCovers()]);
-      const groups=preview(sheet.rows,events).map(g=>{
+      const now=Date.now();
+      const groups=preview(sheet.rows,events,now).map(g=>{
         const {fields,shows,...rest}=attachCovers(g,events,covers);
-        const activeRows=g.records.map(record=>sheet.rows.find(row=>row.row===record.row));
-        const differences=eventDifferences(activeRows,events.find(e=>e.id===g.eventId)).map(publicDifference);
         const related=sheet.rows.filter(r=>groupKey(r)===g.key);
+        const activeRows=g.records.map(record=>sheet.rows.find(row=>row.row===record.row));
+        const event=events.find(e=>e.id===g.eventId);
+        const differences=eventDifferences(activeRows,event).map(publicDifference);
+        const pricing=pricePreview(g,event);
+        // A different session may be missing a lineup. A valid row can still be published separately.
+        if(!pricing&&g.issues.length&&!remote.error){
+          for(const record of g.records){
+            if(g.existing.some(show=>show.row===record.row))continue;
+            const [single]=preview(related,events,now,record.row);
+            record.pricing=pricePreview(single,event);
+          }
+        }
         const fieldRevisions=Object.fromEntries(Object.keys(activeRows[0]).map(field=>[field,digest(related.map(r=>[r.row,r[field]]))]));
         return {...rest,canDeleteDraft:isEventDraft(related)&&!g.eventId&&!history[g.key]?.eventId&&history[g.key]?.state!=='pending',fieldRevisions,local:activeRows[0],differences,editRevision:digest(related),count:shows.length,idsPending:Boolean(history[g.key]?.idsPending),pending:history[g.key]?.state==='pending',
-          prices:g.donorPrices||shows[0]?.payload?.prices?.map(p=>p.default_price)||[],description:fields?.description,history:history[g.key]};
+          pricing,prices:g.donorPrices||shows[0]?.payload?.prices?.map(p=>p.default_price)||[],description:fields?.description,history:history[g.key]};
       });
       const displayName=displayParticipant();
       for(const group of groups){
         for(const record of [...group.records,group.local])record.participants=record.participants.map(displayName);
       }
       const conflicts=bindingCandidates(sheet.rows,events).filter(c=>skipped.some(s=>s.startsWith(c.name+' (Qtickets '+c.id+',')));
-      return json(200,{source:sheet.source,at:sheet.at,groups,conflicts,skipped,qticketsError:remote.error,unpublished:remote.error?[]:unpublishedSessions(sheet.rows,events)});
+      return json(200,{source:sheet.source,at:sheet.at,groups,conflicts,skipped,qticketsError:remote.error,unpublished:remote.error?[]:unpublishedSessions(sheet.rows,events,now)});
     }
     if(req.method==='POST'&&path.startsWith('/api/')){
       if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return json(403,{error:'Откройте приложение на этом компьютере.'});

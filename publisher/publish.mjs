@@ -1,4 +1,5 @@
 import {randomUUID} from 'node:crypto';
+import {pricesByStart} from './price-modifiers.mjs';
 import {preview} from './model.mjs';
 
 export async function syncIds(key,io,history){
@@ -70,7 +71,7 @@ export async function publishOne(input,io) {
   if(sheet.source==='Снимок Google Sheets')throw Error('Для публикации обновите данные из Google Sheets.');
   if(history[key]?.state==='pending')throw Error('Предыдущий запрос ожидает сверки. Проверьте результат в Qtickets до повторной отправки.');
   if(group.kind==='existing'){
-    const plan=await io.planAddition(group);
+    const plan=await io.planAddition(group,input.pricing);
     history[key]={state:'pending',operation:'addShows',eventId:group.eventId,starts:group.shows.map(s=>s.start),old:plan.old};
     await io.save(history);
     const schedule=await io.appendShows(group.eventId,plan);
@@ -79,8 +80,9 @@ export async function publishOne(input,io) {
     history[key].url=group.url;
     return confirmed(key,history,io,shows.map(([s])=>({id:s.id,start:s.start_date})));
   }
+  const prices=pricesByStart(group,input.pricing);
   const poster=await io.poster(group.poster,group);
-  const data={...group.fields,poster,external_id:'tomediya-'+randomUUID(),shows:group.shows.map(s=>s.payload)};
+  const data={...group.fields,poster,external_id:'tomediya-'+randomUUID(),shows:group.shows.map(s=>({...s.payload,prices:prices.get(s.start)}))};
   history[key]={state:'pending',title:group.title,externalId:data.external_id,at:new Date().toISOString(),starts:group.shows.map(s=>s.start)};
   await io.save(history);
   let result;

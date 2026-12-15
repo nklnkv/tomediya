@@ -1,3 +1,4 @@
+import {PublishDialog,type Pricing,type Submissions} from './PublishDialog';
 import {PhotoProviderControl,providerName,savedPhotoProvider,type PhotoProvider} from './PhotoProvider';
 import {PanelLoading} from './PanelLoading';
 import {CalendarImport} from './CalendarImport';
@@ -11,7 +12,7 @@ import {SessionStartEditor} from './SessionStartEditor';
 import {settings} from '@gravity-ui/date-utils';
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Alert,Button,Card,Checkbox,Dialog,Icon,Label,Provider,Spin,Tab,TabList,TabPanel,TabProvider,Text,Tooltip} from '@gravity-ui/uikit';
+import {Alert,Button,Card,Dialog,Icon,Label,Provider,Spin,Tab,TabList,TabPanel,TabProvider,Text,Tooltip} from '@gravity-ui/uikit';
 import {ArrowRotateRight,Check,Plus,TrashBin} from '@gravity-ui/icons';
 import '@gravity-ui/uikit/styles/fonts.css';
 import '@gravity-ui/uikit/styles/styles.css';
@@ -24,12 +25,12 @@ import {PosterGallery} from './PosterGallery';
 import {EventDetails,PosterCaption,type LocalEvent} from './EventDetails';
 import {api} from './api';
 
-type Row={bundle?:{id:string;formats:string[];labels?:Record<string,string>};coverId?:string;row:number;showId?:number;date:string;time:string;template?:string;participants?:string[];requiresLineup:boolean};
-type Group={canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{field:string;label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
+type Row={pricing?:Pricing;bundle?:{id:string;formats:string[];labels?:Record<string,string>};coverId?:string;row:number;showId?:number;date:string;time:string;template?:string;participants?:string[];requiresLineup:boolean};
+type Group={pricing?:Pricing;canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{field:string;label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
 type MissingSession={row:number;title:string;key:string;date:string;time:string};
 type Conflict={name:string;id:number;oldId:number};
 type Binding=Conflict&{active:boolean;canReplace:boolean;token:string;pairs:{row:number;date:string;time:string;oldShow:string;newShow:string}[];shows:{id:string;start:string}[]};
-type Preview={qticketsError?:string;skipped?:string[];conflicts?:Conflict[];source:string;at?:string;groups:Group[];unpublished:MissingSession[]};
+type Preview={qticketsError?:string;skipped?:string[];conflicts?:Conflict[];source:string;at?:string;groups:Group[];unpublished:(MissingSession&{start:number})[]};
 type PosterJob={photoProvider?:PhotoProvider;separateKey?:string;id:string;name:string;date:string;time:string;scope:string;created:number;phase:string;completed:number;total:number;error?:string;needsPhoto:boolean};
 function jobLabel(job:PosterJob){
   if(job.phase==='uncertain'||job.phase==='failed')return job.error;
@@ -152,8 +153,7 @@ function App(){
   const [data,setData]=useState<Preview>(),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
   const [photoProvider,setPhotoProvider]=useState<PhotoProvider>(savedPhotoProvider);
   const photoService=providerName(photoProvider);
-  const [selected,setSelected]=useState(''),[confirm,setConfirm]=useState<false|{revision:string;row:Row}>(false);
-  const [approveRows,setApproveRows]=useState(false);
+  const [selected,setSelected]=useState(''),[confirm,setConfirm]=useState<false|{revision:string;row:Row;start:number;pricing?:Pricing}>(false);
   const [binding,setBinding]=useState<Binding>();
   const [bindingError,setBindingError]=useState('');
   async function resolveBinding(choice:'replace'|'separate'){
@@ -204,7 +204,7 @@ function App(){
   const eventWeeks=group?.records.map(r=>weekOf(r.date))??[];
   const activeWeek=eventWeeks.includes(Number(preferredWeek))?Number(preferredWeek):Math.min(...eventWeeks);
   async function reload(){
-    const next:Preview=await api('preview');setData(next);setConfirm(false);setApproveRows(false);
+    const next:Preview=await api('preview');setData(next);setConfirm(false);
   }
   async function task(fn:()=>Promise<void>){
     setBusy(true);setError('');setMessage('');
@@ -215,7 +215,7 @@ function App(){
     if(showSchedule&&needsSchedule){setNeedsSchedule(false);void task(reload);}
   },[showSchedule,needsSchedule]);
   const offline=Boolean(data?.qticketsError);
-  async function publishAll(plan:Preview){
+  async function publishAll(plan:Preview,prices:Submissions){
     setBatch(undefined);
     const failures:string[]=[];
     let published=0;
@@ -227,7 +227,7 @@ function App(){
         if(!event||event.issues.length||event.pending||event.idsPending||event.count!==count)
           throw Error(event?.issues.join(' ')||'Проверьте данные неопубликованных сеансов.');
         setPublishing(event.title);
-        await api('publish',{key,revision:event.revision,approveRows:true});
+        await api('publish',{key,revision:event.revision,approveRows:true,pricing:prices.get(key)});
         published+=count;
       }catch(e){failures.push(sessions[0].title+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
     }
@@ -236,7 +236,7 @@ function App(){
     try{await reload();}catch{failures.push('Не удалось обновить список. Обновите страницу.');}
     if(failures.length)setError(failures.join(' '));
   }
-  function select(g:Group){setSelected(g.key);setApproveRows(false);setConfirm(false);setMessage('');setError('');}
+  function select(g:Group){setSelected(g.key);setConfirm(false);setMessage('');setError('');}
   function syncChange(g:Group,token:string,direction:'toQtickets'|'fromQtickets'='toQtickets'){
     void task(async()=>{
       try{
@@ -365,21 +365,14 @@ function App(){
     </TabPanel>
     <TabPanel value="missing">
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
-      <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
-        setBatch(data);setApproveRows(false);
-      }}>Опубликовать все</Button>
+      <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>setBatch(data)}>Опубликовать все</Button>
       {publishing&&<span role="status">Публикуется мероприятие «{publishing}»…</span>}</div>
-      {batch&&<Dialog open onOpenChange={open=>{if(!open)setBatch(undefined);}} aria-labelledby="publish-all-title">
-        <Dialog.Header id="publish-all-title" caption="Опубликовать все сеансы?"/>
-        <Dialog.Body><div className="confirm">
-          <Text>Сеансы к публикации в Qtickets</Text>
-          <ul>{batch.unpublished.map(r=><li key={r.row}>{r.date} · {r.time} · {r.title}</li>)}</ul>
-          <Checkbox checked={approveRows} onUpdate={setApproveRows}>Одобряю публикацию перечисленных сеансов</Checkbox>
-        </div></Dialog.Body>
-        <Dialog.Footer textButtonApply="Опубликовать все" textButtonCancel="Отмена"
-          propsButtonApply={{disabled:busy||!approveRows}}
-          onClickButtonCancel={()=>setBatch(undefined)} onClickButtonApply={()=>void task(()=>publishAll(batch))}/>
-      </Dialog>}
+      {batch&&<PublishDialog batch busy={busy} close={()=>setBatch(undefined)}
+        entries={batch.unpublished.filter((item,index,all)=>all.findIndex(r=>r.key===item.key&&r.start===item.start)===index).map(item=>{
+          const event=batch.groups.find(g=>g.key===item.key);
+          return {...item,pricing:event?.pricing,issue:event?.issues.join(' ')};
+        })}
+        publish={prices=>void task(()=>publishAll(batch,prices))}/>}
       {!offline&&data.unpublished.length===0&&<p>Все будущие сеансы из расписания есть в Qtickets.</p>}
       {data.unpublished.map(r=><div key={r.row} className="missing-item"><button type="button" className="missing-row" onClick={()=>{
           const g=data.groups.find(g=>g.key===r.key);
@@ -474,28 +467,22 @@ function App(){
             await reload();
           }}/>
           {posterControls(group,r,'session')}
-          {data.unpublished.some(s=>s.row===r.row)&&<Button disabled={busy||group.pending||group.idsPending} onClick={()=>{
-            setApproveRows(false);setConfirm({revision:group.revision,row:r});
+          {data.unpublished.some(s=>s.row===r.row)&&<Button disabled={busy||offline||group.pending||group.idsPending} onClick={()=>{
+            const session=data.unpublished.find(s=>s.row===r.row);
+            if(session)setConfirm({revision:group.revision,row:r,start:session.start,pricing:r.pricing??group.pricing});
           }}>Опубликовать сеанс</Button>}
           </SessionStartEditor>
         </section>})}</div>
-        {confirm&&<Dialog open onOpenChange={open=>{if(!open&&!busy)setConfirm(false);}} aria-labelledby="publish-title">
-          <Dialog.Header id="publish-title" caption={group.title}/>
-          <Dialog.Body><div className="confirm">
-          <SessionStart date={confirm.row.date} time={confirm.row.time}/>
-          <Checkbox checked={approveRows} onUpdate={setApproveRows}>Одобряю публикацию этого сеанса</Checkbox></div></Dialog.Body>
-          <Dialog.Footer
-            textButtonApply="Опубликовать сеанс"
-            textButtonCancel="Отмена"
-            loading={busy}
-            propsButtonApply={{disabled:offline||confirm.revision!==group.revision||!approveRows||busy}}
-            propsButtonCancel={{disabled:busy}}
-            onClickButtonCancel={()=>setConfirm(false)}
-            onClickButtonApply={()=>void task(async()=>{
-            try{await api('publish-session',{key:group.key,revision:confirm.revision,row:confirm.row.row,approveRows});setMessage('Сеанс опубликован в Qtickets.');}
-            catch(error){await reload().catch(()=>{});throw error;}
+        {confirm&&<PublishDialog busy={busy} close={()=>setConfirm(false)}
+          stale={offline||confirm.revision!==group.revision||confirm.pricing?.token!==(group.records.find(r=>r.row===confirm.row.row)?.pricing??group.pricing)?.token}
+          entries={[{key:group.key,title:group.title,start:confirm.start,pricing:confirm.pricing,issue:group.issues.join(' ')}]}
+          publish={prices=>void task(async()=>{
+            try{
+              await api('publish-session',{key:group.key,revision:confirm.revision,row:confirm.row.row,approveRows:true,pricing:prices.get(group.key)});
+              setMessage('Сеанс опубликован в Qtickets.');
+            }catch(error){await reload().catch(()=>{});throw error;}
             await reload();
-          })}/></Dialog>}
+          })}/>}
       </article></div>}</div>}
     </TabPanel>
     </TabProvider>

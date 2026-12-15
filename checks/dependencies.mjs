@@ -1074,3 +1074,85 @@ test('calendar review reads iCal and provod.ai, edits a draft, adds a session an
     await rm(root,{recursive:true,force:true});
   }
 });
+
+test('новая дата в панели получает правила Qtickets, изменения подтверждаются до отправки',{timeout:45000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),'tomediya-price-check-'));
+  const services=[],writes=[];
+  const donor={...show,prices:[{id:7,default_price:600,color_theme:2,modifiers:[
+    {type:'date',value:'450',active_from:'2099-01-01T14:00:00+03:00',active_to:'2099-01-02T14:00:00+03:00',sales_count_value:''},
+    {type:'sales_count',value:'800',active_from:'',active_to:'',sales_count_value:'20'}
+  ]}],scheme_properties:{zones:{BAR:{price_id:'7'}}}};
+  const shows=[donor];
+  let selected=[];
+  const upstream=http.createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://fixture');
+    const payload=JSON.parse(url.searchParams.get('payload'));
+    let data;
+    if(req.method==='GET'&&url.pathname.endsWith('/events'))data=[event];
+    else if(req.method==='GET'&&url.pathname.endsWith('/shows/202'))data=donor;
+    else if(req.method==='GET'&&url.pathname.endsWith('/shows')){
+      if(payload.select.includes('prices.id'))selected=payload.select;
+      data=shows;
+    }else if(req.method==='PUT'&&url.pathname==='/api/rest/v1/events/101'){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const submission=JSON.parse(Buffer.concat(chunks)).data.shows;
+      writes.push(submission);
+      shows.push({...submission[1],id:209,event_id:101,is_active:1});
+      data={id:101};
+    }else{res.writeHead(404);res.end();return;}
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({data,paging:{total:data.length}}));
+  });
+  let browser;
+  try{
+    const fixture=await listen(upstream);
+    const rows=['02.01.2099','09.01.2099'].map((date,i)=>({
+      'Название':name,'Дата':date,'Начало':'18:00','ID мероприятия Qtickets':101,'ID сеанса Qtickets':i===0?202:''
+    }));
+    importSchedule([headers,...rows.map(row=>headers.map(k=>row[k]||''))],join(root,'.publisher','schedule.sqlite'));
+    const service=await startService('publisher/server.mjs',root,{PATH:process.env.PATH,HOME:root,
+      TOMEDIYA_DATA_DIR:root,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture'});
+    services.push(service);
+    const {origin}=service;
+    browser=await launchRenderer();
+    const page=await browser.newPage({viewport:{width:375,height:815}});
+    page.setDefaultTimeout(7500);
+    await page.goto(origin);
+    await page.getByRole('button',{name:'Опубликовать сеанс',exact:true}).click();
+    assert.ok(selected.includes('prices.modifiers')&&selected.includes('prices.color_theme'));
+    const dialog=page.getByRole('dialog');
+    await dialog.getByText('Бар · 600',{exact:false}).waitFor();
+    await dialog.getByRole('button',{name:'По дате'}).click();
+    const manual=dialog.locator('.price-rule').last();
+    const manualPeriod=await manual.locator('input').evaluateAll(fields=>fields.map(field=>field.value));
+    await dialog.getByRole('button',{name:'Сдвинуть к новому сеансу'}).click();
+    assert.deepEqual(await manual.locator('input').evaluateAll(fields=>fields.map(field=>field.value)),manualPeriod);
+    const approve=dialog.getByRole('checkbox');
+    assert.ok(await approve.isDisabled());
+    await manual.getByRole('button',{name:'Удалить правило'}).click();
+    await approve.check();
+    await dialog.getByRole('button',{name:'Поднять правило'}).last().click();
+    assert.ok(!await approve.isChecked());
+    await dialog.getByLabel('Новая цена в рублях').first().fill('950');
+    assert.equal(writes.length,0);
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await approve.check();
+    const submitted=page.waitForResponse(r=>r.url().endsWith('/api/publish-session'));
+    await dialog.getByRole('button',{name:'Опубликовать сеанс',exact:true}).click();
+    const response=await submitted;
+    assert.equal(response.status(),200,await response.text());
+    assert.equal(writes.length,1);
+    const [existing,added]=writes[0];
+    assert.deepEqual(existing,{id:202});
+    assert.deepEqual(added.scheme_properties.zones.BAR,{price_id:'#0'});
+    assert.deepEqual(added.prices,[{default_price:600,color_theme:2,modifiers:[
+      {...donor.prices[0].modifiers[1],value:'950'},
+      {...donor.prices[0].modifiers[0],active_from:'2099-01-08T14:00:00+03:00',active_to:'2099-01-09T14:00:00+03:00'}
+    ]}]);
+  }finally{
+    await browser?.close();
+    await Promise.all(services.map(service=>service.stop()));
+    await close(upstream);
+    await rm(root,{recursive:true,force:true});
+  }
+});
