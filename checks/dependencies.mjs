@@ -288,24 +288,30 @@ test('panel writes → preview, export and public website read the same data acr
     }else if(req.method==='GET'&&url.pathname==='/v1/key'){
       assert.equal(req.headers.authorization,'Bearer fixture');
       result={data:{is_management_key:false,limit_remaining:null,spend_limits:[],label:'not for client'}};
-    }else if(req.method==='POST'&&url.pathname==='/v1/images/edits'){
+    }else if(req.method==='GET'&&url.pathname==='/aitunnel/v1/aitunnel/key'){
+      assert.equal(req.headers.authorization,'Bearer fixture-aitunnel');
+      result={allowed_models:['gpt-image-2.5-sunburst'],name:'not for client'};
+    }else if(req.method==='POST'&&['/v1/images/edits','/aitunnel/v1/images/edits'].includes(url.pathname)){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
       edits++;
       if(edits===1)await Promise.race([soloResponse.promise,delay(8000)]);
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
-      assert.equal(req.headers.authorization,'Bearer fixture');
+      const aitunnel=edits>1;
+      assert.equal(url.pathname,aitunnel?'/aitunnel/v1/images/edits':'/v1/images/edits');
+      assert.equal(req.headers.authorization,aitunnel?'Bearer fixture-aitunnel':'Bearer fixture');
+      const field=aitunnel?'image':'image[]';
       assert.equal(form.get('model'),'gpt-image-2.5-sunburst');
       assert.equal(form.has('response_format'),false);
       assert.equal(form.get('output_format'),'png');
       assert.equal(form.get('size'),'2048x2048');
       assert.equal(form.get('quality'),'medium');
       assert.equal(form.get('n'),'1');
-      assert.equal(form.getAll('image[]').length,1);
-      assert.equal(form.get('image[]').type,'image/png');
+      assert.equal(form.getAll(field).length,1);
+      assert.equal(form.get(field).type,'image/png');
       const prompt=form.get('prompt');
-      const source=Buffer.from(await form.get('image[]').arrayBuffer());
+      const source=Buffer.from(await form.get(field).arrayBuffer());
       if(edits===6){
         assert.match(prompt,/four selected comedians together/);
         assert.doesNotMatch(prompt,/SOLO PORTRAIT/);
@@ -333,7 +339,7 @@ test('panel writes → preview, export and public website read the same data acr
     for(const dir of [panelCwd,siteCwd])await mkdir(dir);
     // Whitelist the OS environment. Never inherit live API, OAuth or DB settings.
     const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|programfiles(?:\(x86\))?|playwright_browsers_path|poster_chromium_path)$/i.test(k)));
-    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',PROVOD_API_KEY:'fixture'});
+    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',PROVOD_API_KEY:'fixture',AITUNNEL_API_KEY:'fixture-aitunnel'});
     const values={'Название':name,'Дата':'02.01.2099','Начало':'18:00','Шаблон афиши':solo,'ID мероприятия Qtickets':'101','ID сеанса Qtickets':'202','Участник 1':name};
     const second={...values,'Название':'Другой артист','ID мероприятия Qtickets':'103','ID сеанса Qtickets':'204'};
     importSchedule([headers,...[values,second].map(row=>headers.map(k=>row[k]||''))],join(data,'.publisher','schedule.sqlite'));
@@ -485,9 +491,17 @@ test('panel writes → preview, export and public website read the same data acr
       await schedulePage.goto(panel);
       const beforeCheck=edits;
       const checked=schedulePage.waitForResponse(r=>r.url().endsWith('/api/provod-check'));
-      await schedulePage.getByRole('button',{name:'Проверить provod.ai'}).click();
+      const checkKey=schedulePage.getByRole('button',{name:'Проверить ключ'});
+      await checkKey.click();
       assert.deepEqual(await (await checked).json(),{ok:true});
       await schedulePage.getByText('provod.ai принял ключ панели.',{exact:false}).waitFor();
+      await schedulePage.getByRole('radio',{name:'AITUNNEL'}).check();
+      await schedulePage.reload();
+      const checkedAitunnel=schedulePage.waitForResponse(r=>r.url().endsWith('/api/aitunnel-check'));
+      await checkKey.click();
+      assert.deepEqual(await (await checkedAitunnel).json(),{ok:true});
+      await schedulePage.getByText('AITUNNEL принял ключ панели.',{exact:false}).waitFor();
+      assert.equal(await schedulePage.getByRole('link',{name:'Баланс',exact:true}).getAttribute('href'),'https://aitunnel.ru/panel/purchase');
       assert.equal(edits,beforeCheck);
       const tile=schedulePage.locator('.session .live-tile').first();
       await tile.scrollIntoViewIfNeeded();
@@ -808,7 +822,7 @@ test('panel writes → preview, export and public website read the same data acr
       revision:(await json(panel,'/api/schedule-record?id=2')).revision,changes});
     await select('template',{template:four});
     assert.notDeepEqual(await bytes(panel,thumbnail),mini);
-    const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true};
+    const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true,photoProvider:'aitunnel'};
     await assert.rejects(json(panel,'/api/render-posters',fourInput),/четырёх/);
     for(const [i,n] of lineup.slice(1).entries()){
       const face=await sharp({create:{width:64,height:64,channels:3,background:['#ff0000','#00ff00','#0000ff'][i]}}).png().toBuffer();
@@ -823,6 +837,7 @@ test('panel writes → preview, export and public website read the same data acr
       await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.equal(phase,'done');
+    assert.equal((await json(panel,'/api/poster-jobs')).find(j=>j.id===fourJob.id)?.photoProvider,'aitunnel');
     assert.equal(edits,5);
     const withFour=await publicCard();assert.ok(withFour.photo);
     const renderedFour=await (await request(panel,'/api/live-poster?row=2&format=post')).text();

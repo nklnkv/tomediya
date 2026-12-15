@@ -343,3 +343,7 @@ article { container-type: inline-size; display: grid; gap: var(--g-spacing-6); }
   .comic-card .g-button,.template-list .g-button,.tools>.g-button,.calendar-import .g-button,.missing-item>.g-button {min-height:var(--g-spacing-10)}
   .order-grip,.order-remove.g-button {min-height:calc(var(--g-spacing-10) + var(--g-spacing-1));min-width:calc(var(--g-spacing-10) + var(--g-spacing-1))}
 }
+
+.photo-provider {display:grid;min-width:0;gap:var(--g-spacing-2)}
+.photo-provider-row,.photo-provider-group {display:flex;align-items:center;gap:var(--g-spacing-2);flex-wrap:wrap}
+.photo-provider-row {column-gap:var(--g-spacing-3)}

@@ -1,4 +1,5 @@
 import {posterPixels} from './poster-pixels.mjs';
+import {authorization} from './image-providers.mjs';
 
 import {customSet,fillCustom,sizes} from './template-library.mjs';
 import {posterParticipants,usesGroupPhoto,usesFourPortraits,sessionPosterRow,formatPosterTimes} from '../sheet-values.mjs';
@@ -59,6 +60,9 @@ export async function posterDocument(row,template,format){
   return {html,size:extra?.size||sizes[format],participants:posterParticipants(row.participants,custom?.textLayout||template,usesFourPortraits(html))};
 }
 export async function preparePosterJob(input,id){
+  const {photoProvider='provod'}=input;
+  // Validate before replacing a previous uncertain job. Never store the key with the job.
+  if(input.photoOnly)authorization(photoProvider);
   let formats=posterFormats(input.scope);
   const {rows}=await loadSheet();
   const session=rows.find(r=>r.row===input.row&&normalizeName(r.name)===normalizeName(input.title)&&r.date===input.date&&r.time===input.time);
@@ -85,7 +89,7 @@ export async function preparePosterJob(input,id){
   if(four && (participants.length!==4 || new Set(participants.map(normalizeName)).size!==4))
     throw Error('Выберите четырёх разных комиков для четырёх слотов афиши.');
   return {id,groupPhoto:variants.some(usesGroupPhoto),streamExport:true,separateKey:row.separateKey,row,template,sessionId:row.row,name:row.name,date:row.date,time:row.time,photoTimes:row.photoTimes,photoSource:row.photoSource,
-    scope:input.scope,formats,labels,photoOnly:input.photoOnly===true,exportOnly:input.exportOnly===true,needsPhoto,refreshPhoto,participants};
+    scope:input.scope,formats,labels,photoProvider:input.photoOnly?photoProvider:undefined,photoOnly:input.photoOnly===true,exportOnly:input.exportOnly===true,needsPhoto,refreshPhoto,participants};
 }
 
 export async function finishPosterJob(job,progress,{root=output,launch=launchRenderer,render=capture}={}){

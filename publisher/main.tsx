@@ -1,3 +1,4 @@
+import {PhotoProviderControl,providerName,savedPhotoProvider,type PhotoProvider} from './PhotoProvider';
 import {PanelLoading} from './PanelLoading';
 import {CalendarImport} from './CalendarImport';
 import {ImportantOrder} from './ImportantOrder';
@@ -11,7 +12,7 @@ import {settings} from '@gravity-ui/date-utils';
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {Alert,Button,Card,Checkbox,Dialog,Icon,Label,Provider,Spin,Tab,TabList,TabPanel,TabProvider,Text,Tooltip} from '@gravity-ui/uikit';
-import {ArrowUpRight,ArrowRotateRight,Check,Plus,TrashBin} from '@gravity-ui/icons';
+import {ArrowRotateRight,Check,Plus,TrashBin} from '@gravity-ui/icons';
 import '@gravity-ui/uikit/styles/fonts.css';
 import '@gravity-ui/uikit/styles/styles.css';
 import './panel-base.css';
@@ -29,11 +30,11 @@ type MissingSession={row:number;title:string;key:string;date:string;time:string}
 type Conflict={name:string;id:number;oldId:number};
 type Binding=Conflict&{active:boolean;canReplace:boolean;token:string;pairs:{row:number;date:string;time:string;oldShow:string;newShow:string}[];shows:{id:string;start:string}[]};
 type Preview={qticketsError?:string;skipped?:string[];conflicts?:Conflict[];source:string;at?:string;groups:Group[];unpublished:MissingSession[]};
-type PosterJob={separateKey?:string;id:string;name:string;date:string;time:string;scope:string;created:number;phase:string;completed:number;total:number;error?:string;needsPhoto:boolean};
+type PosterJob={photoProvider?:PhotoProvider;separateKey?:string;id:string;name:string;date:string;time:string;scope:string;created:number;phase:string;completed:number;total:number;error?:string;needsPhoto:boolean};
 function jobLabel(job:PosterJob){
   if(job.phase==='uncertain'||job.phase==='failed')return job.error;
   if(job.phase==='render')return (job.needsPhoto?'Фото сохранено · ':'')+'собрано '+job.completed+' из '+job.total+(job.error?' · панель продолжит автоматически':'');
-  if(job.phase==='submitted')return 'Запрос отправлен в provod.ai…';
+  if(job.phase==='submitted')return 'Запрос отправлен в '+providerName(job.photoProvider)+'…';
   return 'Подготовка фото…';
 }
 
@@ -149,17 +150,8 @@ function App(){
   const templateError=templateState==='error'&&<div className="tools" role="alert">Не удалось загрузить шаблоны.
     <Button onClick={()=>void refreshTemplates().catch(()=>{})}>Повторить</Button></div>;
   const [data,setData]=useState<Preview>(),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
-  const [checkingProvod,setCheckingProvod]=useState(false);
-  const [provodStatus,setProvodStatus]=useState<{ok:boolean;text:string}>();
-  async function checkProvod(){
-    setCheckingProvod(true);
-    setProvodStatus(undefined);
-    try{
-      await api('provod-check',{});
-      setProvodStatus({ok:true,text:'provod.ai принял ключ панели. Генерацию не запускали.'});
-    }catch(e){setProvodStatus({ok:false,text:e instanceof Error?e.message:'Не удалось проверить связь с provod.ai.'});}
-    finally{setCheckingProvod(false);}
-  }
+  const [photoProvider,setPhotoProvider]=useState<PhotoProvider>(savedPhotoProvider);
+  const photoService=providerName(photoProvider);
   const [selected,setSelected]=useState(''),[confirm,setConfirm]=useState<false|{revision:string;row:Row}>(false);
   const [approveRows,setApproveRows]=useState(false);
   const [binding,setBinding]=useState<Binding>();
@@ -298,12 +290,12 @@ function App(){
       if(uncertain.length){
         const reason=uncertain.map(j=>j.error).filter(Boolean).join('\n');
         const action=slots===4&&!selectedTemplate?.groupPhoto?'Заново обработать все 4 портрета':'Обновить фото';
-        if(!window.confirm((reason||'Предыдущий запрос мог быть оплачен.')+'\n\n'+action+' с возможным повторным списанием?'))return;
+        if(!window.confirm((reason||'Предыдущий запрос мог быть оплачен.')+'\n\n'+action+' через '+photoService+' с возможным повторным списанием?'))return;
       }
       const label=g.title+' · '+r.date+' '+r.time;
       setPosterJobs(prev=>({...prev,[sessionKey]:'Обновляется фото'+' · '+label}));
       try{
-        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain.map(j=>j.id)});
+        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,photoProvider,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain.map(j=>j.id)});
         lastJobs.current=await api('poster-jobs');setQueue(lastJobs.current);
       }catch(e){setError(label+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
       finally{setPosterJobs(prev=>{const next={...prev};delete next[sessionKey];return next;});}
@@ -314,7 +306,7 @@ function App(){
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={[g.editRevision,selectedTemplate?.id,photoVersion].join('-')}/>
-        {usesPhoto&&<Tooltip content={selectedTemplate?.groupPhoto?"Обновить общее фото четырёх комиков · 1 запрос к provod.ai":slots===4?"Обновить 4 портрета · 4 запроса к provod.ai":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
+        {usesPhoto&&<Tooltip content={(selectedTemplate?.groupPhoto?'Обновить общее фото · 1 запрос':slots===4?'Обновить 4 портрета · 4 запроса':'Обновить фото')+' · '+photoService}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;
@@ -333,14 +325,9 @@ function App(){
       {calendarOpen&&<CalendarImport close={closeCalendar} saved={message=>{
         closeCalendar();setMessage(message);void reload().catch(e=>setError(e.message));
       }}/>}
-      <Button view="outlined" size="s" disabled={busy} loading={checkingProvod} onClick={()=>void checkProvod()}
-        title="Проверить подключение и ключ без генерации фото">Проверить provod.ai</Button>
-      <Button view="flat" size="s" href="https://app.provod.ai/balance" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете provod.ai">
-        Баланс provod.ai <Icon data={ArrowUpRight} size={14}/>
-      </Button>
     </div>
     </div>
-    {provodStatus&&<div role={provodStatus.ok?'status':'alert'}><Alert theme={provodStatus.ok?'success':'danger'} message={provodStatus.text} onClose={()=>setProvodStatus(undefined)}/></div>}
+    <PhotoProviderControl value={photoProvider} onChange={setPhotoProvider} busy={busy}/>
     {showEvents&&templateError}
     {showSchedule&&error&&<div role="alert" className="tools"><Alert theme="danger" message={error}/>
       {!data&&<Button onClick={()=>void task(reload)}>Повторить</Button>}</div>}{message&&<div role="status"><Alert theme="success" message={message}/></div>}

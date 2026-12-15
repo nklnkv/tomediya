@@ -54,8 +54,22 @@ for service in website publisher; do
 done
 python3 - "$work" <<'PY'
 from pathlib import Path
+import re
 import sys
 work = Path(sys.argv[1])
+# AITunnel is optional and belongs to staging. Never pass its key through production.
+previous = work / "old-publisher-integrations.env"
+if previous.is_file():
+    key = ""
+    for line in previous.read_text().splitlines():
+        if line.startswith("AITUNNEL_API_KEY="):
+            key = line.partition("=")[2].strip()
+    if key:
+        if not re.fullmatch(r"[a-zA-Z0-9._:+/=\[\]@-]+", key):
+            raise SystemExit("Проверьте значение AITUNNEL_API_KEY в publisher-integrations.env")
+        with (work / "publisher-integrations.env").open("a") as output:
+            output.write(f"AITUNNEL_API_KEY={key}\n")
+
 compose = Path("compose.yaml").read_text()
 for name in ("website", "publisher"):
     start = compose.index(f"  {name}:\n")

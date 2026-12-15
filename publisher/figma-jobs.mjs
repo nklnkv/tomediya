@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import {provodAuthorization,provodJson,ProvodError} from './provod.mjs';
+import {imageProvider,portraitModel,providerJson,ProviderError} from './image-providers.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFile,stat,mkdir,writeFile,rename,access} from 'node:fs/promises';
@@ -66,8 +66,8 @@ export async function pluginRequest(action,code,input){
 }
 
 
-export async function editPortrait(source,onStart=()=>{},template,groupPhoto=false){
-  const authorization=provodAuthorization();
+export async function editPortrait(source,onStart=()=>{},template,groupPhoto=false,photoProvider='provod'){
+  const {name,fileField,timeout}=imageProvider(photoProvider);
   const style=(await readFile(new URL('./figma-plugin/portrait-prompt.txt',import.meta.url),'utf8')).trimEnd();
   const prompt=isSoloTemplate(template)
     ? style.split('\n').filter(line=>!line.startsWith('Wide-angle lens look:')&&!line.startsWith('Output a square 1:1 image.')).join('\n')+
@@ -75,15 +75,14 @@ export async function editPortrait(source,onStart=()=>{},template,groupPhoto=fal
     : groupPhoto ? style+'\nKeep all four selected comedians together in the same square photo. Preserve their left-to-right order, overlap and head positions from the supplied composition. Keep all four faces recognizable.' : style;
   const form=new FormData();
   // GPT Image returns base64 by default and does not support the legacy response_format field.
-  for(const [k,v] of Object.entries({model:'gpt-image-2.5-sunburst',n:'1',quality:'medium',output_format:'png',size:'2048x2048',prompt}))form.set(k,v);
-  form.append('image[]',new Blob([source],{type:'image/png'}),'frame.png');
-  await onStart();
-  return provodJson('/v1/images/edits',{
-    method:'POST',headers:{Authorization:authorization},body:form,signal:AbortSignal.timeout(420000)
+  for(const [k,v] of Object.entries({model:portraitModel,n:'1',quality:'medium',output_format:'png',size:'2048x2048',prompt}))form.set(k,v);
+  form.append(fileField,new Blob([source],{type:'image/png'}),'frame.png');
+  return providerJson(photoProvider,'/v1/images/edits',{
+    method:'POST',body:form,signal:AbortSignal.timeout(timeout),onStart
   },result=>{
     const image=result?.data?.[0]?.b64_json;
-    if(!image)throw new ProvodError('В ответе provod.ai нет изображения.');
+    if(!image)throw new ProviderError('В ответе '+name+' нет изображения.');
     try{return pngBytes(image,[2048,2048]);}
-    catch{throw new ProvodError('provod.ai вернул изображение в неожиданном формате. Ожидался PNG 2048×2048.');}
+    catch{throw new ProviderError(name+' вернул изображение в неожиданном формате. Ожидался PNG 2048×2048.');}
   });
 }

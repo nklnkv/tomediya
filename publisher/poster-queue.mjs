@@ -4,7 +4,7 @@ import {randomUUID} from 'node:crypto';
 import {preparePosterJob,finishPosterJob} from './render-posters.mjs';
 import {photoFor,existingPhoto,rememberPhoto} from './poster-photo.mjs';
 import {connected,uploadPosters} from './drive.mjs';
-import {ProvodError} from './provod.mjs';
+import {imageProvider,ProviderError} from './image-providers.mjs';
 import {normalizeName} from './model.mjs';
 import {isSoloTemplate} from '../sheet-values.mjs';
 
@@ -49,7 +49,7 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
         const exists=await access(file).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e;});
         if(!exists&&!initial){
           const uncertain=job.phase==='submitted';
-          await save(job,{phase:uncertain?'uncertain':'failed',error:uncertain?'Панель перезапустилась до сохранения фото. Проверьте списание в provod.ai.':'Подготовка фото прервалась до отправки.'});
+          await save(job,{phase:uncertain?'uncertain':'failed',error:uncertain?'Панель перезапустилась до сохранения фото. Проверьте списание в '+imageProvider(job.photoProvider).name+'.':'Подготовка фото прервалась до отправки.'});
           return;
         }
         if(!exists&&job.streamExport&&job.photoOnly)await mkdir(join(output,'.job-'+job.id),{recursive:true});
@@ -84,7 +84,7 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
         else phase=phase==='submitted'?'uncertain':'failed';
       }
       const message=phase==='uncertain'
-        ? (error instanceof ProvodError?error.message:'Не удалось получить или сохранить фото.')+' Перед повтором проверьте списания в provod.ai.'
+        ? (error instanceof ProviderError?error.message:'Не удалось получить или сохранить фото.')+' Перед повтором проверьте списания в '+imageProvider(job.photoProvider).name+'.'
         : String(error.message||error);
       await save(job,{phase,error:message});
       if(initial)throw Error(terminal.has(phase)?message:'Сборка сохранена. Панель продолжит автоматически.');
@@ -121,8 +121,8 @@ export async function openPosterQueue({directory=join(publisherStateDirectory,'p
       await Promise.all([...jobs.values()].filter(j=>!terminal.has(j.phase)).map(j=>run(j)));
     },
     statuses(){
-      return [...jobs.values()].filter(j=>j.phase!=='replaced').map(({id,name,separateKey,date,time,scope,created,phase,completed,formats,error,needsPhoto,result})=>
-        ({id,name,separateKey,date,time,scope,created,phase,completed,total:formats.length,error,needsPhoto,driveUrl:result?.driveUrl}));
+      return [...jobs.values()].filter(j=>j.phase!=='replaced').map(({id,name,separateKey,date,time,scope,created,phase,completed,formats,error,needsPhoto,photoProvider,result})=>
+        ({id,name,separateKey,date,time,scope,created,phase,completed,total:formats.length,error,needsPhoto,photoProvider,driveUrl:result?.driveUrl}));
     },
     uploadOne
   };
