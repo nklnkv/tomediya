@@ -47,6 +47,7 @@ test('обработка портрета сохраняет HTTP, публич�
   const headers={'x-request-id':'req-9976'};
   const cases=[
     [()=>new Response('<html>private</html>',{status:504,headers}),/HTTP 504.*req-9976/],
+    [()=>Response.json({error:{code:'IMAGE_UPSTREAM_INVALID_REQUEST',message:'private'}},{status:502,headers}),/HTTP 502.*IMAGE_UPSTREAM_INVALID_REQUEST.*req-9976/],
     [()=>Response.json({error:{code:'IMAGE_UPSTREAM_RATE_LIMITED',message:'private'}},{status:429,headers}),/HTTP 429.*IMAGE_UPSTREAM_RATE_LIMITED.*req-9976/],
     [()=>Response.json({error:{code:'private'}},{status:401,headers:{'x-request-id':'fixture-secret'}}),/HTTP 401/],
     [()=>new Response('private',{headers}),/JSON.*req-9976/],

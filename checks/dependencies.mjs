@@ -297,7 +297,13 @@ test('panel writes → preview, export and public website read the same data acr
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
       assert.equal(req.headers.authorization,'Bearer fixture');
       assert.equal(form.get('model'),'gpt-image-2.5-sunburst');
-      assert.equal(form.get('response_format'),'b64_json');
+      assert.equal(form.has('response_format'),false);
+      assert.equal(form.get('output_format'),'png');
+      assert.equal(form.get('size'),'2048x2048');
+      assert.equal(form.get('quality'),'medium');
+      assert.equal(form.get('n'),'1');
+      assert.equal(form.getAll('image[]').length,1);
+      assert.equal(form.get('image[]').type,'image/png');
       const prompt=form.get('prompt');
       const source=Buffer.from(await form.get('image[]').arrayBuffer());
       if(edits===6){
