@@ -9,6 +9,7 @@ import http from 'node:http';
 import sharp from 'sharp';
 import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
+import {checkProvodKey} from './provod.mjs';
 import {customSet,listTemplates,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
 import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
@@ -237,6 +238,7 @@ const server=http.createServer(async(req,res)=>{
           (path==='/api/delete-session' && input.showId!==undefined))){
         return json(403,{error:'На стенде доступно только чтение из Qtickets.'});
       }
+      if(path==='/api/provod-check')return json(200,await checkProvodKey());
       if(path==='/api/calendar-feed')return json(200,await setCalendarFeed(owner,input.url));
       if(path==='/api/calendar-review')return json(200,await beginReview(owner,input));
       if(path==='/api/calendar-analyze')return json(200,await analyzeBatch(owner,input));

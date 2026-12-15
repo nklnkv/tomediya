@@ -1,5 +1,5 @@
 import sharp from 'sharp';
-import {provodAuthorization,provodFetch} from './provod.mjs';
+import {provodAuthorization,provodJson,ProvodError} from './provod.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {readFile,stat,mkdir,writeFile,rename,access} from 'node:fs/promises';
@@ -77,9 +77,12 @@ export async function editPortrait(source,onStart=()=>{},template,groupPhoto=fal
   for(const [k,v] of Object.entries({model:'gpt-image-2.5-sunburst',n:'1',quality:'medium',response_format:'b64_json',output_format:'png',size:'2048x2048',prompt}))form.set(k,v);
   form.append('image[]',new Blob([source],{type:'image/png'}),'frame.png');
   await onStart();
-  const response=await provodFetch('/v1/images/edits',{method:'POST',headers:{Authorization:authorization},body:form,signal:AbortSignal.timeout(420000)});
-  const result=await response.json();
-  if(!response.ok)throw Error('provod.ai: HTTP '+response.status+' '+(result.error?.code||''));
-  const image=result.data?.[0]?.b64_json;
-  return pngBytes(image,[2048,2048]);
+  return provodJson('/v1/images/edits',{
+    method:'POST',headers:{Authorization:authorization},body:form,signal:AbortSignal.timeout(420000)
+  },result=>{
+    const image=result?.data?.[0]?.b64_json;
+    if(!image)throw new ProvodError('В ответе provod.ai нет изображения.');
+    try{return pngBytes(image,[2048,2048]);}
+    catch{throw new ProvodError('provod.ai вернул изображение в неожиданном формате. Ожидался PNG 2048×2048.');}
+  });
 }

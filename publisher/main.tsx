@@ -149,6 +149,17 @@ function App(){
   const templateError=templateState==='error'&&<div className="tools" role="alert">Не удалось загрузить шаблоны.
     <Button onClick={()=>void refreshTemplates().catch(()=>{})}>Повторить</Button></div>;
   const [data,setData]=useState<Preview>(),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const [checkingProvod,setCheckingProvod]=useState(false);
+  const [provodStatus,setProvodStatus]=useState<{ok:boolean;text:string}>();
+  async function checkProvod(){
+    setCheckingProvod(true);
+    setProvodStatus(undefined);
+    try{
+      await api('provod-check',{});
+      setProvodStatus({ok:true,text:'provod.ai принял ключ панели. Генерацию не запускали.'});
+    }catch(e){setProvodStatus({ok:false,text:e instanceof Error?e.message:'Не удалось проверить связь с provod.ai.'});}
+    finally{setCheckingProvod(false);}
+  }
   const [selected,setSelected]=useState(''),[confirm,setConfirm]=useState<false|{revision:string;row:Row}>(false);
   const [approveRows,setApproveRows]=useState(false);
   const [binding,setBinding]=useState<Binding>();
@@ -283,12 +294,16 @@ function App(){
     const usesPhoto=(!sessionPhoto||!ticketPoster)&&selectedTemplate?.photoFormats?.some(f=>sessionPhoto?f!=='site':ticketPoster?f==='qtickets':f!=='site'&&f!=='qtickets');
     const apps=selectedTemplate?.applications?.filter(a=>ticketPoster?a.key==='qtickets':uniqueCovers||a.key!=='qtickets')||[];
     async function refreshPhoto(){
-      const uncertain=related.filter(j=>j.phase==='uncertain').map(j=>j.id);
-      if(uncertain.length&&!window.confirm('Предыдущий запрос мог быть оплачен. Начать новую сборку с возможным повторным списанием?'))return;
+      const uncertain=related.filter(j=>j.phase==='uncertain');
+      if(uncertain.length){
+        const reason=uncertain.map(j=>j.error).filter(Boolean).join('\n');
+        const action=slots===4&&!selectedTemplate?.groupPhoto?'Заново обработать все 4 портрета':'Обновить фото';
+        if(!window.confirm((reason||'Предыдущий запрос мог быть оплачен.')+'\n\n'+action+' с возможным повторным списанием?'))return;
+      }
       const label=g.title+' · '+r.date+' '+r.time;
       setPosterJobs(prev=>({...prev,[sessionKey]:'Обновляется фото'+' · '+label}));
       try{
-        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain});
+        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain.map(j=>j.id)});
         lastJobs.current=await api('poster-jobs');setQueue(lastJobs.current);
       }catch(e){setError(label+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
       finally{setPosterJobs(prev=>{const next={...prev};delete next[sessionKey];return next;});}
@@ -318,11 +333,14 @@ function App(){
       {calendarOpen&&<CalendarImport close={closeCalendar} saved={message=>{
         closeCalendar();setMessage(message);void reload().catch(e=>setError(e.message));
       }}/>}
+      <Button view="outlined" size="s" disabled={busy} loading={checkingProvod} onClick={()=>void checkProvod()}
+        title="Проверить подключение и ключ без генерации фото">Проверить provod.ai</Button>
       <Button view="flat" size="s" href="https://app.provod.ai/balance" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете provod.ai">
         Баланс provod.ai <Icon data={ArrowUpRight} size={14}/>
       </Button>
     </div>
     </div>
+    {provodStatus&&<div role={provodStatus.ok?'status':'alert'}><Alert theme={provodStatus.ok?'success':'danger'} message={provodStatus.text} onClose={()=>setProvodStatus(undefined)}/></div>}
     {showEvents&&templateError}
     {showSchedule&&error&&<div role="alert" className="tools"><Alert theme="danger" message={error}/>
       {!data&&<Button onClick={()=>void task(reload)}>Повторить</Button>}</div>}{message&&<div role="status"><Alert theme="success" message={message}/></div>}

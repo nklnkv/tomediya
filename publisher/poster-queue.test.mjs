@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openPosterQueue} from './poster-queue.mjs';
 import {finishPosterJob} from './render-posters.mjs';
+import {ProvodError} from './provod.mjs';
 
 async function fixture(t){
   const output=await mkdtemp(join(tmpdir(),'tomediya-recovery-'));
@@ -45,5 +46,27 @@ test('после отправки без сохранённого фото тр�
   const queue=await openPosterQueue(options);
   await queue.recover();await queue.recover();
   assert.equal(queue.statuses()[0].phase,'uncertain');
+  assert.match(queue.statuses()[0].error,/перезапустилась/);
   await assert.rejects(queue.start({...job,title:job.name}),/Подтвердите/);
+});
+
+test('при сбое обработки фото видна причина, повтор без подтверждения запрещён',async t=>{
+  const {job,options}=await fixture(t);
+  await rm(join(options.directory,'fixture.json'));
+  options.prepare=async (input,id)=>({...job,id,photoOnly:true,streamExport:true});
+  let submissions=0;
+  options.photo=async (_names,_job,_refresh,hooks)=>{
+    await hooks.submitting();
+    submissions++;
+    throw new ProvodError('provod.ai · HTTP 504. ID запроса — req-123.');
+  };
+  const queue=await openPosterQueue(options);
+  const input={title:job.name,date:job.date,time:job.time,photoOnly:true};
+  await assert.rejects(queue.start(input),/HTTP 504.*req-123.*списания/);
+  const restored=await openPosterQueue(options);
+  await restored.recover();
+  assert.equal(restored.statuses()[0].phase,'uncertain');
+  assert.match(restored.statuses()[0].error,/HTTP 504.*req-123/);
+  await assert.rejects(restored.start(input),/Подтвердите/);
+  assert.equal(submissions,1);
 });

@@ -285,6 +285,9 @@ test('panel writes → preview, export and public website read the same data acr
       const parts=[];for await(const chunk of req)parts.push(chunk);
       const file=Buffer.concat(parts);uploaded.push(file);
       result={md5Checksum:createHash('md5').update(file).digest('hex')};
+    }else if(req.method==='GET'&&url.pathname==='/v1/key'){
+      assert.equal(req.headers.authorization,'Bearer fixture');
+      result={data:{is_management_key:false,limit_remaining:null,spend_limits:[],label:'not for client'}};
     }else if(req.method==='POST'&&url.pathname==='/v1/images/edits'){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
@@ -474,6 +477,12 @@ test('panel writes → preview, export and public website read the same data acr
       await catalogPage.close();
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
+      const beforeCheck=edits;
+      const checked=schedulePage.waitForResponse(r=>r.url().endsWith('/api/provod-check'));
+      await schedulePage.getByRole('button',{name:'Проверить provod.ai'}).click();
+      assert.deepEqual(await (await checked).json(),{ok:true});
+      await schedulePage.getByText('provod.ai принял ключ панели.',{exact:false}).waitFor();
+      assert.equal(edits,beforeCheck);
       const tile=schedulePage.locator('.session .live-tile').first();
       await tile.scrollIntoViewIfNeeded();
       await tile.locator('img').evaluate(img=>img.decode());
