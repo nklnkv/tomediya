@@ -415,9 +415,23 @@ test('panel writes → preview, export and public website read the same data acr
     for(let i=0;i<100&&await soloPhase()!=='done';i++)await delay(50);
     assert.equal(await soloPhase(),'done');
     const html=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
-    const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
+    const previewPhotoUrl=source=>source.match(/\/preview-photo\/[a-f0-9]{64}\.webp\?v=[a-f0-9]{24}/)?.[0];
+    const originalUrl=source=>previewPhotoUrl(source).split('.webp')[0]+'.png';
+    const image=previewPhotoUrl(html);
     assert.ok(image,'The rendered poster must reference a processed photo');
-    assert.deepEqual(await bytes(panel,image[0]),processed);
+    assert.ok(!html.includes('data:font/ttf;base64,'));
+    const fontUrl=html.match(/\/MartianGrotesk\.ttf\?v=[a-f0-9]{24}/)[0];
+    for(const url of [image,fontUrl]){
+      const response=await request(panel,url);
+      assert.match(response.headers.get('cache-control'),/private, max-age=\d+, immutable/);
+      assert.equal(response.headers.get('vary'),'Cookie');
+      const asset=Buffer.from(await response.arrayBuffer());
+      if(url===image){
+        const info=await sharp(asset).metadata();
+        assert.deepEqual([info.format,info.width,info.height],['webp',1280,1280]);
+      }else assert.deepEqual(asset,await readFile(join(project,'assets/poster-templates/MartianGrotesk.ttf')));
+    }
+    assert.deepEqual(await bytes(panel,originalUrl(html)),processed);
     const [thumb,duplicate]=await Promise.all([request(panel,thumbnail),bytes(panel,thumbnail)]);
     assert.equal(thumb.headers.get('content-type'),'image/webp');
     assert.match(thumb.headers.get('cache-control'),/private/);
@@ -430,8 +444,13 @@ test('panel writes → preview, export and public website read the same data acr
     assert.notDeepEqual(mini,placeholder);
     const revalidate=()=>fetch(panel+thumbnail,{headers:{'If-None-Match':etag}});
     assert.equal((await revalidate()).status,304);
-    const photoFile=join(data,'outputs','poster-photos',image[0].split('/').pop());
+    const photoFile=join(data,'outputs','poster-photos',originalUrl(html).split('/').pop());
     await writeFile(photoFile,portrait);
+    const next=previewPhotoUrl(await (await request(panel,'/api/live-poster?row=2&format=post')).text());
+    assert.notEqual(next,image);
+    const outdatedPreview=await request(panel,image);
+    assert.match(outdatedPreview.headers.get('cache-control'),/no-store/);
+    assert.deepEqual(Buffer.from(await outdatedPreview.arrayBuffer()),await bytes(panel,next));
     const updated=await revalidate();
     assert.equal(updated.status,200);
     assert.notDeepEqual(Buffer.from(await updated.arrayBuffer()),mini);
@@ -507,8 +526,23 @@ test('panel writes → preview, export and public website read the same data acr
       await tile.scrollIntoViewIfNeeded();
       await tile.locator('img').evaluate(img=>img.decode());
       assert.equal(await schedulePage.locator('.live-tile iframe').count(),0);
+      const imagePending=Promise.withResolvers(),releaseImage=Promise.withResolvers();
+      await schedulePage.route('**/preview-photo/*.webp?*',async route=>{
+        imagePending.resolve();await releaseImage.promise;await route.continue();
+      });
       await tile.click();
-      await schedulePage.locator('.html-poster iframe[src^="/api/live-poster?"]').waitFor();
+      const frame=schedulePage.locator('.html-poster iframe[src^="/api/live-poster?"]');
+      const poster=schedulePage.locator('.html-poster');
+      await frame.waitFor();
+      try{
+        await Promise.race([imagePending.promise,delay(4500).then(()=>{throw Error('Missing preview request');})]);
+        assert.equal(await frame.evaluate(el=>getComputedStyle(el).opacity),'0');
+        assert.ok(await poster.locator('canvas').evaluate(el=>el.getContext('2d').getImageData(el.width/2,el.height/2,1,1).data[3]>0));
+      }finally{releaseImage.resolve();}
+      await poster.locator('canvas').waitFor({state:'detached'});
+      assert.equal(await frame.evaluate(el=>getComputedStyle(el).opacity),'1');
+      assert.ok(await frame.evaluate(el=>Array.from(el.contentDocument.fonts).some(f=>f.family.includes('Martian')&&f.status==='loaded')));
+      await schedulePage.unroute('**/preview-photo/*.webp?*');
       await schedulePage.keyboard.press('Escape');
       await schedulePage.locator('.qt-differences summary').click();
       const imported=schedulePage.waitForResponse(r=>r.url().endsWith('/api/import-event-description')&&r.request().method()==='POST');
@@ -841,9 +875,8 @@ test('panel writes → preview, export and public website read the same data acr
     assert.equal(edits,5);
     const withFour=await publicCard();assert.ok(withFour.photo);
     const renderedFour=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
-    const sheet=renderedFour.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
-    assert.ok(sheet);
-    const assembled=await bytes(panel,sheet[0]);
+    assert.ok(previewPhotoUrl(renderedFour));
+    const assembled=await bytes(panel,originalUrl(renderedFour));
     for(const path of ['/api/web-template?format=site','/api/template-preview?format=post']){
       const preview=await (await request(panel,path+'&key='+encodeURIComponent(four))).text();
       assert.ok(preview.includes(assembled.toString('base64')));
@@ -919,8 +952,8 @@ test('panel writes → preview, export and public website read the same data acr
     }finally{await battleBrowser.close();}
     for(const format of ['qtickets','post','story']){
       const html=await (await request(panel,'/api/live-poster?row=2&format='+format)).text();
-      const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
-      assert.deepEqual(await bytes(panel,image[0]),processed);
+      assert.ok(previewPhotoUrl(html));
+      assert.deepEqual(await bytes(panel,originalUrl(html)),processed);
     }
     await select('session',{participants:[...lineup].reverse()});
     const changed=await publicCard();
@@ -939,7 +972,7 @@ test('panel writes → preview, export and public website read the same data acr
     const restarted=await boot('publisher/server.mjs',siteCwd);
     assert.equal((await json(restarted,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
     assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Подпись во время обработки');
-    assert.deepEqual(await bytes(restarted,image[0]),processed);
+    assert.deepEqual(await bytes(restarted,originalUrl(html)),processed);
   }finally{
     await Promise.all(services.map(service=>service.stop()));
     await close(upstream);

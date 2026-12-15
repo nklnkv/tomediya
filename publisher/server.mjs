@@ -21,6 +21,7 @@ import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
 import {importantOrder,saveImportantOrder,displayParticipant,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {posterThumbnail} from './poster-thumbnail.mjs';
+import {photoVersion,previewFont,previewWebp} from './poster-preview.mjs';
 import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {usesFourPortraits} from '../sheet-values.mjs';
@@ -96,12 +97,18 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="tomediya-figma-plugin.zip"'});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path)||path==='/MartianGrotesk.ttf')){
-      const file=path==='/MartianGrotesk.ttf'?'../assets/poster-templates/MartianGrotesk.ttf':
-        '../public'+(path==='/event-cards/'?path+'index.html':path);
+    function sendPreviewAsset(type,{bytes,version}){
+      const current=new URL(req.url,origin).searchParams.get('v')===version;
+      const cache=current?'private, max-age=86400, immutable':'private, no-store';
+      res.writeHead(200,{'Content-Type':type,'Cache-Control':cache,Vary:'Cookie','Content-Length':bytes.length});
+      res.end(bytes);
+    }
+    if(req.method==='GET'&&path==='/MartianGrotesk.ttf')return sendPreviewAsset('font/ttf',previewFont);
+    if(req.method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path))){
+      const file='../public'+(path==='/event-cards/'?path+'index.html':path);
       const bytes=await readFile(new URL(file,import.meta.url));
       if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'");
-      res.writeHead(200,{'Content-Type':types[extname(file)]||({'.png':'image/png','.ttf':'font/ttf'})[extname(file)]});
+      res.writeHead(200,{'Content-Type':types[extname(file)]||'image/png'});
       return res.end(bytes);
     }
     if(req.method==='GET'&&path==='/api/schedule-record'){
@@ -149,7 +156,8 @@ const server=http.createServer(async(req,res)=>{
       return sendPosterHtml(html);
     }
     function sendPosterHtml(html){
-      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
+      const fonts=path==='/api/live-poster'?"'self' data:":"data:";
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src "+fonts+"; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
       res.end(html);
     }
     if(req.method==='GET'&&path==='/api/poster-thumbnail'){
@@ -161,6 +169,11 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/api/live-poster'){
       const input=Object.fromEntries(new URL(req.url,origin).searchParams);
       return sendPosterHtml(await livePoster(input));
+    }
+    if(req.method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.webp$/.test(path)){
+      const file=join(posterPhotoDirectory,basename(path,'.webp')+'.png');
+      const version=await photoVersion(file);
+      return sendPreviewAsset('image/webp',{version,bytes:await previewWebp(file,version)});
     }
     if(req.method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.png$/.test(path)){
       const bytes=await readFile(join(posterPhotoDirectory,basename(path)));
