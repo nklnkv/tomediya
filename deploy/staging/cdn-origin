@@ -1,0 +1,254 @@
+#!/bin/bash
+# Add one independent HTTPS origin to the existing Ubuntu 24 Tomediya domain proxy.
+# Requires origin-stage.tomediya.ru A 82.147.87.95 and the existing Certbot timer.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+die() { echo "Остановка. $*" >&2; exit 1; }
+[[ $EUID == 0 && $# == 0 ]] || die 'Запустите от root без аргументов.'
+for tool in curl python3 docker openssl systemctl flock timeout; do
+  command -v "$tool" >/dev/null || die "Не установлена команда $tool."
+done
+host=origin-stage.tomediya.ru
+ip=82.147.87.95
+proxy=tomediya-domain-proxy-proxy-1
+confdir=/root/tom-migration/nginx-conf.d
+web=/root/tom-migration/acme-stage
+name=tomediya-origin-stage
+conf=$confdir/zz-$name.conf
+dest=/etc/tomediya-site-certs/$name
+live=/etc/letsencrypt/live/$name
+renew=/etc/letsencrypt/renewal/$name.conf
+hooks=/etc/letsencrypt/renewal-hooks/deploy
+hook=$hooks/95-$name
+ca=/etc/ssl/certs/ca-certificates.crt
+nginx() { docker exec "$proxy" nginx "$@"; }
+exists() { [[ -e $1 || -L $1 ]]; }
+[[ -x /usr/bin/certbot && -d $hooks && ! -L $hooks ]] ||
+  die 'Нужен уже настроенный системный Certbot с каталогом renewal-hooks/deploy.'
+systemctl is-active --quiet certbot.timer && systemctl is-enabled --quiet certbot.timer ||
+  die 'Проверьте автопродление certbot.timer.'
+[[ -d $web/.well-known/acme-challenge && ! -L $web/.well-known/acme-challenge ]] ||
+  die 'Нет рабочего каталога HTTP-01 стейджа.'
+exec 9>/run/tomediya-sync-tls.lock
+flock -w 60 9 || die 'Занята блокировка синхронизации сертификатов.'
+python3 - "$host" "$ip" <<'PY'
+import socket, sys
+host, ip = sys.argv[1:]
+ips = {a[4][0] for a in socket.getaddrinfo(host + '.', 443, type=socket.SOCK_STREAM)}
+if ips != {ip}: raise SystemExit(f'Проверьте DNS {host}: получено {sorted(ips)}, ожидается только {ip}')
+PY
+docker inspect "$proxy" | python3 -c '
+import json, sys
+c, = json.load(sys.stdin)
+if not c["State"]["Running"] or c["HostConfig"]["NetworkMode"] != "host":
+    raise SystemExit("Нужен работающий доменный прокси с сетью host")
+m = {x["Destination"]:x["Source"] for x in c["Mounts"] if x["Type"]=="bind"}
+for src,dst in [(sys.argv[1],"/etc/nginx/conf.d"),(sys.argv[2],"/var/www/tomediya-staging-acme"),("/etc/tomediya-site-certs","/etc/tomediya-site-certs")]:
+    if m.get(dst)!=src: raise SystemExit(f"Проверьте монтирование {dst}")
+' "$confdir" "$web"
+docker exec "$proxy" test -s "$ca" || die "В контейнере нет $ca для проверки TLS."
+old=$(nginx -T)
+[[ $old == *'server_name stage.tomediya.ru;'* && $old == *'/var/www/tomediya-staging-acme'* ]] ||
+  die 'Не узнал конфигурацию стейджа.'
+local_get() {
+  local url=$1
+  curl -fsS --noproxy '*' --connect-timeout 4 --max-time 12 \
+    --resolve "$host:80:127.0.0.1" --resolve "$host:443:127.0.0.1" \
+    --resolve 'stage.tomediya.ru:443:127.0.0.1' "$url"
+}
+site_test() {
+  local body
+  body=$(local_get "https://$1/") || return 1
+  [[ $body == *'property="og:url" content="https://stage.tomediya.ru/"'* ]] || return 1
+  local_get "https://$1/opengraph/index.jpg" | python3 -c 'import sys; sys.exit(not sys.stdin.buffer.read().startswith(b"\xff\xd8\xff"))'
+}
+site_test stage.tomediya.ru || die 'Локальная афиша по HTTPS не вернула ожидаемые метатеги и JPEG.'
+work=$(mktemp -d "$confdir/.origin-stage.XXXXXXXX")
+token=$(openssl rand -hex 18)
+probe=$web/.well-known/acme-challenge/$token
+challenge=/.well-known/acme-challenge/$token
+hooktmp=''
+created_conf=0 created_hook=0 created_dest=0 wrote_probe=0
+cleanup() {
+  local rc=$?
+  trap - EXIT INT TERM HUP
+  if (( rc && created_conf )); then
+    echo 'Откатываю только новый origin.' >&2
+    if cmp -s "$conf" "$work/http" || cmp -s "$conf" "$work/full"; then
+      if rm -- "$conf" && nginx -t && nginx -s reload; then
+        if (( created_hook )) && cmp -s "$hook" "$work/deploy"; then rm -f -- "$hook"; fi
+        if (( created_dest )); then rm -rf -- "$dest"; fi
+      else echo 'Проверьте nginx. Копии TLS оставлены на месте.' >&2; fi
+    else echo "Содержимое $conf изменено извне. Проверьте конфигурацию." >&2; fi
+  fi
+  if (( wrote_probe )); then rm -f -- "$probe"; fi
+  if [[ -n $hooktmp ]]; then rm -f -- "$hooktmp"; fi
+  rm -rf -- "$work"
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+cat > "$work/http" <<'NGINX'
+# Tomediya public staging origin. Independent of panel and production.
+server {
+    listen 80;
+    server_name origin-stage.tomediya.ru;
+    location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
+        root /var/www/tomediya-staging-acme;
+        add_header Cache-Control no-store always;
+    }
+    location / { return 301 https://origin-stage.tomediya.ru$request_uri; }
+}
+NGINX
+cp "$work/http" "$work/full"
+cat >> "$work/full" <<'NGINX'
+server {
+    listen 443 ssl;
+    server_name origin-stage.tomediya.ru;
+    ssl_certificate /etc/tomediya-site-certs/tomediya-origin-stage/current/fullchain.pem;
+    ssl_certificate_key /etc/tomediya-site-certs/tomediya-origin-stage/current/privkey.pem;
+    location ~ ^/\.well-known/acme-challenge/[A-Za-z0-9_-]+$ {
+        root /var/www/tomediya-staging-acme;
+        add_header Cache-Control no-store always;
+    }
+    location / {
+        limit_except GET { deny all; }
+        proxy_set_header Host stage.tomediya.ru;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_set_header Cookie "";
+        proxy_ssl_server_name on;
+        proxy_ssl_name stage.tomediya.ru;
+        proxy_ssl_verify on;
+        proxy_ssl_verify_depth 6;
+        proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+        proxy_pass https://127.0.0.1:443;
+    }
+}
+NGINX
+cat > "$work/deploy" <<'HOOK'
+#!/bin/bash
+# Certbot deploy hook. This script ignores every other lineage.
+set -euo pipefail
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+live=/etc/letsencrypt/live/tomediya-origin-stage
+host=origin-stage.tomediya.ru
+dest=/etc/tomediya-site-certs/tomediya-origin-stage
+proxy=tomediya-domain-proxy-proxy-1
+case "${1:-}" in
+  --initial) [[ ! -e $dest/current && ! -L $dest/current ]] || exit 1 ;;
+  '') [[ ${RENEWED_LINEAGE:-} == "$live" ]] || exit 0
+      exec 9>/run/tomediya-sync-tls.lock; flock -w 60 9 ;;
+  *) exit 2 ;;
+esac
+[[ -d $dest && ! -L $dest ]]
+nginx() { docker exec "$proxy" nginx "$@"; }
+openssl verify -purpose sslserver -verify_hostname "$host" -untrusted "$live/chain.pem" "$live/cert.pem"
+cert=$(openssl x509 -in "$live/cert.pem" -pubkey -noout)
+key=$(openssl pkey -in "$live/privkey.pem" -pubout)
+[[ -n $cert && $cert == "$key" ]]
+fingerprint() { openssl x509 -noout -fingerprint -sha256 "$@"; }
+expected=$(fingerprint -in "$live/cert.pem")
+[[ $expected == "$(fingerprint -in "$live/fullchain.pem")" ]]
+previous=''
+if [[ ${1:-} != --initial ]]; then
+  previous=$(readlink "$dest/current")
+  [[ $previous =~ ^v\.[a-zA-Z0-9]+$ && -d $dest/$previous && ! -L $dest/$previous ]]
+  nginx -t
+fi
+next=$(mktemp -d "$dest/v.XXXXXXXX")
+cleanup() {
+  rc=$?
+  trap - EXIT INT TERM HUP
+  if (( rc )); then
+    if [[ -n $previous && $(readlink "$dest/current") == "${next##*/}" ]]; then
+      ln -s "$previous" "$next/restore" && mv -fT "$next/restore" "$dest/current" &&
+        nginx -t && nginx -s reload || { echo 'Проверьте откат TLS origin-stage.' >&2; exit 1; }
+    fi
+    if [[ $(readlink "$dest/current" || true) != "${next##*/}" ]]; then rm -rf -- "$next"; fi
+  fi
+  exit "$rc"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+install -m 600 "$live/privkey.pem" "$next/privkey.pem"
+install -m 644 "$live/fullchain.pem" "$next/fullchain.pem"
+ln -s "${next##*/}" "$next/current"
+mv -fT "$next/current" "$dest/current"
+[[ -n $previous ]] || exit 0
+nginx -t
+nginx -s reload
+for attempt in {1..12}; do
+  actual=$(timeout 6 openssl s_client -connect 127.0.0.1:443 -servername "$host" -verify_hostname "$host" -verify_return_error </dev/null 2>/dev/null | fingerprint) || actual=''
+  if [[ $actual == "$expected" ]]; then
+    trap - EXIT INT TERM HUP
+    rm -rf -- "$dest/$previous"
+    exit 0
+  fi
+  sleep 1
+done
+echo 'Новый сертификат origin-stage не был выдан прокси.' >&2
+exit 1
+HOOK
+test_probe() {
+  local url=$1 body
+  for attempt in {1..8}; do
+    body=$(local_get "$url" 2>/dev/null) || body=''
+    [[ $body == "$token" ]] && return 0
+    sleep 1
+  done
+  die "Проверьте обработку $url."
+}
+check_lineage() {
+  [[ -f $renew && ! -L $renew && -d $live && ! -L $live ]] || die "Неизвестный сертификат $name."
+  grep -Eq '^authenticator[[:space:]]*=[[:space:]]*webroot[[:space:]]*$' "$renew" && grep -Fq "$web" "$renew" ||
+    die 'Ожидался сертификат webroot.'
+  [[ $(openssl x509 -in "$live/cert.pem" -noout -ext subjectAltName | tail -n +2 | tr -d '[:space:]') == "DNS:$host" ]] ||
+    die 'Сертификат содержит неожиданные имена.'
+}
+if exists "$live" || exists "$renew" || exists "/etc/letsencrypt/archive/$name"; then check_lineage; fi
+if exists "$conf" || exists "$hook" || exists "$dest"; then
+  [[ -f $conf && ! -L $conf && -d $dest && ! -L $dest && -f $hook && -x $hook && ! -L $hook ]] &&
+    cmp -s "$work/full" "$conf" && cmp -s "$work/deploy" "$hook" ||
+    die 'Файлы origin уже существуют и не совпадают с шаблоном. Не перезаписываю.'
+  check_lineage
+  cmp -s "$live/fullchain.pem" "$dest/current/fullchain.pem" &&
+    cmp -s "$live/privkey.pem" "$dest/current/privkey.pem" || die "Проверьте синхронизацию через $hook."
+else
+  [[ $old != *"$host"* ]] || die "В nginx уже есть $host."
+  [[ -d /etc/letsencrypt/accounts/acme-v02.api.letsencrypt.org/directory ]] || die 'Сначала настройте системный Certbot.'
+  cp "$work/http" "$work/staged"
+  ln "$work/staged" "$conf"
+  created_conf=1
+  nginx -t
+  nginx -s reload
+fi
+(set -C; printf '%s' "$token" > "$probe")
+wrote_probe=1
+chmod 644 "$probe"
+test_probe "http://$host$challenge"
+[[ $(curl -fsS --noproxy '*' --max-time 12 "http://$host$challenge") == "$token" ]] ||
+  die 'Не удалось прочитать HTTP-01 по DNS.'
+if (( created_conf )); then
+  args=(certonly --non-interactive --webroot -w "$web" --cert-name "$name" -d "$host")
+  /usr/bin/certbot "${args[@]}" --dry-run
+  /usr/bin/certbot "${args[@]}" --keep-until-expiring
+  check_lineage
+  mkdir -m 700 "$dest"
+  created_dest=1
+  bash "$work/deploy" --initial
+  hooktmp=$(mktemp "$hooks/.origin-stage.XXXXXXXX")
+  install -m 700 "$work/deploy" "$hooktmp"
+  ln "$hooktmp" "$hook"
+  created_hook=1
+  cmp -s "$work/http" "$conf" || die 'Файл HTTP изменился при выполнении.'
+  cp "$work/full" "$work/ready"
+  mv -fT "$work/ready" "$conf"
+  nginx -t
+  nginx -s reload
+fi
+test_probe "https://$host$challenge"
+site_test "$host" || die 'HTTPS origin не вернул афишу стейджа и JPEG.'
+site_test stage.tomediya.ru || die 'Проверьте исходную афишу стейджа.'
+echo "Готово. https://$host/ — афиша стейджа, HTTPS и HTTP-01 проверены. DNS stage не менялся."
