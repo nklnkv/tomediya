@@ -253,3 +253,11 @@ body:has(#booking[open]) { overflow:hidden }
   .booking-loader { width:260px; gap:1px; align-items:flex-end }
   .booking-wave { --wave-height:108px; width:260px }
 }
+
+.schedule-list { max-width:640px; margin:40px auto 0; padding:0 16px; font-size:13px }
+.schedule-list summary { width:fit-content; margin:auto; padding:12px; color:var(--muted) }
+.schedule-list ul { margin:0; padding:0; list-style:none }
+.schedule-list a { display:block; padding:12px 0; border-top:1px solid var(--line); color:var(--text); text-decoration:none }
+.schedule-list time { display:block; font-size:11px; color:var(--muted) }
+.schedule-list a:hover,.schedule-list summary:hover,#status a { color:var(--yellow) }
+@media (scripting:none) { body > nav { display:none } }

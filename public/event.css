@@ -34,3 +34,6 @@ html:has(> .detail-page) { background:var(--bg) }
   .detail-page { min-height:0 }
   .detail-page .page-content { flex:1 1 0 }
 }
+.detail-info { margin:12px 0 0; font-size:clamp(11px,2.667cqw,14px); color:var(--muted); text-align:center }
+.session-tickets a { text-align:center; color:var(--yellow) }
+@media (scripting:none) { .detail-hero { display:none } }

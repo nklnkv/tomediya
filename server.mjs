@@ -1,3 +1,4 @@
+import {robots, sitemap, upcoming, homePage, eventPage, errorPage} from './site-pages.mjs';
 import {eventPhotos} from './public/event-photos.js';
 import {webDocument,webPolicy} from './web-template.mjs';
 import http from 'node:http';
@@ -190,7 +191,7 @@ function loadSeatmap(eventId, showId) {
     return JSON.stringify({ seatmap: map.seatmap, offers: offers.offers, currency: offers.currency_id });
   });
 }
-const files = { '/': ['index.html','text/html; charset=utf-8'], '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
+const files = { '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
 Object.assign(files,{'/booking.js':['booking.js','text/javascript; charset=utf-8'],'/event.js':['event.js','text/javascript; charset=utf-8'],'/event.css':['event.css','text/css; charset=utf-8'],'/event-best.png':['event-best.png','image/png'],'/event-back.svg':['event-back.svg','image/svg+xml']});
 files['/booking-wave.webp'] = ['booking-wave.webp','image/webp'];
 files['/booking-close.svg'] = ['booking-close.svg','image/svg+xml'];
@@ -211,6 +212,22 @@ const cardAssets = {
 for (const [mime,names] of Object.entries(cardAssets)) {
   for (const name of names) files['/event-cards/'+name] = ['event-cards/'+name,mime];
 }
+function sendCached(req, res, type, data) {
+  const tag = '"' + digest(data) + '"';
+  res.setHeader('Content-Type', type);
+  res.setHeader('Cache-Control', 'private, no-cache');
+  res.setHeader('ETag', tag);
+  if (req.headers['if-none-match'] === tag) res.writeHead(304).end();
+  else res.end(data);
+}
+
+function pageError(res, status) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (status === 503) res.setHeader('Retry-After', '30');
+  res.writeHead(status, {'Content-Type':'text/html; charset=utf-8'});
+  res.end(errorPage(status));
+}
+
 http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
@@ -219,6 +236,30 @@ http.createServer(async (req,res) => {
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
   const url = new URL(req.url,'http://localhost');
   const path = url.pathname;
+  const staging = previewSchedule || stagingQticketsRead;
+  if (staging || path.startsWith('/api/') || path.startsWith('/event-layout/') || path === '/event-cards/') {
+    res.setHeader('X-Robots-Tag', 'noindex');
+  }
+  if (path === '/robots.txt') {
+    return sendCached(req, res, 'text/plain; charset=utf-8', staging ? 'User-agent: *\nDisallow: /\n' : robots);
+  }
+  const session = path.match(/^\/events\/(\d+-\d+)\/?$/);
+  if (path === '/' || path === '/sitemap.xml' || session) {
+    if (staging && path === '/sitemap.xml') return pageError(res, 404);
+    if (session && path.endsWith('/')) {
+      res.writeHead(308, {Location:path.slice(0, -1) + url.search});
+      return res.end();
+    }
+    const current = await getEvents().catch(() => null);
+    if (!current) return pageError(res, 503);
+    const events = upcoming(current.events);
+    if (path === '/sitemap.xml') {
+      return sendCached(req, res, 'application/xml; charset=utf-8', sitemap(events));
+    }
+    const event = session && events.find(item => item.id === session[1]);
+    if (session && !event) return pageError(res, current.stale ? 503 : 404);
+    return sendCached(req, res, 'text/html; charset=utf-8', event ? eventPage(event) : homePage(events));
+  }
   if(path.startsWith('/event-layout/')){
     const match=webFiles.get(path);
     const version=url.searchParams.get('v');
@@ -279,14 +320,12 @@ http.createServer(async (req,res) => {
     catch { res.writeHead(503); res.end(JSON.stringify({error:'Не удалось загрузить афишу. Попробуйте чуть позже.'})); }
     return;
   }
-  const file = /^\/events\/\d+-\d+\/?$/.test(path) ? ['event.html','text/html; charset=utf-8'] : files[path];
+  const file = files[path];
   if (!file) { res.writeHead(404); return res.end('Не найдено'); }
-  try { const data = await readFile(new URL(`./public/${file[0]}`,import.meta.url)); res.setHeader('Content-Type',file[1]);
-    const tag='"'+digest(data)+'"';
-    res.setHeader('Cache-Control','private, no-cache');
-    res.setHeader('ETag',tag);
-    if(req.headers['if-none-match']===tag) res.writeHead(304).end();
-    else res.end(data); }
+  try {
+    const data = await readFile(new URL(`./public/${file[0]}`,import.meta.url));
+    sendCached(req, res, file[1], data);
+  }
   catch { res.writeHead(500); res.end('Ошибка сервера'); }
 }).listen(Number(process.env.PORT || 3000),process.env.HOST || '127.0.0.1', () => {
   console.log(`Афиша: http://localhost:${process.env.PORT || 3000}`);

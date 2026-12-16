@@ -115,6 +115,7 @@ function showDaySessions(event,events){
   select('.detail-start').replaceChildren(date,' '+list);
 
   const container=select('.session-tickets');
+  container.replaceChildren();
   const template=select('#session-ticket').content.firstElementChild;
   sessions.forEach((session,index)=>{
     const button=template.cloneNode(true);
@@ -139,17 +140,18 @@ try{
   if(!response.ok)throw Error();
   const data=await response.json(),event=data.events.find(e=>e.id===id);
   if(!event){
+    select('#detail').hidden=true;
+    status.hidden=false;
     status.textContent='Этого сеанса больше нет в актуальной афише. ';
     const link=document.createElement('a');link.href='/';link.textContent='К расписанию';status.append(link);
   }else{
-    document.title=event.title+' — Томедия';
     select('h1').textContent=event.title;
     showDaySessions(event,data.events);
     select('.description').textContent=event.description||event.caption||'';
+    select('.disclaimer').hidden=!event.disclaimer;
     if(event.disclaimer){
       select('.disclaimer p').textContent=event.disclaimer;
       const box=select('.disclaimer');
-      box.hidden=false;
       animateDisclaimer(box);
     }
     const hero=select('.detail-photos');
@@ -170,4 +172,4 @@ try{
     status.hidden=true;select('#detail').hidden=false;
 
   }
-}catch{status.textContent='Не удалось загрузить мероприятие. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}
+}catch{status.hidden=false;status.textContent='Не удалось обновить данные сеанса. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}

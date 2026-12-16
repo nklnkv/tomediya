@@ -1,4 +1,6 @@
 import {unzipSync,strFromU8} from 'fflate';
+import {DOMParser} from '@xmldom/xmldom';
+import {parse} from 'parse5';
 import {launchRenderer} from '../publisher/html-posters.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -53,6 +55,66 @@ async function request(origin,path,body){
 }
 async function json(origin,path,body){return (await request(origin,path,body)).json();}
 async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
+
+async function checkPublicIndexing(site){
+  const origin='https://tomediya.ru';
+  const sessions=['/events/101-202','/events/103-204'];
+  const robots=await (await request(site,'/robots.txt')).text();
+  assert.ok(robots.includes('Sitemap: '+origin+'/sitemap.xml'));
+  const sitemap=await request(site,'/sitemap.xml');
+  assert.match(sitemap.headers.get('content-type'),/^(application|text)\/xml\b/);
+  const xml=new DOMParser().parseFromString(await sitemap.text(),'application/xml');
+  const locations=Array.from(xml.getElementsByTagName('loc'),node=>node.textContent.trim());
+  assert.deepEqual(locations.sort(),['/',...sessions].map(path=>origin+path));
+
+  // Inspect the response before JavaScript can fetch or replace any content.
+  const attr=(node,key)=>node.attrs.find(a=>a.name===key)?.value;
+  const text=node=>node.value??(node.childNodes??[]).map(text).join('');
+  function page(html,path){
+    const nodes=[];
+    function visit(node){
+      if(node.tagName)nodes.push(node);
+      node.childNodes?.forEach(visit);
+    }
+    visit(parse(html));
+    const tags=tag=>nodes.filter(node=>node.tagName===tag);
+    const canonical=tags('link').filter(node=>attr(node,'rel')==='canonical');
+    assert.deepEqual(canonical.map(node=>attr(node,'href')),[origin+path]);
+    return tags;
+  }
+  const home=page(await (await request(site,'/')).text(),'/');
+  const links=home('a').map(node=>attr(node,'href'));
+  for(const path of sessions)assert.ok(links.includes(path),'Missing link to '+path);
+
+  const path=sessions[0],query='?utm_source=x';
+  const response=await request(site,path+query);
+  assert.equal(response.redirected,false);
+  const detail=page(await response.text(),path);
+  assert.match(text(detail('title')[0]),/18:00/);
+  assert.deepEqual(detail('h1').map(text),[name]);
+  assert.match(text(detail('article')[0]),/Текст из Qtickets\./);
+  const structured=detail('script').filter(node=>attr(node,'type')==='application/ld+json')
+    .map(node=>JSON.parse(text(node))).find(data=>data['@type']==='Event');
+  assert.ok(structured,'Missing Event JSON-LD');
+  assert.equal(structured.name,name);
+  assert.equal(Date.parse(structured.startDate),Date.parse(show.start_date));
+  assert.equal(structured.url,origin+path);
+
+  const tag=response.headers.get('etag');
+  assert.ok(tag);
+  const head=await fetch(site+path+query,{method:'HEAD'});
+  assert.equal(head.status,200);
+  assert.equal(head.headers.get('etag'),tag);
+  assert.equal(await head.text(),'');
+  assert.equal((await fetch(site+path+query,{headers:{'If-None-Match':tag}})).status,304);
+  const redirect=await fetch(site+path+'/'+query,{redirect:'manual'});
+  assert.equal(redirect.status,308);
+  assert.equal(new URL(redirect.headers.get('location'),origin).href,origin+path+query);
+  assert.equal((await fetch(site+'/events/101-999',{redirect:'manual'})).status,404);
+  const api=await request(site,'/api/events');
+  assert.match(api.headers.get('x-robots-tag'),/\bnoindex\b/i);
+  await api.body.cancel();
+}
 
 async function checkMobileBooking(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true});
@@ -313,6 +375,7 @@ test('panel writes → preview, export and public website read the same data acr
     const boot=async(script,cwd)=>{const service=await startService(script,cwd,env);services.push(service);return service.origin;};
     const panel=await boot('publisher/server.mjs',panelCwd);
     const site=await boot('server.mjs',siteCwd);
+    await checkPublicIndexing(site);
     const preview=await json(panel,'/api/preview');
     assert.equal(preview.qticketsError,undefined);
     assert.ok(preview.groups.some(g=>g.eventId===event.id));

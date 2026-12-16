@@ -2,7 +2,7 @@ FROM node:24-bookworm-slim AS common
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY server.mjs lib.mjs qtickets.mjs site-card-library.mjs web-template.mjs sheet-values.mjs card-data-paths.mjs ./
+COPY server.mjs site-pages.mjs lib.mjs qtickets.mjs site-card-library.mjs web-template.mjs sheet-values.mjs card-data-paths.mjs ./
 COPY publisher/model.mjs publisher/schedule-db.mjs publisher/qtickets-cities.json publisher/qtickets-form.json ./publisher/
 COPY public ./public
 COPY assets/event-banners.json ./assets/
