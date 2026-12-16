@@ -319,7 +319,12 @@ http.createServer(async (req,res) => {
     if(file[0]==='event.html'||path==='/'){
       // The staging gateway forwards its internal upstream name in live-data mode.
       const staging=previewSchedule||stagingQticketsRead||['stage.tomediya.ru','website:3000'].includes(req.headers.host);
-      const origin=staging?'https://stage.tomediya.ru':'https://tomediya.ru';
+      // Only the staging CDN asks for its own URLs. A direct staging request
+      // must keep the original origin because go.tomediya.ru verifies it.
+      const cdnPreview=staging && req.headers['x-tomediya-cdn']==='yandex-stage';
+      if(staging)res.setHeader('Vary','X-Tomediya-CDN');
+      const origin=cdnPreview?'https://cdn-stage.tomediya.ru':
+        staging?'https://stage.tomediya.ru':'https://tomediya.ru';
       const event=path==='/'?null:await getEvents().then(data=>data.events.find(e=>e.id===path.split('/')[2])).catch(()=>null);
       if(path==='/'||event)data=Buffer.from(socialHead(data.toString(),origin,event,previews.get(event?.id)));
     }
