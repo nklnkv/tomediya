@@ -286,40 +286,67 @@ function updateStoryMotion() {
     });
   }
 }
-let storyFrame = 0;
+let storyFrame = 0, storyWheel;
+let lastWheelLeft, wheelRemainder = 0;
+function stopStoryWheel() {
+  storyWheel = undefined;
+  wheelRemainder = 0;
+}
 function queueStoryMotion() {
   if (storyFrame) return;
-  storyFrame = requestAnimationFrame(() => {
+  storyFrame = requestAnimationFrame(now => {
     storyFrame = 0;
+    if (storyWheel) {
+      // Advance the row and its edge effects in the same frame.
+      const step = storyWheel;
+      step.elapsed += Math.min(32, Math.max(0, now - step.last));
+      step.last = now;
+      const t = Math.min(1, step.elapsed / 180);
+      storyRail.scrollLeft = step.from + (step.to - step.from) * t * (2 - t);
+      if (t < 1) queueStoryMotion();
+      else stopStoryWheel();
+    }
     updateStoryMotion();
   });
 }
-let lastWheelLeft, wheelRemainder = 0;
+storyRail.addEventListener('pointerdown',stopStoryWheel);
+storyRail.addEventListener('keydown',stopStoryWheel);
 storyRail.addEventListener('wheel', event => {
   // Native horizontal gestures already carry the device's momentum.
   const {deltaMode, deltaX, deltaY} = event;
   if (!event.cancelable || event.ctrlKey || event.shiftKey || Math.abs(deltaX) >= Math.abs(deltaY)) {
-    wheelRemainder = 0;
-    return;
+    return stopStoryWheel();
   }
   const left = storyRail.scrollLeft;
   const maxLeft = storyRail.scrollWidth - storyRail.clientWidth;
   if (deltaY > 0 ? left >= maxLeft - 0.5 : left <= 0.5) {
-    wheelRemainder = 0;
-    return;
+    return stopStoryWheel();
   }
   const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? storyRail.clientWidth
     : deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
   event.preventDefault();
+  // Accumulate wheel notches, but reverse immediately from the visible position.
+  if (storyWheel && (storyWheel.to - left) * deltaY < 0) stopStoryWheel();
+  const distance = deltaY * unit;
+  if (posterEdgeMotion.matches && (storyWheel || Math.abs(distance) >= 16)) {
+    const to = Math.max(0, Math.min(maxLeft, (storyWheel?.to ?? left) + distance));
+    storyWheel = {from:left, to, elapsed:0, last:storyWheel?.last ?? performance.now()};
+    queueStoryMotion();
+    return;
+  }
   // Some engines round scrollLeft to whole pixels even for fine trackpad input.
-  const delta = deltaY * unit + (left === lastWheelLeft ? wheelRemainder : 0);
+  const delta = distance + (left === lastWheelLeft ? wheelRemainder : 0);
   const next = Math.max(0, Math.min(maxLeft, left + delta));
   storyRail.scrollLeft = Math.round(next * devicePixelRatio) / devicePixelRatio;
   lastWheelLeft = storyRail.scrollLeft;
   wheelRemainder = next - lastWheelLeft;
 }, {passive:false});
 storyRail.addEventListener('scroll',queueStoryMotion,{passive:true});
-new ResizeObserver(queueStoryMotion).observe(storyRail);
+new ResizeObserver(() => {
+  stopStoryWheel();
+  queueStoryMotion();
+}).observe(storyRail);
+posterEdgeMotion.addEventListener('change',stopStoryWheel);
 posterEdgeMotion.addEventListener('change',queueStoryMotion);
 function render() {
   groups = new Map();

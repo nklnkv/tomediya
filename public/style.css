@@ -45,6 +45,9 @@ header img,.rail img { display:block }
 main { max-width:1200px; margin:auto; --gutter:16px; --day-gap:48px; --card-gap:16px }
 #important-events { display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:none; padding:16px var(--gutter) calc(var(--day-gap) - var(--card-gap)); scroll-padding-inline:var(--gutter) }
 #important-events::-webkit-scrollbar { display:none }
+/* Share spare space without pushing the first item out of a scrollable row. */
+:is(#important-events,#dates) > :first-child { margin-inline-start:auto }
+:is(#important-events,#dates) > :last-child { margin-inline-end:auto }
 #events article.event-card { border-radius:0 }
 #events .event-card[data-layout=night]::before { inset:0; border-radius:0; clip-path:var(--night-inner-shape) }
 :is(#events,.placeholder-events) { display:grid; grid-template-columns:minmax(0,640px); justify-content:center; align-content:start; align-items:start; gap:var(--card-gap); padding:var(--card-gap) var(--gutter) 0 }
@@ -142,7 +145,7 @@ nav {
 .calendar-month + .calendar-month { margin-left:28px }
 .month-name,.date small { font-size:10px; line-height:12px; font-weight:500 }
 .month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-variation-settings:"wdth" 75; text-transform:uppercase; color:#f0eee3b3; text-box:trim-both cap alphabetic }
-.month-days { display:grid; grid-auto-flow:column; grid-auto-columns:40px }
+.month-days { display:grid; grid-auto-flow:column; grid-auto-columns:40px; justify-content:center }
 .date { appearance:none; width:40px; min-width:0; height:36px; border:2px solid transparent; background:transparent; color:inherit; border-radius:4px; padding:3px 0 0; text-transform:uppercase; font-variation-settings:"wdth" 75 }
 .date b,.date small { display:block }
 .tap-switch { position:absolute; inset:0; z-index:1; cursor:inherit }

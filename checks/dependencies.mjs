@@ -96,6 +96,16 @@ async function checkBooking(browser,site){
   }finally{await page.close();}
 }
 
+async function checkCenteredRow(rail){
+  const [left,right,overflow]=await rail.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return [el.firstElementChild.getBoundingClientRect().left-box.left,
+      box.right-el.lastElementChild.getBoundingClientRect().right,el.scrollWidth-el.clientWidth];
+  });
+  assert.equal(overflow,0);
+  assert.ok(Math.abs(left-right)<=1,'Equal margins for a row that fits: '+left+' / '+right);
+}
+
 async function checkImportantScroll(page){
   const rail=page.locator('#important-events');
   const result=await rail.evaluate(async el=>{
@@ -107,9 +117,21 @@ async function checkImportantScroll(page){
     };
     const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
     const max=el.scrollWidth-el.clientWidth;
-    const steps=[wheel(0,-50),wheel(0,120),wheel(0,-60),wheel(2,20),wheel(30,2),wheel(0,20,{ctrlKey:true})];
+    await frame();
+    const steps=[wheel(0,-50),wheel(0,120)];
+    const trace=[];
+    for(let i=0;i<60 && el.scrollLeft<120;i++){
+      await frame();
+      trace.push(el.scrollLeft);
+    }
+    // Let the final fractional pixel settle before reversing.
     await frame();
     await frame();
+    steps.push(wheel(0,-60));
+    for(let i=0;i<60 && el.scrollLeft>60;i++)await frame();
+    await frame();
+    await frame();
+    steps.push(wheel(2,10),wheel(30,2),wheel(0,20,{ctrlKey:true}));
     const settled=el.scrollLeft;
     for(let i=0;i<20;i++)wheel(0,0.25);
     const fine=el.scrollLeft-settled;
@@ -127,11 +149,13 @@ async function checkImportantScroll(page){
     el.scrollLeft=max;
     const end=wheel(0,60);
     el.scrollLeft=0;
-    return {steps,settled,fine,reverse,samples,end,max,snap:getComputedStyle(el).scrollSnapType};
+    return {steps,trace,settled,fine,reverse,samples,end,max,snap:getComputedStyle(el).scrollSnapType};
   });
   assert.equal(result.snap,'none');
-  assert.deepEqual(result.steps,[[false,0],[true,120],[true,60],[true,80],[false,80],[false,80]]);
-  assert.equal(result.settled,80,'No extra motion after a wheel reversal');
+  assert.deepEqual(result.steps,[[false,0],[true,0],[true,120],[true,70],[false,70],[false,70]]);
+  assert.ok(new Set(result.trace.filter(x=>x>0 && x<120)).size>=3,'Wheel notches should be animated');
+  assert.ok(result.trace.every((x,i,positions)=>x>=(positions[i-1]??0) && x<=120),'No bounce or overshoot');
+  assert.equal(result.settled,70,'Small trackpad movements stay direct');
   assert.deepEqual([result.fine,result.reverse],[5,0],'Preserve fractional trackpad steps');
   assert.deepEqual(result.end,[false,result.max],'Return vertical scrolling to the page at the far end');
   for(const [index,[drift,opacity]] of result.samples.entries()){
@@ -212,6 +236,9 @@ async function checkCalendarMask(browser,site){
     await checkEdges(true,true);
     await page.setViewportSize({width:820,height:667});
     await checkEdges(false,false);
+    await checkCenteredRow(dates);
+    assert.ok(await dates.evaluate(el=>Math.abs(el.querySelector('[aria-pressed=true]').offsetLeft-
+      parseFloat(el.style.getPropertyValue('--selection-x')))<=1),'Selected day stays aligned after resize');
     for(const width of [320,479,480,714,719,720,1200,1440]){
       await page.setViewportSize({width,height:667});
       const gaps=await page.locator('.event-face h2:visible').evaluateAll(nodes=>nodes.map(heading=>
@@ -638,6 +665,7 @@ test('panel writes → preview, export and public website read the same data acr
       await schedulePage.goto(site);
       const links=schedulePage.locator('#important-events .story-link');
       await links.nth(1).waitFor();
+      await checkCenteredRow(schedulePage.locator('#important-events'));
       assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/103-204','/events/101-202']);
       // Swiping changes the corners but never shifts or resizes the artwork.
       const frames=await links.evaluateAll(async nodes=>{
