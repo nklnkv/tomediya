@@ -96,6 +96,50 @@ async function checkBooking(browser,site){
   }finally{await page.close();}
 }
 
+async function checkImportantScroll(page){
+  const rail=page.locator('#important-events');
+  const result=await rail.evaluate(async el=>{
+    const story=el.children[0],face=story.querySelector('.story-face');
+    const wheel=(deltaX,deltaY,options={})=>{
+      const event=new WheelEvent('wheel',{deltaX,deltaY,cancelable:true,bubbles:true,...options});
+      el.dispatchEvent(event);
+      return [event.defaultPrevented,el.scrollLeft];
+    };
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const max=el.scrollWidth-el.clientWidth;
+    const steps=[wheel(0,-50),wheel(0,120),wheel(0,-60),wheel(2,20),wheel(30,2),wheel(0,20,{ctrlKey:true})];
+    await frame();
+    await frame();
+    const settled=el.scrollLeft;
+    for(let i=0;i<20;i++)wheel(0,0.25);
+    const fine=el.scrollLeft-settled;
+    for(let i=0;i<20;i++)wheel(0,-0.25);
+    const reverse=el.scrollLeft-settled;
+    const start=story.getBoundingClientRect().left-el.getBoundingClientRect().left+settled;
+    const samples=[];
+    for (const hidden of [0.25,0.5,0.75,1]){
+      el.scrollLeft=start+story.offsetWidth*hidden;
+      await frame();
+      await frame();
+      const box=story.getBoundingClientRect(),paint=face.getBoundingClientRect();
+      samples.push([Math.abs((paint.left+paint.right-box.left-box.right)/2),Number(getComputedStyle(story).opacity)]);
+    }
+    el.scrollLeft=max;
+    const end=wheel(0,60);
+    el.scrollLeft=0;
+    return {steps,settled,fine,reverse,samples,end,max,snap:getComputedStyle(el).scrollSnapType};
+  });
+  assert.equal(result.snap,'none');
+  assert.deepEqual(result.steps,[[false,0],[true,120],[true,60],[true,80],[false,80],[false,80]]);
+  assert.equal(result.settled,80,'No extra motion after a wheel reversal');
+  assert.deepEqual([result.fine,result.reverse],[5,0],'Preserve fractional trackpad steps');
+  assert.deepEqual(result.end,[false,result.max],'Return vertical scrolling to the page at the far end');
+  for(const [index,[drift,opacity]] of result.samples.entries()){
+    assert.ok(drift<2,'A story must not slide back towards the middle of a wide rail');
+    assert.ok(Math.abs(opacity-[0.890625,0.65,0.409375,0.3][index])<0.001);
+  }
+}
+
 async function checkCalendarMask(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true,reducedMotion:'reduce'});
   try{
@@ -179,6 +223,8 @@ async function checkCalendarMask(browser,site){
       event.start=events[0].start;
       event.important=true;
     }
+    // Keep the rail scrollable even on the widest desktop layout.
+    for(let i=3;i<11;i++)Object.assign(events[i],{id:(101+i)+'-'+(i+1),important:true});
     events[0].title='Важное мероприятие в Томедии';
     const soloBundle=unzipSync(await readFile(join(project,'publisher/bundled/solo-recording.zip')));
     events[0].webLayouts={important:'/test-icon'};
@@ -209,6 +255,7 @@ async function checkCalendarMask(browser,site){
       gradient.currentTime=1000;
       return rail.scrollHeight-rail.clientHeight;
     }),0,'The animated rim must not add vertical scrolling to the important events');
+    await checkImportantScroll(page);
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.evaluate(()=>document.fonts.ready);
     for(const width of [375,714,1008,1200]){
@@ -596,7 +643,6 @@ test('panel writes → preview, export and public website read the same data acr
       const frames=await links.evaluateAll(async nodes=>{
         const rail=document.getElementById('important-events');
         rail.style.width='240px';
-        rail.style.scrollSnapType='none';
         const frames=nodes.map(node=>({poses:[],gradient:getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage}));
         for(const x of [0,40,80,0]){
           rail.scrollLeft=x;

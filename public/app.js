@@ -39,6 +39,24 @@ for (const type of ['touchmove','wheel','keydown']) {
 }
 const edgeOpacity = visibility => String(0.3 + 0.7 * visibility);
 const posterEdgeMotion = matchMedia('(prefers-reduced-motion:no-preference)');
+const maxAngle = Math.PI / 10;
+function clearCardEdge(item) {
+  if (!item.classList.contains('at-scroll-edge')) return;
+  item.classList.remove('at-scroll-edge');
+  for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
+}
+function setCardEdge(item, {visible, halfSize, direction, radius = 0, fadeLimit = 1, eye}) {
+  const eased = visible * visible * (3 - 2 * visible);
+  item.classList.add('at-scroll-edge');
+  item.style.opacity = edgeOpacity(Math.min(eased, fadeLimit));
+  if (!posterEdgeMotion.matches) return;
+  const tilt = Math.sign(direction) * maxAngle * (1 - eased);
+  // Keep the nearer edge behind the front plane as the card turns.
+  const depth = Math.max(radius * (1 - Math.cos(tilt)), halfSize * Math.abs(Math.sin(tilt)));
+  item.style.setProperty('--wheel-tilt', tilt + 'rad');
+  item.style.setProperty('--wheel-depth', -depth + 'px');
+  if (eye) item.style.setProperty('--wheel-eye', eye);
+}
 posterEdgeMotion.addEventListener('change',queueVisibilityUpdate);
 function queueVisibilityUpdate() {
   if (visibilityFrame) return;
@@ -50,7 +68,6 @@ function queueVisibilityUpdate() {
     const gridBounds = list.getBoundingClientRect();
     const centerX = gridBounds.left + gridBounds.width / 2;
     const halfWindow = Math.max(1, (bottom - top) / 2);
-    const maxAngle = Math.PI / 10;
     const wheelRadius = halfWindow / maxAngle;
     let nearestRow, nearestDistance = Infinity;
     // Measure before writing styles; cards in the same grid row share a top.
@@ -74,25 +91,15 @@ function queueVisibilityUpdate() {
       const nextToEnter = bounds.top === above || bounds.top === below;
       const overlap = Math.max(0, bounds.bottom - bottom);
       if ((!posterEdgeMotion.matches && !overlap) || (visible === 0 && !nextToEnter) || visible === 1) {
-        if (item.classList.contains('at-scroll-edge')) {
-          item.classList.remove('at-scroll-edge');
-          for (const prop of ['opacity','--wheel-tilt','--wheel-depth','--wheel-eye']) item.style.removeProperty(prop);
-        }
+        clearCardEdge(item);
         continue;
       }
-      const eased = visible * visible * (3 - 2 * visible);
-      // Fade as soon as the card enters the calendar. Keep the tilt on its own curve.
-      const fade = overlap ? Math.min(eased, Math.max(0, 1 - overlap / calendarHeight)) : eased;
-      item.classList.add('at-scroll-edge');
-      item.style.opacity = edgeOpacity(fade);
-      if (!posterEdgeMotion.matches) continue;
-      const tilt = Math.sign(midpoint - bounds.top - halfHeight) * maxAngle * (1 - eased);
-      // Recede along the drum and keep even the nearer edge behind its front plane.
-      const depth = Math.max(wheelRadius * (1 - Math.cos(tilt)), halfHeight * Math.abs(Math.sin(tilt)));
-      item.style.setProperty('--wheel-tilt', tilt + 'rad');
-      item.style.setProperty('--wheel-depth', -depth + 'px');
-      // All columns use the same vanishing point in viewport coordinates.
-      item.style.setProperty('--wheel-eye', (centerX - bounds.left) + 'px ' + (midpoint - bounds.top) + 'px');
+      setCardEdge(item, {
+        visible, halfSize:halfHeight, direction:midpoint - bounds.top - halfHeight, radius:wheelRadius,
+        // The calendar starts covering cards before they reach the screen edge.
+        fadeLimit:overlap ? Math.max(0, 1 - overlap / calendarHeight) : 1,
+        eye:(centerX - bounds.left) + 'px ' + (midpoint - bounds.top) + 'px'
+      });
     }
     if (manualScroll && pageScroller().scrollTop !== measuredScrollY && centeredRow && nearestRow &&
         nearestRow !== centeredRow && performance.now() - lastRowTick >= 80) {
@@ -258,75 +265,62 @@ function renderImportantEvents(upcoming) {
   updateStoryMotion();
   return featuredDay;
 }
-const reducedStoryMotion = matchMedia('(prefers-reduced-motion: reduce)');
 function updateStoryMotion() {
   const rail = storyRail.getBoundingClientRect();
-  const maxAngle = Math.PI / 10;
-  const scrollTime = reducedStoryMotion.matches ? 0 : Math.abs(storyRail.scrollLeft) * 20;
-  for (const item of storyRail.children) {
-    const bounds = item.getBoundingClientRect();
-    const overlap = Math.min(bounds.right,rail.right) - Math.max(bounds.left,rail.left);
-    if (overlap>0) setStoryTime(item.querySelector('.story-icon'),scrollTime);
-    if (!bounds.width || overlap >= bounds.width || reducedStoryMotion.matches) {
-      item.classList.remove('at-scroll-edge');
-      item.style.removeProperty('opacity');
+  const motion = posterEdgeMotion.matches;
+  const scrollTime = motion ? Math.max(0, storyRail.scrollLeft) * 20 : 0;
+  // Read every position before changing any of the three clip paths per story.
+  const cards = Array.from(storyRail.children, item => ({item, bounds:item.getBoundingClientRect()}));
+  for (const {item, bounds} of cards) {
+    const overlap = Math.min(bounds.right, rail.right) - Math.max(bounds.left, rail.left);
+    if (overlap > 0) setStoryTime(item.querySelector('.story-icon'), scrollTime);
+    if (!motion || !bounds.width || overlap >= bounds.width || overlap <= -bounds.width) {
+      clearCardEdge(item);
       continue;
     }
-    const visible = Math.max(0,overlap / bounds.width);
-    const eased = visible * visible * (3 - 2 * visible);
-    const center = rail.left + rail.width / 2 - bounds.left;
-    const tilt = Math.sign(bounds.width / 2 - center) * maxAngle * (1 - eased);
-    const depth = Math.max(rail.width / (2 * maxAngle) * (1 - Math.cos(tilt)), bounds.width / 2 * Math.abs(Math.sin(tilt)));
-    item.classList.add('at-scroll-edge');
-    item.style.opacity = edgeOpacity(eased);
-    item.style.setProperty('--wheel-tilt', tilt + 'rad');
-    item.style.setProperty('--wheel-depth', -depth + 'px');
-    item.style.setProperty('--wheel-eye', center + 'px 50%');
+    // Turn around the story's own centre. A rail-wide perspective pulls the
+    // departing card back into view by tens of pixels on desktop.
+    setCardEdge(item, {
+      visible:Math.max(0, overlap / bounds.width), halfSize:bounds.width / 2,
+      direction:bounds.left < rail.left ? -1 : 1
+    });
   }
 }
-let wheelFrame = 0, wheelTarget = 0, wheelPosition = 0, lastWheelFrame = 0;
-function stopWheelMotion() {
-  cancelAnimationFrame(wheelFrame);
-  wheelFrame = 0;
+let storyFrame = 0;
+function queueStoryMotion() {
+  if (storyFrame) return;
+  storyFrame = requestAnimationFrame(() => {
+    storyFrame = 0;
+    updateStoryMotion();
+  });
 }
-function advanceWheelMotion(now) {
-  const remaining = wheelTarget - wheelPosition;
-  const elapsed = Math.max(0, now - lastWheelFrame);
-  lastWheelFrame = now;
-  wheelPosition += remaining * (1 - Math.exp(-elapsed / 60));
-  if (Math.abs(wheelTarget - wheelPosition) < 0.5 || reducedStoryMotion.matches) {
-    storyRail.scrollLeft = wheelTarget;
-    wheelFrame = 0;
+let lastWheelLeft, wheelRemainder = 0;
+storyRail.addEventListener('wheel', event => {
+  // Native horizontal gestures already carry the device's momentum.
+  const {deltaMode, deltaX, deltaY} = event;
+  if (!event.cancelable || event.ctrlKey || event.shiftKey || Math.abs(deltaX) >= Math.abs(deltaY)) {
+    wheelRemainder = 0;
     return;
   }
-  storyRail.scrollLeft = wheelPosition;
-  wheelFrame = requestAnimationFrame(advanceWheelMotion);
-}
-storyRail.addEventListener('pointerdown',stopWheelMotion);
-storyRail.addEventListener('keydown',stopWheelMotion);
-storyRail.addEventListener('wheel', event => {
-  if (!event.cancelable || event.ctrlKey || event.shiftKey || event.deltaX || !event.deltaY) return stopWheelMotion();
-  const maxLeft = storyRail.scrollWidth - storyRail.clientWidth;
-  if (event.deltaY > 0 ? storyRail.scrollLeft >= maxLeft - 0.5 : storyRail.scrollLeft <= 0.5) return stopWheelMotion();
-  const unit = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? storyRail.clientWidth
-    : event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
-  event.preventDefault();
   const left = storyRail.scrollLeft;
-  if (!wheelFrame || (wheelTarget - left) * event.deltaY < 0) {
-    wheelPosition = wheelTarget = left;
+  const maxLeft = storyRail.scrollWidth - storyRail.clientWidth;
+  if (deltaY > 0 ? left >= maxLeft - 0.5 : left <= 0.5) {
+    wheelRemainder = 0;
+    return;
   }
-  wheelTarget = Math.max(0, Math.min(maxLeft, wheelTarget + event.deltaY * unit));
-  if (reducedStoryMotion.matches) {
-    stopWheelMotion();
-    storyRail.scrollLeft = wheelTarget;
-  } else if (!wheelFrame) {
-    lastWheelFrame = performance.now();
-    wheelFrame = requestAnimationFrame(advanceWheelMotion);
-  }
+  const unit = deltaMode === WheelEvent.DOM_DELTA_PAGE ? storyRail.clientWidth
+    : deltaMode === WheelEvent.DOM_DELTA_LINE ? 16 : 1;
+  event.preventDefault();
+  // Some engines round scrollLeft to whole pixels even for fine trackpad input.
+  const delta = deltaY * unit + (left === lastWheelLeft ? wheelRemainder : 0);
+  const next = Math.max(0, Math.min(maxLeft, left + delta));
+  storyRail.scrollLeft = Math.round(next * devicePixelRatio) / devicePixelRatio;
+  lastWheelLeft = storyRail.scrollLeft;
+  wheelRemainder = next - lastWheelLeft;
 }, {passive:false});
-storyRail.addEventListener('scroll',updateStoryMotion,{passive:true});
-new ResizeObserver(updateStoryMotion).observe(storyRail);
-reducedStoryMotion.addEventListener('change',updateStoryMotion);
+storyRail.addEventListener('scroll',queueStoryMotion,{passive:true});
+new ResizeObserver(queueStoryMotion).observe(storyRail);
+posterEdgeMotion.addEventListener('change',queueStoryMotion);
 function render() {
   groups = new Map();
   for (const event of events) {
