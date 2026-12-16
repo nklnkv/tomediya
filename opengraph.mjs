@@ -11,16 +11,48 @@ const brandVersion=hash(brand);
 const escape=text=>String(text).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 const dateFormat=new Intl.DateTimeFormat('ru-RU',{timeZone:'Asia/Tomsk',day:'numeric',month:'long'});
 
-export function socialHead(html,origin,event,preview){
+// Temporary, opt-in CDN checks. Only the matching test URLs share two status
+// codes in memory. No IP, request headers, cookies or timestamps are stored.
+export function createPreviewProbe(){
+  const paths=new Map();
+  for(const [suffix,id] of [
+    ['/tg-0179d5933be7c3de','index'],
+    ['/tg-6b4f12763296d07b','273306-1022087'],
+    ['/tg-18727ed8900590ef','273306-1022087'] // synthetic control
+  ]){
+    const state={page:'none',image:'none'};
+    const page=id==='index'?'':'/events/'+id;
+    const image='/opengraph/'+id;
+    paths.set(page+suffix,{path:page||'/',suffix,kind:'page',state});
+    paths.set(image+suffix+'.jpg',{path:image+'.jpg',suffix,kind:'image',state});
+  }
+  const until=Date.parse('2026-12-18T12:00:00Z');
+  return (path,req,res,now=Date.now())=>{
+    const hit=paths.get(path);
+    if(!hit||now>=until)return;
+    const {state,kind}=hit;
+    res.setHeader('X-OG-Probe','page='+state.page+', image='+state.image);
+    if(/\bTelegramBot\b/i.test(req.headers['user-agent']||'')){
+      res.once('close',()=>{
+        // Never replace a completed GET with a later HEAD.
+        if(req.method==='HEAD'&&state[kind].startsWith('GET'))return;
+        state[kind]=req.method+'-'+(res.writableFinished?res.statusCode:'closed');
+      });
+    }
+    return hit;
+  };
+}
+
+export function socialHead(html,origin,event,preview,suffix=''){
   const title=event?event.title+' — Томедия':'Томедия — афиша стендапа';
   const date=event&&dateFormat.format(new Date(event.start));
   const when=event?[date,preview?.values.time||new Date(event.start).toLocaleTimeString('ru-RU',{timeZone:'Asia/Tomsk',hour:'2-digit',minute:'2-digit'})].join(' · '):'';
   const description=event?[when,event.venue||'Стендап-клуб «Томедия»',event.description||event.caption].filter(Boolean).join(' — ').replace(/\s+/g,' ').slice(0,220):
     'Расписание стендап-клуба «Томедия» в Томске и билеты на ближайшие концерты.';
-  const image=origin+'/opengraph/'+(preview?event.id:'index')+'.jpg?v='+(preview?.version||brandVersion);
+  const image=origin+'/opengraph/'+(preview?event.id:'index')+suffix+'.jpg?v='+(preview?.version||brandVersion);
   const tags={
     'og:type':'website','og:site_name':'Томедия','og:locale':'ru_RU',
-    'og:url':origin+(event?'/events/'+event.id:'/'),'og:title':title,'og:description':description,
+    'og:url':origin+(event?'/events/'+event.id+suffix:suffix||'/'),'og:title':title,'og:description':description,
     'og:image':image,'og:image:width':1200,'og:image:height':630,'og:image:type':'image/jpeg','og:image:alt':title,
     'twitter:card':'summary_large_image','twitter:image':image,'twitter:title':title,'twitter:description':description
   };

@@ -1,4 +1,4 @@
-import {socialHead,createPreviewCache} from './opengraph.mjs';
+import {socialHead,createPreviewCache,createPreviewProbe} from './opengraph.mjs';
 import {eventPhotos} from './public/event-photos.js';
 import {webDocument,webPolicy} from './web-template.mjs';
 import http from 'node:http';
@@ -20,6 +20,7 @@ let cache = null, pending = null, refreshFailed = false;
 let eventsRevision;
 let webFiles=new Map(),previews=new Map();
 const previewCache=createPreviewCache();
+const previewProbe=createPreviewProbe();
 let cardLibrary, photoFiles = new Map();
 let sourceEvents, libraryVersion, localRefresh;
 async function readLibraryVersion() {
@@ -236,7 +237,12 @@ http.createServer(async (req,res) => {
   // HEAD обрабатывается как GET; Node сам не отправляет тело в ответ на HEAD.
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
   const url = new URL(req.url,'http://localhost');
-  const path = url.pathname;
+  // The staging gateway forwards its internal upstream name in live-data mode.
+  const staging=previewSchedule||stagingQticketsRead||['stage.tomediya.ru','website:3000'].includes(req.headers.host);
+  const cdnPreview=staging && req.headers['x-tomediya-cdn']==='yandex-stage';
+  const probe=cdnPreview?previewProbe(url.pathname,req,res):undefined;
+  const path=probe?.path??url.pathname;
+  if(probe)res.setHeader('Cache-Control','private, no-store');
   const image=/^\/opengraph\/(index|\d+-\d+)\.jpg$/.exec(path);
   if(image){
     try{
@@ -245,8 +251,11 @@ http.createServer(async (req,res) => {
         const current=await getEvents();
         if(!current.events.some(e=>e.id===id)){res.writeHead(404);return res.end();}
       }
-      const bytes=await previewCache.get(previews.get(id));
-      res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length,'Cache-Control':'public, max-age=3600'});
+      const preview=previews.get(id);
+      if(probe&&id!=='index'&&!preview){res.writeHead(503);return res.end();}
+      const bytes=await previewCache.get(preview);
+      if(!probe)res.setHeader('Cache-Control','public, max-age=3600');
+      res.writeHead(200,{'Content-Type':'image/jpeg','Content-Length':bytes.length});
       return res.end(bytes);
     }catch{
       res.writeHead(503,{'Cache-Control':'no-store','Retry-After':'10'});
@@ -317,17 +326,17 @@ http.createServer(async (req,res) => {
   if (!file) { res.writeHead(404); return res.end('Не найдено'); }
   try { let data = await readFile(new URL(`./public/${file[0]}`,import.meta.url)); res.setHeader('Content-Type',file[1]);
     if(file[0]==='event.html'||path==='/'){
-      // The staging gateway forwards its internal upstream name in live-data mode.
-      const staging=previewSchedule||stagingQticketsRead||['stage.tomediya.ru','website:3000'].includes(req.headers.host);
       // Only the staging CDN asks for its own URLs. A direct staging request
       // must keep the original origin because go.tomediya.ru verifies it.
-      const cdnPreview=staging && req.headers['x-tomediya-cdn']==='yandex-stage';
       if(staging)res.setHeader('Vary','X-Tomediya-CDN');
       const origin=cdnPreview?'https://cdn-stage.tomediya.ru':
         staging?'https://stage.tomediya.ru':'https://tomediya.ru';
       const event=path==='/'?null:await getEvents().then(data=>data.events.find(e=>e.id===path.split('/')[2])).catch(()=>null);
-      if(path==='/'||event)data=Buffer.from(socialHead(data.toString(),origin,event,previews.get(event?.id)));
+      const preview=previews.get(event?.id);
+      if(probe&&path!=='/'&&(!event||!preview)){res.writeHead(503);return res.end();}
+      if(path==='/'||event)data=Buffer.from(socialHead(data.toString(),origin,event,preview,probe?.suffix));
     }
+    if(probe)return res.end(data);
     const tag='"'+digest(data)+'"';
     res.setHeader('Cache-Control','private, no-cache');
     res.setHeader('ETag',tag);

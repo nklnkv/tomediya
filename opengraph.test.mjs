@@ -72,3 +72,29 @@ test('A requested preview jumps ahead of the remaining background work',async()=
   await Promise.all([warm,direct]);
   assert.deepEqual(rendered,['first','requested','last']);
 });
+
+test('CDN preview checks are isolated, expire and never mark normal readers as Telegram',async()=>{
+  const {createPreviewProbe}=await import('./opengraph.mjs');
+  const {EventEmitter}=await import('node:events');
+  const probe=createPreviewProbe();
+  const time=Date.parse('2026-12-17T00:00:00Z');
+  const home='/tg-0179d5933be7c3de';
+  const ask=(path,ua='',method='GET',statusCode=200,writableFinished=true,when=time)=>{
+    const res=Object.assign(new EventEmitter(),{statusCode,writableFinished,setHeader(key,value){this[key]=value;}});
+    probe(path,{headers:{'user-agent':ua},method},res,when);
+    res.emit('close');
+    return res['X-OG-Probe'];
+  };
+  assert.equal(ask('/','TelegramBot'),undefined);
+  assert.equal(ask(home,'Browser'),'page=none, image=none');
+  assert.equal(ask(home,'TelegramBot','HEAD'),'page=none, image=none');
+  assert.equal(ask(home,'TelegramBot'),'page=HEAD-200, image=none');
+  ask(home,'TelegramBot','HEAD');
+  assert.equal(ask(home),'page=GET-200, image=none');
+  const image='/opengraph/index'+home+'.jpg';
+  ask(image,'TelegramBot','GET',200,false);
+  assert.equal(ask(home),'page=GET-200, image=GET-closed');
+  ask(image,'TelegramBot','GET',503);
+  assert.equal(ask(home),'page=GET-200, image=GET-503');
+  assert.equal(ask(home,'TelegramBot','GET',200,true,Date.parse('2026-12-18T12:00:00Z')),undefined);
+});
