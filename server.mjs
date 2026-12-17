@@ -210,6 +210,7 @@ function loadSeatmap(eventId, showId) {
   });
 }
 const files = { '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
+files['/attribution.js'] = ['attribution.js','text/javascript; charset=utf-8'];
 Object.assign(files,{'/booking.js':['booking.js','text/javascript; charset=utf-8'],'/event.js':['event.js','text/javascript; charset=utf-8'],'/event.css':['event.css','text/css; charset=utf-8'],'/event-best.png':['event-best.png','image/png'],'/event-back.svg':['event-back.svg','image/svg+xml']});
 files['/booking-wave.webp'] = ['booking-wave.webp','image/webp'];
 files['/booking-close.svg'] = ['booking-close.svg','image/svg+xml'];
@@ -249,7 +250,7 @@ function pageError(res, status) {
 http.createServer(async (req,res) => {
   res.setHeader('X-Content-Type-Options','nosniff');
   res.setHeader('Referrer-Policy','strict-origin-when-cross-origin');
-  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://cdn.qtickets.tech https://qtickets.ru https://qtickets.tech; connect-src 'self' https://qtickets.ru https://*.qtickets.ru https://qtickets.tech https://*.qtickets.tech; frame-src 'self' https://qtickets.ru https://*.qtickets.ru https://qtickets.events https://*.qtickets.events https://qtickets.tech https://*.qtickets.tech; base-uri 'none'; frame-ancestors 'none'");
+  res.setHeader('Content-Security-Policy', "default-src 'self'; img-src 'self' data: https:; style-src 'self' 'unsafe-inline'; script-src 'self' https://mc.yandex.ru https://cdn.qtickets.tech https://qtickets.ru https://qtickets.tech; connect-src 'self' https://mc.yandex.ru https://mc.yandex.com https://qtickets.ru https://*.qtickets.ru https://qtickets.tech https://*.qtickets.tech; frame-src 'self' https://qtickets.ru https://*.qtickets.ru https://qtickets.events https://*.qtickets.events https://qtickets.tech https://*.qtickets.tech; base-uri 'none'; frame-ancestors 'none'");
   // HEAD обрабатывается как GET; Node сам не отправляет тело в ответ на HEAD.
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405, { Allow: 'GET, HEAD' }); return res.end(); }
   const url = new URL(req.url,'http://localhost');

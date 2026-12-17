@@ -123,7 +123,7 @@ const illustrationFiles = {
   night:'stars.svg', cats:'cats.svg', finger:'finger.svg', mic:'stool.svg',
 };
 
-export function eventCard({template, title, caption, time, photo, ticketUrl, showId, detailUrl, webLayout, artworkHtml, siteFlow, flowRoot, fieldColors, preview = false}) {
+export function eventCard({template, title, caption, time, photo, ticketUrl, bindTicketLink, showId, detailUrl, webLayout, artworkHtml, siteFlow, flowRoot, fieldColors, preview = false}) {
   const variant = layouts[template.trim().toLocaleLowerCase('ru')] || 'basic';
   const card = element('article', 'event-card');
   card.dataset.layout = variant;
@@ -194,6 +194,7 @@ export function eventCard({template, title, caption, time, photo, ticketUrl, sho
   if (preview) buy.classList.add('event-buy-preview');
   if (ticketUrl) {
     buy.href = ticketUrl;
+    bindTicketLink?.(buy,ticketUrl);
     buy.setAttribute('aria-haspopup','dialog');
     if (showId) buy.dataset.showId = String(showId);
     buy.setAttribute('aria-label','Билеты — '+title);

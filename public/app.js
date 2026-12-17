@@ -216,6 +216,7 @@ function card(event) {
     : [timeFmt.format(start)];
   const article = eventCard({
     template:event.template||'', title:event.title, time:times.join(' · '),
+    bindTicketLink:booking.bindTicketLink,
     caption:event.caption||[event.venue,price].filter(Boolean).join(' · '),
     siteFlow:event.siteFlow, webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });

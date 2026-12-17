@@ -1,3 +1,14 @@
+import {startAttribution,ticketLink} from '/attribution.js';
+const attribution = startAttribution(window);
+
+// Modified clicks, keyboard navigation and the context menu bypass the dialog.
+export function bindTicketLink(link,href,source=href) {
+  const update = () => { link.href = ticketLink(href,attribution(source)); };
+  update();
+  attribution.ready?.then(update);
+  for (const type of ['pointerdown','contextmenu','click','auxclick']) link.addEventListener(type,update);
+}
+
 // Both public pages load this module, including when tickets open in a dialog.
 const tapControls = 'button, a.ticket-button[href], a.detail-back[href], .booking-fallback a[href]';
 if (typeof navigator.vibrate === 'function') {
@@ -71,7 +82,8 @@ function createBooking(showId,event,prepareOnly) {
   const body = dialog.querySelector('.booking-body');
   const fallback = dialog.querySelector('.booking-fallback');
   const note = fallback.querySelector('p');
-  for (const link of fallback.querySelectorAll('a')) link.href = 'https://qtickets.ru/show/' + showId;
+  for (const link of fallback.querySelectorAll('a'))
+    bindTicketLink(link,'https://qtickets.ru/show/'+showId,event?.url);
   dialog.querySelector('button').onclick = () => dialog.close();
   dialog.onclick = event => { if (event.target === dialog) dialog.close(); };
   if (prepareOnly) {
@@ -118,10 +130,15 @@ function createBooking(showId,event,prepareOnly) {
   }
   const observer = new ResizeObserver(resize);
   observer.observe(body);
-  loadWidget().then(() => {
+  // The dialog and direct links already work. Wait briefly for a late ClientID
+  // alongside loading the SDK, without ever reloading a customer's active cart.
+  const marker = attribution.pending?.()
+    ? Promise.race([attribution.ready,new Promise(resolve=>setTimeout(resolve,250))])
+    : undefined;
+  Promise.all([loadWidget(),marker]).then(() => {
     if (!dialog.isConnected) return;
     instance = new window.qTickets({element:container.id,request:{
-      show_id:Number(showId),height:body.clientHeight || window.innerHeight,
+      ...attribution(event?.url),show_id:Number(showId),height:body.clientHeight || window.innerHeight,
       background:'#F0EEE3',base_color:'#181819',hide_header:1,hide_poster:1
     },handlers:{complete:()=>{
       clearTimeout(timer);
@@ -147,6 +164,11 @@ let preparedAt;
 export function prepareBooking(showId,event) {
   if (!showId || !event || document.hidden || navigator.connection?.saveData) return;
   if (active && (preparedAt === undefined || active.showId === showId)) return;
+  if (attribution.pending?.()) {
+    // Do not cache an untagged iframe while getClientID is in flight.
+    loadWidget().catch(()=>{});
+    return;
+  }
   clearTimeout(expiryTimer);
   active?.dispose();
   active = createBooking(showId,event,true);
