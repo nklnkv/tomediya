@@ -177,11 +177,19 @@ async function checkBooking(browser,site){
     const events=[11,15].map((hour,index)=>({
       id:'101-'+(202+index),title:'Лучший стендап',start:new Date(Date.UTC(2099,11,4,hour)).toISOString()
     }));
+    await page.route('https://tomediya.ru/**',async route=>{
+      const url = new URL(route.request().url());
+      const response = await page.request.get(site+url.pathname+url.search);
+      await route.fulfill({response});
+    });
+    await page.route('https://mc.yandex.ru/**',route=>route.fulfill({
+      contentType:'text/javascript',body:'window.ym.a[1][2]("1234567890123456789")'
+    }));
     await page.route('**/api/events',route=>route.fulfill({json:{events}}));
     await page.route('https://cdn.qtickets.tech/openapi.js',route=>route.fulfill({
       contentType:'text/javascript',body:'window.qTickets=class{constructor(options){window.checkout=options}}'
     }));
-    await page.goto(site+'/events/101-202');
+    await page.goto('https://tomediya.ru/events/101-202?yclid=12345678901234567890');
     const buttons=page.locator('.session-tickets .buy-tickets');
     await buttons.nth(1).waitFor();
     assert.deepEqual(await buttons.allTextContents(),['Купить билет на 18:00','Купить билет на 22:00']);
@@ -199,6 +207,9 @@ async function checkBooking(browser,site){
     });
     assert.deepEqual(geometry,[16,16,343,48,true,48,48,187.5,8,true]);
     await page.waitForFunction(()=>window.checkout?.request.show_id===203);
+    assert.equal(await page.evaluate(()=>window.checkout.request.custom),'tm1_y_12345678901234567890');
+    const fallback = new URL(await dialog.locator('.booking-fallback a').first().getAttribute('href'));
+    assert.equal(fallback.searchParams.get('utm_content'),'tm1_y_12345678901234567890');
     for(const width of [320,719,720,1440,375]){
       await page.setViewportSize({width,height:667});
       const type=await dialog.evaluate(el=>['#booking-title','.booking-date'].map(selector=>{
@@ -214,6 +225,26 @@ async function checkBooking(browser,site){
     await page.evaluate(()=>window.checkout.handlers.complete());
     await dialog.locator('button').tap();
     await dialog.waitFor({state:'hidden'});
+    // A new campaign replaces the old yclid. A speculative preload must not
+    // freeze the checkout without a ClientID before the counter has responded.
+    await page.route('https://mc.yandex.ru/**',route=>route.fulfill({
+      contentType:'text/javascript',body:'window.deliverClient=window.ym.a[1][2]'
+    }));
+    await page.goto('https://tomediya.ru/events/101-202?utm_source=club&utm_content=poster');
+    await page.waitForFunction(()=>window.qTickets && window.deliverClient);
+    assert.equal(await page.evaluate(()=>Boolean(window.checkout)),false);
+    await page.evaluate(()=>{
+      document.querySelector('.buy-tickets').click();
+      window.deliverClient('1234567890123456789');
+    });
+    await page.waitForFunction(()=>window.checkout?.request.show_id===202);
+    const request=await page.evaluate(()=>window.checkout.request);
+    assert.equal(request.custom,'tm1_c_1234567890123456789');
+    assert.equal(request.utm_source,'club');
+    assert.equal(request.utm_content,'poster');
+    const alternate=new URL(await dialog.locator('.booking-fallback a').last().getAttribute('href'));
+    assert.equal(alternate.searchParams.get('custom'),request.custom);
+    assert.equal(alternate.searchParams.get('utm_content'),'poster');
   }finally{await page.close();}
 }
 
