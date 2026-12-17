@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openPosterQueue} from './poster-queue.mjs';
 import {finishPosterJob} from './render-posters.mjs';
+import {ProviderError} from './image-providers.mjs';
 
 async function fixture(t){
   const output=await mkdtemp(join(tmpdir(),'tomediya-recovery-'));
@@ -45,5 +46,34 @@ test('после отправки без сохранённого фото тр�
   const queue=await openPosterQueue(options);
   await queue.recover();await queue.recover();
   assert.equal(queue.statuses()[0].phase,'uncertain');
+  assert.match(queue.statuses()[0].error,/перезапустилась.*provod\.ai/);
   await assert.rejects(queue.start({...job,title:job.name}),/Подтвердите/);
+});
+
+test('после перезапуска видны сервис и ошибка, смена сервиса тоже требует подтверждения повтора',async t=>{
+  const {job,options}=await fixture(t);
+  await rm(join(options.directory,'fixture.json'));
+  options.prepare=async (input,id)=>({...job,id,photoProvider:input.photoProvider,photoOnly:true,streamExport:true});
+  const submissions=[];
+  options.photo=async (_names,task,_refresh,hooks)=>{
+    await hooks.submitting();
+    submissions.push(task.photoProvider);
+    throw new ProviderError('HTTP 504. ID запроса — req-123.');
+  };
+  const queue=await openPosterQueue(options);
+  const input={title:job.name,date:job.date,time:job.time,photoOnly:true,photoProvider:'aitunnel'};
+  await assert.rejects(queue.start(input),/HTTP 504.*req-123.*списания.*AITUNNEL/);
+  const restored=await openPosterQueue(options);
+  await restored.recover();
+  const [failed]=restored.statuses();
+  assert.equal(failed.phase,'uncertain');
+  assert.equal(failed.photoProvider,'aitunnel');
+  assert.match(failed.error,/HTTP 504.*req-123.*AITUNNEL/);
+  await assert.rejects(restored.start(input),/Подтвердите/);
+  const retry={...input,photoProvider:'provod'};
+  await assert.rejects(restored.start({...retry,confirmUncertain:['wrong-id']}),/Подтвердите/);
+  assert.deepEqual(submissions,['aitunnel']);
+  await assert.rejects(restored.start({...retry,confirmUncertain:[failed.id]}),/HTTP 504.*provod\.ai/);
+  assert.deepEqual(submissions,['aitunnel','provod']);
+  assert.deepEqual(restored.statuses().map(j=>j.photoProvider),['provod']);
 });

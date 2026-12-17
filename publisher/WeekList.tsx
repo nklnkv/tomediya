@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useMemo,useState} from 'react';
 import {Accordion,Button,Flex,Icon,Text} from '@gravity-ui/uikit';
 import {StarFill} from '@gravity-ui/icons';
 
@@ -37,7 +37,7 @@ function weeks<T extends Entry>(events:T[]){
   }));
 }
 export function WeekList<T extends Entry>({events,selected,preferredWeek,disabled,onSelect}:{events:T[];selected?:string;preferredWeek?:string;disabled:boolean;onSelect:(item:T,week:string)=>void}){
-  const groups=weeks(events);
+  const groups=useMemo(()=>weeks(events),[events]);
   const matches=groups.filter(w=>w.items.some(item=>item.key===selected));
   const initial=matches.find(w=>w.id===preferredWeek)??matches[0]??groups[0];
   const [manual,setOpen]=useState<{event?:string;week?:string;open:string|null}>();

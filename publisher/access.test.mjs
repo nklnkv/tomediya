@@ -36,6 +36,15 @@ test('Приглашения, обязательный TOTP, права, отз�
       headers:{Origin:from,Cookie:'__Host-publisher='+key},redirect:'manual'});
   }
   assert.equal((await request('/api/preview','')).status,401);
+  for(const path of ['/api/provod-check','/api/aitunnel-check']){
+    assert.equal((await request(path,'',{})).status,401);
+    assert.equal((await request(path,adminSession,{},'https://other.test')).status,403);
+    assert.equal((await request(path,adminSession,{})).status,200);
+  }
+  for(const path of ['/api/comedian-profiles','/portraits/123/abc/320.webp']){
+    assert.equal((await request(path,'')).status,401);
+    assert.equal((await request(path,adminSession)).status,200);
+  }
   assert.equal((await request('/api/web-template','')).status,401);
   assert.equal((await request('/api/web-template',adminSession)).status,200);
   assert.equal((await request('/figma-template-plugin.zip',adminSession)).status,200);

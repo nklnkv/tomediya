@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Configure only the live staging publisher, using its current image and Compose override.
+set +x
+set -euo pipefail
+umask 077
+[[ $EUID == 0 ]] || { echo 'Запустите от root на VPS.' >&2; exit 1; }
+cd /etc/tomediya-staging
+source ./release.conf
+file=publisher-integrations.env
+[[ -f $file && ! -L $file ]]
+container=tomediya-staging-publisher-1
+compose=(docker compose -p tomediya-staging -f compose.yaml -f "${STAGING_COMPOSE_OVERRIDE:?}")
+
+IFS= read -rs -p 'AITUNNEL key (Enter — использовать сохранённый): ' key </dev/tty
+echo
+exec 9>"${SOURCE_REPO:?}/staging-release.lock"
+flock -x 9
+if [[ -z $key ]]; then
+  key=$(sed -n 's/^AITUNNEL_API_KEY=//p' "$file" | tail -n 1)
+fi
+[[ $key =~ ^sk-aitunnel-[A-Za-z0-9._+/=-]+$ && $key != sk-aitunnel-mgmt-* ]] || {
+  echo 'Нужен обычный ключ AITUNNEL.' >&2; exit 1;
+}
+image=$(docker inspect -f '{{.Config.Image}}' "$container")
+[[ $image =~ ^tomediya-staging-publisher:[a-f0-9]{40}$ ]]
+export STAGING_HOST STAGING_SHA="${image##*:}"
+[[ $("${compose[@]}" config --images publisher) == "$image" ]]
+
+# Check the proposed key via stdin before touching disk. No model invocation.
+state=$(printf %s "$key" | docker exec -i "$container" node --input-type=module -e '
+  import {readFileSync} from "node:fs";
+  import {checkAitunnelKey, ProviderError} from "./publisher/image-providers.mjs";
+  const old = process.env.AITUNNEL_API_KEY;
+  process.env.AITUNNEL_API_KEY = readFileSync(0,"utf8");
+  try { await checkAitunnelKey(); }
+  catch(e) { console.error(e instanceof ProviderError ? e.message : "Ошибка проверки AITUNNEL."); process.exit(1); }
+  console.log(old === process.env.AITUNNEL_API_KEY ? "loaded" : "reload");
+')
+[[ $state == loaded || $state == reload ]]
+reload(){
+  "${compose[@]}" up -d --no-deps --no-build --force-recreate --wait --wait-timeout 120 publisher
+}
+work=$(mktemp -d ./.aitunnel.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+cp "$file" "$work/previous"
+awk '!/^[[:space:]]*AITUNNEL_API_KEY=/' "$file" > "$work/new"
+printf 'AITUNNEL_API_KEY=%s\n' "$key" >> "$work/new"
+mv "$work/new" "$file"
+if [[ $state == reload ]]; then
+  if ! reload || ! printf %s "$key" | docker exec -i "$container" node -e '
+    if (require("node:fs").readFileSync(0,"utf8") !== process.env.AITUNNEL_API_KEY) process.exit(1);
+  '; then
+    echo 'Ключ не применён. Возвращаю прежний файл стенда.' >&2
+    mv "$work/previous" "$file"
+    reload
+    exit 1
+  fi
+fi
+echo 'AITUNNEL OK'

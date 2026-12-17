@@ -1,31 +1,38 @@
+import {previewDocument} from './html-posters.mjs';
+import {sendPanelAsset} from './panel-assets.mjs';
+import {portraitPreview,withPhotoVersion,warmCatalog} from './portrait-previews.mjs';
 import {upgradePodkatyArtwork} from './bundled/podkaty/upgrade.mjs';
 import {installBundledTemplates} from './bundled/install.mjs';
 import {stagingQticketsRead} from '../qtickets.mjs';
-import {webDocument,webPolicy,siteArtwork,bundledBanner} from '../web-template.mjs';
+import {webDocument,webPolicy,siteArtwork,bundledBanner,bundledOpenGraph} from '../web-template.mjs';
 import http from 'node:http';
 import sharp from 'sharp';
 import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
+import {checkProvodKey} from './provod.mjs';
+import {checkAitunnelKey} from './image-providers.mjs';
 import {customSet,listTemplates,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
 import {planAddition,appendShows,schedule} from './add-shows.mjs';
+import {pricePreview} from './price-modifiers.mjs';
 import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
 import {analyzeBatch,beginReview,commitReview} from './calendar-import.mjs';
 import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
-import {backupSchedule} from './schedule-backup.mjs';
-import {importantOrder,saveImportantOrder,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
+import {backupBeforeProfiles,backupSchedule} from './schedule-backup.mjs';
+import {importantOrder,saveImportantOrder,displayParticipant,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {posterThumbnail} from './poster-thumbnail.mjs';
+import {photoVersion,previewFont,previewWebp} from './poster-preview.mjs';
 import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {usesFourPortraits} from '../sheet-values.mjs';
 import {prepareSource} from './photo-source.mjs';
-import {listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
+import {initializeComedians,listProfiles,saveProfile,listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
 
 import {beginPoster,pluginRequest} from './figma-jobs.mjs';
-import {readFile} from 'node:fs/promises';
+import {mkdir,readFile} from 'node:fs/promises';
 import {basename,extname,join} from 'node:path';
-import {posterPhotoDirectory} from '../card-data-paths.mjs';
+import {portraitDirectory,posterPhotoDirectory} from '../card-data-paths.mjs';
 import {preview,unpublishedSessions,groupKey,normalizeName,digest} from './model.mjs';
 import {savedCovers,attachCovers} from './session-covers.mjs';
 import {importEventDescription,importQticketsShows,bindingCandidates,bindingPlan,saveBinding} from './schedule-db.mjs';
@@ -35,6 +42,11 @@ import {writeIds} from './sheet-ids.mjs';
 import {loadSheet,current,readJSON,saveJSON,qticketsPosterData,posterData,imageData,qt,dataDir,saveSheetResult,findAttempts} from './sources.mjs';
 
 const port=Number(process.env.PUBLISHER_PORT||3010);
+// Finish the snapshot on persistent storage before opening accounts, migrating
+// the schedule or accepting requests. A failure must stop the release.
+if(!process.env.COMEDIANS_DIR && !panelOrigin.startsWith('https://'))await mkdir(portraitDirectory(),{recursive:true});
+const snapshot=await backupBeforeProfiles();
+if(snapshot)console.log('Сохранена копия расписания и портретов:',snapshot);
 const access=panelOrigin.startsWith('https://')?openAccess():null;
 const gate=access&&accountGate(access,panelOrigin);
 const origins=new Set(['http://127.0.0.1:'+port,'http://localhost:'+port]);
@@ -48,6 +60,7 @@ const limit=15*1024*1024;
 let busy=false;
 const rendering=new Map(); // Only exports hold the panel write lock.
 initializeSchedule();
+await initializeComedians();
 await installBundledTemplates();
 if(panelOrigin==='https://panel.stage.tomediya.ru'){
   await installBundledTemplates({restoreFourComedians:true});
@@ -91,15 +104,25 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="tomediya-figma-plugin.zip"'});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path)||path==='/MartianGrotesk.ttf')){
-      const file=path==='/MartianGrotesk.ttf'?'../assets/poster-templates/MartianGrotesk.ttf':
-        '../public'+(path==='/event-cards/'?path+'index.html':path);
+    function sendPreviewAsset(type,{bytes,version}){
+      const current=new URL(req.url,origin).searchParams.get('v')===version;
+      const cache=current?'private, max-age=86400, immutable':'private, no-store';
+      res.writeHead(200,{'Content-Type':type,'Cache-Control':cache,Vary:'Cookie','Content-Length':bytes.length});
+      res.end(bytes);
+    }
+    if(req.method==='GET'&&path==='/MartianGrotesk.ttf')return sendPreviewAsset('font/ttf',previewFont);
+    if(req.method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path))){
+      const file='../public'+(path==='/event-cards/'?path+'index.html':path);
       const bytes=await readFile(new URL(file,import.meta.url));
       if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'");
-      res.writeHead(200,{'Content-Type':types[extname(file)]||({'.png':'image/png','.ttf':'font/ttf'})[extname(file)]});
+      res.writeHead(200,{'Content-Type':types[extname(file)]||'image/png'});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/api/schedule-record')return json(200,editorData(Number(new URL(req.url,origin).searchParams.get('id'))));
+    if(req.method==='GET'&&path==='/api/schedule-record'){
+      const data=editorData(Number(new URL(req.url,origin).searchParams.get('id')));
+      data.record.participants=data.record.participants.map(displayParticipant());
+      return json(200,data);
+    }
     if(req.method==='GET'&&path==='/api/templates')return json(200,await listTemplatesWithPhotoFormats());
     if(req.method==='GET'&&path==='/api/poster-jobs')return json(200,posterQueue.statuses());
     if(req.method==='GET'&&path==='/api/web-template'){
@@ -123,6 +146,12 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/api/template-preview'){
       const params=new URL(req.url,origin).searchParams;
       const template=(await listTemplatesWithPhotoFormats()).find(t=>t.key===params.get('key'));
+      if(template?.hasOpenGraph && params.get('format')==='opengraph'){
+        const layout=(await customSet(template.key))?.web?.opengraph??bundledOpenGraph(template.key)??bundledOpenGraph(template.siteLayout);
+        let photo='/event-cards/comedian.png';
+        if(usesFourPortraits(layout.html))photo=await templateFourPhoto(template.key,layout.html);
+        return sendPosterHtml(previewDocument(layout.html.replaceAll('{{PHOTO}}',photo)));
+      }
       const app=template?.applications.find(a=>a.key===params.get('format'));
       if(!app)throw Error('Вариант отсутствует.');
       let html=await renderVariant(template.key,app.key);
@@ -134,7 +163,8 @@ const server=http.createServer(async(req,res)=>{
       return sendPosterHtml(html);
     }
     function sendPosterHtml(html){
-      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
+      const fonts=path==='/api/live-poster'?"'self' data:":"data:";
+      res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src "+fonts+"; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
       res.end(html);
     }
     if(req.method==='GET'&&path==='/api/poster-thumbnail'){
@@ -146,6 +176,11 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&path==='/api/live-poster'){
       const input=Object.fromEntries(new URL(req.url,origin).searchParams);
       return sendPosterHtml(await livePoster(input));
+    }
+    if(req.method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.webp$/.test(path)){
+      const file=join(posterPhotoDirectory,basename(path,'.webp')+'.png');
+      const version=await photoVersion(file);
+      return sendPreviewAsset('image/webp',{version,bytes:await previewWebp(file,version)});
     }
     if(req.method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.png$/.test(path)){
       const bytes=await readFile(join(posterPhotoDirectory,basename(path)));
@@ -164,8 +199,17 @@ const server=http.createServer(async(req,res)=>{
       if(posterMatch[2].endsWith('.html'))res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; base-uri 'none'; form-action 'none'");
       res.writeHead(200,{'Content-Type':types[extname(posterMatch[2])]||'image/png'});return res.end(file);
     }
+    if(req.method==='GET'&&path==='/api/comedian-profiles')return json(200,await Promise.all(listProfiles().map(withPhotoVersion)));
     if(req.method==='GET'&&path==='/api/comedians')return json(200,await listComedians());
     if(req.method==='GET'&&path.startsWith('/portraits/')){
+      const preview=/^\/portraits\/([\da-f-]{36})\/([\da-f]{24})\/(320|800)\.webp$/.exec(path);
+      if(preview){
+        const result=await portraitPreview(preview[1],Number(preview[3]));
+        if(!result)return json(404,{error:'Портрет не найден.'});
+        const cache=result.key===preview[2]?'private, max-age=86400, immutable':'private, no-store';
+        res.writeHead(200,{'Content-Type':'image/webp','Cache-Control':cache,Vary:'Cookie','Content-Length':result.bytes.length});
+        return res.end(result.bytes);
+      }
       const image=await readComedian(decodeURIComponent(path.slice(11)));
       res.writeHead(200,{'Content-Type':'image/png'});return res.end(image);
     }
@@ -184,17 +228,32 @@ const server=http.createServer(async(req,res)=>{
       const events=remote.events;
       const skipped=events.length?importQticketsShows(events):[];
       const [sheet,covers]=await Promise.all([loadSheet(),savedCovers()]);
-      const groups=preview(sheet.rows,events).map(g=>{
+      const now=Date.now();
+      const groups=preview(sheet.rows,events,now).map(g=>{
         const {fields,shows,...rest}=attachCovers(g,events,covers);
-        const activeRows=g.records.map(record=>sheet.rows.find(row=>row.row===record.row));
-        const differences=eventDifferences(activeRows,events.find(e=>e.id===g.eventId)).map(publicDifference);
         const related=sheet.rows.filter(r=>groupKey(r)===g.key);
+        const activeRows=g.records.map(record=>sheet.rows.find(row=>row.row===record.row));
+        const event=events.find(e=>e.id===g.eventId);
+        const differences=eventDifferences(activeRows,event).map(publicDifference);
+        const pricing=pricePreview(g,event);
+        // A different session may be missing a lineup. A valid row can still be published separately.
+        if(!pricing&&g.issues.length&&!remote.error){
+          for(const record of g.records){
+            if(g.existing.some(show=>show.row===record.row))continue;
+            const [single]=preview(related,events,now,record.row);
+            record.pricing=pricePreview(single,event);
+          }
+        }
         const fieldRevisions=Object.fromEntries(Object.keys(activeRows[0]).map(field=>[field,digest(related.map(r=>[r.row,r[field]]))]));
         return {...rest,canDeleteDraft:isEventDraft(related)&&!g.eventId&&!history[g.key]?.eventId&&history[g.key]?.state!=='pending',fieldRevisions,local:activeRows[0],differences,editRevision:digest(related),count:shows.length,idsPending:Boolean(history[g.key]?.idsPending),pending:history[g.key]?.state==='pending',
-          prices:g.donorPrices||shows[0]?.payload?.prices?.map(p=>p.default_price)||[],description:fields?.description,history:history[g.key]};
+          pricing,prices:g.donorPrices||shows[0]?.payload?.prices?.map(p=>p.default_price)||[],description:fields?.description,history:history[g.key]};
       });
+      const displayName=displayParticipant();
+      for(const group of groups){
+        for(const record of [...group.records,group.local])record.participants=record.participants.map(displayName);
+      }
       const conflicts=bindingCandidates(sheet.rows,events).filter(c=>skipped.some(s=>s.startsWith(c.name+' (Qtickets '+c.id+',')));
-      return json(200,{source:sheet.source,at:sheet.at,groups,conflicts,skipped,qticketsError:remote.error,unpublished:remote.error?[]:unpublishedSessions(sheet.rows,events)});
+      return json(200,{source:sheet.source,at:sheet.at,groups,conflicts,skipped,qticketsError:remote.error,unpublished:remote.error?[]:unpublishedSessions(sheet.rows,events,now)});
     }
     if(req.method==='POST'&&path.startsWith('/api/')){
       if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return json(403,{error:'Откройте приложение на этом компьютере.'});
@@ -211,6 +270,8 @@ const server=http.createServer(async(req,res)=>{
           (path==='/api/delete-session' && input.showId!==undefined))){
         return json(403,{error:'На стенде доступно только чтение из Qtickets.'});
       }
+      if(path==='/api/provod-check')return json(200,await checkProvodKey());
+      if(path==='/api/aitunnel-check')return json(200,await checkAitunnelKey());
       if(path==='/api/calendar-feed')return json(200,await setCalendarFeed(owner,input.url));
       if(path==='/api/calendar-review')return json(200,await beginReview(owner,input));
       if(path==='/api/calendar-analyze')return json(200,await analyzeBatch(owner,input));
@@ -310,6 +371,7 @@ const server=http.createServer(async(req,res)=>{
           return json(200,await posterQueue.start({...input,separateKey:editorData(input.row).record.separateKey}));
         }
         if(path==='/api/photo-source')return json(200,await prepareSource(input));
+        if(path==='/api/comedian-profiles')return json(200,await withPhotoVersion(await saveProfile(input)));
         if(path==='/api/comedians')return json(201,await addComedian(input));
         if(path==='/api/replace-portrait')return json(200,await replacePortrait(input));
         if(path==='/api/figma')return json(200,await beginPoster(input));
@@ -332,6 +394,7 @@ const server=http.createServer(async(req,res)=>{
     if(req.method==='GET'&&(path==='/'||/^\/[\w.-]+$/.test(path))){
       const name=path==='/'?'index.html':basename(path);
       if(!types[extname(name)])return json(404,{error:'Файл не найден.'});
+      if(!name.endsWith('.html'))return await sendPanelAsset(req,res,'./dist/'+name,types[extname(name)]);
       const file=await readFile(new URL('./dist/'+name,import.meta.url));
       if(access&&name==='index.html'){
         res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
@@ -343,6 +406,7 @@ const server=http.createServer(async(req,res)=>{
   }catch(e){json(e.code==='ENOENT'?404:400,{error:e.message});}
 }).listen(port,process.env.PUBLISHER_HOST||'127.0.0.1',()=>{
   console.log('Томедия · публикация: http://127.0.0.1:'+port);
+  void warmCatalog().catch(e=>console.warn('Кеш портретов недоступен',e.code));
   void recoverPosters();
   setInterval(recoverPosters,60000).unref();
 });

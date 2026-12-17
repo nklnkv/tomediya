@@ -3,7 +3,7 @@ import {createRoot} from 'react-dom/client';
 import {Alert,Button,ClipboardButton,Dialog,Label,PasswordInput,Provider,Spin,Text,TextInput} from '@gravity-ui/uikit';
 import '@gravity-ui/uikit/styles/fonts.css';
 import '@gravity-ui/uikit/styles/styles.css';
-import './style.css';
+import './panel-base.css';
 import './account.css';
 import logo from './admin-logo.svg';
 
@@ -16,7 +16,8 @@ if(invitation)history.replaceState(null,'',location.pathname);
 
 async function post(action:string,data:Record<string,string>={}){
   const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data)});
-  const result=await response.json();
+  const result=await response.json().catch(()=>null);
+  if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
   if(action==='invite'&&response.status===428)return {needsCode:true};
   if(!response.ok){
     if(response.status===401&&initial.screen==='team')location.replace('/account/login');
@@ -28,6 +29,7 @@ function values(form:HTMLFormElement){return Object.fromEntries(new FormData(for
 function useAction(){
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   async function run(action:()=>Promise<void>){
+    if(busy)return;
     setBusy(true);setError('');
     try{await action();}catch(e){setError(e instanceof Error?e.message:'Проверьте соединение и попробуйте ещё раз.');}finally{setBusy(false);}
   }

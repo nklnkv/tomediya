@@ -1,3 +1,6 @@
+import {PublishDialog,type Pricing,type Submissions} from './PublishDialog';
+import {PhotoProviderControl,providerName,savedPhotoProvider,type PhotoProvider} from './PhotoProvider';
+import {PanelLoading} from './PanelLoading';
 import {CalendarImport} from './CalendarImport';
 import {ImportantOrder} from './ImportantOrder';
 import {SessionParticipants} from './SessionParticipants';
@@ -7,12 +10,13 @@ import adminLogo from './admin-logo.svg';
 import {CountBadge} from './CountBadge';
 import {SessionStartEditor} from './SessionStartEditor';
 import {settings} from '@gravity-ui/date-utils';
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Alert,Button,Card,Checkbox,Dialog,Icon,Label,Provider,Spin,Tab,TabList,TabPanel,TabProvider,Text,Tooltip} from '@gravity-ui/uikit';
+import {Alert,Button,Card,Dialog,Icon,Label,Provider,Spin,Tab,TabList,TabPanel,TabProvider,Text,Tooltip} from '@gravity-ui/uikit';
 import {ArrowRotateRight,Check,Plus,TrashBin} from '@gravity-ui/icons';
 import '@gravity-ui/uikit/styles/fonts.css';
 import '@gravity-ui/uikit/styles/styles.css';
+import './panel-base.css';
 import './style.css';
 import {Comedians} from './Libraries';
 import {Templates, type Template} from './Templates';
@@ -21,17 +25,17 @@ import {PosterGallery} from './PosterGallery';
 import {EventDetails,PosterCaption,type LocalEvent} from './EventDetails';
 import {api} from './api';
 
-type Row={bundle?:{id:string;formats:string[];labels?:Record<string,string>};coverId?:string;row:number;showId?:number;date:string;time:string;template?:string;participants?:string[];requiresLineup:boolean};
-type Group={canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{field:string;label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
+type Row={pricing?:Pricing;bundle?:{id:string;formats:string[];labels?:Record<string,string>};coverId?:string;row:number;showId?:number;date:string;time:string;template?:string;participants?:string[];requiresLineup:boolean};
+type Group={pricing?:Pricing;canDeleteDraft:boolean;fieldRevisions:Record<string,string>;local:LocalEvent;differences:{field:string;label:string;oldValue:string;newValue:string;token:string;row?:number}[];editRevision:string;coverId?:string;eventId?:number;nearestRow?:number;key:string;title:string;revision:string;records:Row[];kind:string;issues:string[];count:number;pending:boolean;idsPending:boolean;venue:string;scheme:string;prices:number[];description?:string;poster:string;publishedPoster?:string|null;url?:string;existing:{row:number;id:number}[]};
 type MissingSession={row:number;title:string;key:string;date:string;time:string};
 type Conflict={name:string;id:number;oldId:number};
 type Binding=Conflict&{active:boolean;canReplace:boolean;token:string;pairs:{row:number;date:string;time:string;oldShow:string;newShow:string}[];shows:{id:string;start:string}[]};
-type Preview={qticketsError?:string;skipped?:string[];conflicts?:Conflict[];source:string;at?:string;groups:Group[];unpublished:MissingSession[]};
-type PosterJob={separateKey?:string;id:string;name:string;date:string;time:string;scope:string;created:number;phase:string;completed:number;total:number;error?:string;needsPhoto:boolean};
+type Preview={qticketsError?:string;skipped?:string[];conflicts?:Conflict[];source:string;at?:string;groups:Group[];unpublished:(MissingSession&{start:number})[]};
+type PosterJob={photoProvider?:PhotoProvider;separateKey?:string;id:string;name:string;date:string;time:string;scope:string;created:number;phase:string;completed:number;total:number;error?:string;needsPhoto:boolean};
 function jobLabel(job:PosterJob){
   if(job.phase==='uncertain'||job.phase==='failed')return job.error;
   if(job.phase==='render')return (job.needsPhoto?'Фото сохранено · ':'')+'собрано '+job.completed+' из '+job.total+(job.error?' · панель продолжит автоматически':'');
-  if(job.phase==='submitted')return 'Запрос отправлен в provod.ai…';
+  if(job.phase==='submitted')return 'Запрос отправлен в '+providerName(job.photoProvider)+'…';
   return 'Подготовка фото…';
 }
 
@@ -86,14 +90,44 @@ function App(){
     setCalendarOpen(false);
     if(location.hash==='#calendar')history.replaceState(null,'',location.pathname+location.search);
   }
-  const [tab,setTab]=useState("schedule");
+  const [tab,setTab]=useState(()=>location.hash.startsWith('#comedians')?'comedians':'schedule');
+  const [comicPage,setComicPage]=useState(()=>location.hash.split('/')[1]||'');
+  const dirtyComic=useRef(false);
+  function leaveComic(){
+    return !dirtyComic.current||window.confirm('Выйти из профиля без сохранения изменений?');
+  }
+  function chooseTab(next:string){
+    if(next==='comedians'){location.hash='comedians';return;}
+    if(tab==='comedians'){
+      if(!leaveComic())return;
+      setComicPage('');
+    }
+    history.replaceState(null,'',location.pathname+location.search+(next==='schedule'&&scheduleView==='important'?'#important':''));
+    setTab(next);
+  }
   const [comedians,setComedians]=useState<string[]>([]);
-  useEffect(()=>{if(tab==='schedule')void api('comedians').then(setComedians).catch(()=>{});},[tab]);
   const [scheduleView,setScheduleView]=useState<string>(()=>location.hash==='#important'?'important':'all');
   const missingOnly=scheduleView==='missing';
+  const showSchedule=tab==='schedule'&&scheduleView!=='important';
+  const showEvents=showSchedule&&!missingOnly;
+  const needTemplates=showEvents||tab==='templates';
   useEffect(()=>{
-    function openSection(){
-      if(location.hash==='#important'){setTab('schedule');setScheduleView('important');}
+    if(!showEvents)return;
+    let live=true;
+    api('comedians').then(names=>{if(live)setComedians(names);}).catch(()=>{if(live)setComedians([]);});
+    return ()=>{live=false;};
+  },[showEvents]);
+  useEffect(()=>{
+    function openSection(event:HashChangeEvent){
+      if(!leaveComic()){
+        history.replaceState(null,'',event.oldURL);
+        return;
+      }
+      if(location.hash.startsWith('#comedians')){
+        setTab('comedians');setComicPage(location.hash.split('/')[1]||'');return;
+      }
+      setComicPage('');setTab('schedule');
+      if(location.hash==='#important')setScheduleView('important');
       else setScheduleView('all');
     }
     window.addEventListener('hashchange',openSection);
@@ -105,11 +139,21 @@ function App(){
   }
   const [preferredWeek,setPreferredWeek]=useState<string>();
   const [templates,setTemplates]=useState<Template[]>([]);
-  async function refreshTemplates(){setTemplates(await api('templates'));}
-  useEffect(()=>{void refreshTemplates().catch(e=>setError(e.message));},[]);
-  const [data,setData]=useState<Preview>(),[busy,setBusy]=useState(true),[message,setMessage]=useState(''),[error,setError]=useState('');
-  const [selected,setSelected]=useState(''),[confirm,setConfirm]=useState<false|{revision:string;row:Row}>(false);
-  const [approveRows,setApproveRows]=useState(false);
+  const [templateState,setTemplateState]=useState<'idle'|'loading'|'ready'|'error'>('idle');
+  async function refreshTemplates(){
+    setTemplateState('loading');
+    try{setTemplates(await api('templates'));setTemplateState('ready');}
+    catch(e){setTemplateState('error');throw e;}
+  }
+  useEffect(()=>{
+    if(needTemplates&&templateState==='idle')void refreshTemplates().catch(()=>{});
+  },[needTemplates,templateState]);
+  const templateError=templateState==='error'&&<div className="tools" role="alert">Не удалось загрузить шаблоны.
+    <Button onClick={()=>void refreshTemplates().catch(()=>{})}>Повторить</Button></div>;
+  const [data,setData]=useState<Preview>(),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const [photoProvider,setPhotoProvider]=useState<PhotoProvider>(savedPhotoProvider);
+  const photoService=providerName(photoProvider);
+  const [selected,setSelected]=useState(''),[confirm,setConfirm]=useState<false|{revision:string;row:Row;start:number;pricing?:Pricing}>(false);
   const [binding,setBinding]=useState<Binding>();
   const [bindingError,setBindingError]=useState('');
   async function resolveBinding(choice:'replace'|'separate'){
@@ -127,35 +171,51 @@ function App(){
   const [publishing,setPublishing]=useState('');
   const [posterJobs,setPosterJobs]=useState<Record<string,string>>({});
   const [queue,setQueue]=useState<PosterJob[]>([]);
+  const lastJobs=useRef<PosterJob[]>([]);
   useEffect(()=>{
-    let closed=false,timer:ReturnType<typeof setTimeout>;
-    let previous:PosterJob[]=[];
+    if(!showEvents)return;
+    let closed=false,running=false,timer:ReturnType<typeof setTimeout>;
     async function poll(){
+      if(document.hidden||closed||running)return;
+      running=true;
       try{
         const next:PosterJob[]=await api('poster-jobs');
         if(closed)return;
-        setQueue(next);
-        const finished=next.some(j=>j.phase==='done'&&previous.some(old=>old.id===j.id&&old.phase!=='done'));
-        previous=next;
-        if(finished){const preview=await api('preview');if(!closed)setData(preview);}
+        const previous=lastJobs.current;
+        if(JSON.stringify(previous)!==JSON.stringify(next)){
+          setQueue(next);
+          lastJobs.current=next;
+          if(next.some(j=>j.phase==='done'&&previous.some(old=>old.id===j.id&&old.phase!=='done'))){
+            const preview=await api('preview');if(!closed)setData(preview);
+          }
+        }
       }catch{/* Retry polling when the local server is reachable again. */}
-      finally{if(!closed)timer=setTimeout(poll,4000);}
+      finally{
+        running=false;
+        if(!closed&&!document.hidden)timer=setTimeout(poll,4000);
+      }
     }
-    void poll();return ()=>{closed=true;clearTimeout(timer);};
-  },[]);
+    function resume(){clearTimeout(timer);void poll();}
+    document.addEventListener('visibilitychange',resume);
+    void poll();
+    return ()=>{closed=true;clearTimeout(timer);document.removeEventListener('visibilitychange',resume);};
+  },[showEvents]);
   const group=data?.groups.find(g=>g.key===selected)??data?.groups[0];
   const eventWeeks=group?.records.map(r=>weekOf(r.date))??[];
   const activeWeek=eventWeeks.includes(Number(preferredWeek))?Number(preferredWeek):Math.min(...eventWeeks);
   async function reload(){
-    const next:Preview=await api('preview');setData(next);setConfirm(false);setApproveRows(false);
+    const next:Preview=await api('preview');setData(next);setConfirm(false);
   }
   async function task(fn:()=>Promise<void>){
     setBusy(true);setError('');setMessage('');
     try{await fn();}catch(e){setError(e instanceof Error?e.message:'Ошибка соединения');}finally{setBusy(false);}
   }
-  useEffect(()=>{void task(reload);},[]);
+  const [needsSchedule,setNeedsSchedule]=useState(true);
+  useEffect(()=>{
+    if(showSchedule&&needsSchedule){setNeedsSchedule(false);void task(reload);}
+  },[showSchedule,needsSchedule]);
   const offline=Boolean(data?.qticketsError);
-  async function publishAll(plan:Preview){
+  async function publishAll(plan:Preview,prices:Submissions){
     setBatch(undefined);
     const failures:string[]=[];
     let published=0;
@@ -167,7 +227,7 @@ function App(){
         if(!event||event.issues.length||event.pending||event.idsPending||event.count!==count)
           throw Error(event?.issues.join(' ')||'Проверьте данные неопубликованных сеансов.');
         setPublishing(event.title);
-        await api('publish',{key,revision:event.revision,approveRows:true});
+        await api('publish',{key,revision:event.revision,approveRows:true,pricing:prices.get(key)});
         published+=count;
       }catch(e){failures.push(sessions[0].title+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
     }
@@ -176,7 +236,7 @@ function App(){
     try{await reload();}catch{failures.push('Не удалось обновить список. Обновите страницу.');}
     if(failures.length)setError(failures.join(' '));
   }
-  function select(g:Group){setSelected(g.key);setApproveRows(false);setConfirm(false);setMessage('');setError('');}
+  function select(g:Group){setSelected(g.key);setConfirm(false);setMessage('');setError('');}
   function syncChange(g:Group,token:string,direction:'toQtickets'|'fromQtickets'='toQtickets'){
     void task(async()=>{
       try{
@@ -226,13 +286,17 @@ function App(){
     const usesPhoto=(!sessionPhoto||!ticketPoster)&&selectedTemplate?.photoFormats?.some(f=>sessionPhoto?f!=='site':ticketPoster?f==='qtickets':f!=='site'&&f!=='qtickets');
     const apps=selectedTemplate?.applications?.filter(a=>ticketPoster?a.key==='qtickets':uniqueCovers||a.key!=='qtickets')||[];
     async function refreshPhoto(){
-      const uncertain=related.filter(j=>j.phase==='uncertain').map(j=>j.id);
-      if(uncertain.length&&!window.confirm('Предыдущий запрос мог быть оплачен. Начать новую сборку с возможным повторным списанием?'))return;
+      const uncertain=related.filter(j=>j.phase==='uncertain');
+      if(uncertain.length){
+        const reason=uncertain.map(j=>j.error).filter(Boolean).join('\n');
+        const action=slots===4&&!selectedTemplate?.groupPhoto?'Заново обработать все 4 портрета':'Обновить фото';
+        if(!window.confirm((reason||'Предыдущий запрос мог быть оплачен.')+'\n\n'+action+' через '+photoService+' с возможным повторным списанием?'))return;
+      }
       const label=g.title+' · '+r.date+' '+r.time;
       setPosterJobs(prev=>({...prev,[sessionKey]:'Обновляется фото'+' · '+label}));
       try{
-        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain});
-        setQueue(await api('poster-jobs'));
+        await api('render-posters',{row:r.row,title:g.title,date:r.date,time:r.time,template,scope,photoProvider,refreshPhoto:true,photoOnly:true,background:true,confirmUncertain:uncertain.map(j=>j.id)});
+        lastJobs.current=await api('poster-jobs');setQueue(lastJobs.current);
       }catch(e){setError(label+' — '+(e instanceof Error?e.message:'Ошибка соединения'));}
       finally{setPosterJobs(prev=>{const next={...prev};delete next[sessionKey];return next;});}
     }
@@ -242,37 +306,35 @@ function App(){
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={[g.editRevision,selectedTemplate?.id,photoVersion].join('-')}/>
-        {usesPhoto&&<Tooltip content={selectedTemplate?.groupPhoto?"Обновить общее фото четырёх комиков · 1 запрос к provod.ai":slots===4?"Обновить 4 портрета · 4 запроса к provod.ai":"Обновить фото"}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
+        {usesPhoto&&<Tooltip content={(selectedTemplate?.groupPhoto?'Обновить общее фото · 1 запрос':slots===4?'Обновить 4 портрета · 4 запроса':'Обновить фото')+' · '+photoService}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;
   }
-  return <main aria-busy={busy}>
+  return <main aria-busy={showSchedule&&busy}>
     <header><img className="admin-logo" src={adminLogo} alt="Томедия Admin"/>{location.protocol==='https:'&&<Button href="/account" view="outlined">Команда</Button>}</header>
-    <TabProvider value={tab} onUpdate={setTab}>
-    <TabList aria-label="Разделы панели" size="l">
+    <TabProvider value={tab} onUpdate={chooseTab}>
+    <TabList aria-label="Разделы панели" size="l" contentOverflow="wrap">
       <Tab value="schedule">Расписание</Tab><Tab value="comedians">Комики</Tab><Tab value="templates">Шаблоны афиш</Tab>
     </TabList>
     <TabPanel value="schedule"><div className="schedule-panel">
     <div className="schedule-intro">
-    <section className="heading"><Text as="h1" variant="header-2">Публикация мероприятий</Text>
+    <Text as="h1" variant="header-2">Публикация мероприятий</Text>
+    <div className="source">
       <Button onClick={()=>setCalendarOpen(true)}>Импорт из Google Календаря</Button>
       {calendarOpen&&<CalendarImport close={closeCalendar} saved={message=>{
         closeCalendar();setMessage(message);void reload().catch(e=>setError(e.message));
       }}/>}
-    </section>
-    <div className="source">
-      <Button view="flat" size="s" href="https://app.provod.ai/balance" target="_blank" rel="noopener noreferrer" title="Открыть баланс API в кабинете provod.ai">
-        Баланс provod.ai API ↗
-      </Button>
     </div>
     </div>
-    {error&&<div role="alert"><Alert theme="danger" message={error}/></div>}{message&&<div role="status"><Alert theme="success" message={message}/></div>}
+    <PhotoProviderControl value={photoProvider} onChange={setPhotoProvider} busy={busy}/>
+    {showEvents&&templateError}
+    {showSchedule&&error&&<div role="alert" className="tools"><Alert theme="danger" message={error}/>
+      {!data&&<Button onClick={()=>void task(reload)}>Повторить</Button>}</div>}{message&&<div role="status"><Alert theme="success" message={message}/></div>}
     {Object.entries(posterJobs).map(([key,label])=><div key={key} role="status" className="tools"><Spin className="photo-update-spin" size="xs"/>{label}</div>)}
-    {!data&&busy&&<div role="status" className="tools loading"><Spin size="s"/> Загружаю расписание из Qtickets…</div>}
-    {offline&&<Alert theme="warning" message="Расписание доступно для редактирования. Для сверки публикаций восстановите связь с Qtickets и обновите страницу."/>}
-    {!!data?.skipped?.length&&<Alert theme="warning" message={'Неоднозначная привязка к Qtickets. Проверьте мероприятия: '+data.skipped.join(', ')}/>}
-    {data?.conflicts?.map(c=><Button key={c.id} disabled={busy} onClick={()=>void task(async()=>{
+    {showSchedule&&offline&&<Alert theme="warning" message="Расписание доступно для редактирования. Для сверки публикаций восстановите связь с Qtickets и обновите страницу."/>}
+    {showSchedule&&!!data?.skipped?.length&&<Alert theme="warning" message={'Неоднозначная привязка к Qtickets. Проверьте мероприятия: '+data.skipped.join(', ')}/>}
+    {showSchedule&&data?.conflicts?.map(c=><Button key={c.id} disabled={busy} onClick={()=>void task(async()=>{
       setBindingError('');setBinding(await api('binding-review',{id:c.id,oldId:c.oldId}));
     })}>Разобрать конфликт · {c.name}</Button>)}
     {binding&&<Dialog open aria-labelledby="binding-title" onOpenChange={open=>{if(!open&&!busy)setBinding(undefined);}}>
@@ -293,30 +355,24 @@ function App(){
     </Dialog>}
     <TabProvider value={scheduleView} onUpdate={chooseView}>
     <TabList aria-label="Вид расписания" size="m" contentOverflow="wrap">
-      <Tab value="all">Все мероприятия</Tab>
-      <Tab value="missing" disabled={offline||!data} counter={data&&!offline?data.unpublished.length:undefined}>Нет в Qtickets</Tab>
-      <Tab value="important">Важные мероприятия</Tab>
+      <Tab value="all">Все<span className="tab-qualifier"> мероприятия</span></Tab>
+      <Tab value="missing" disabled={offline} counter={data&&!offline?data.unpublished.length:undefined}>Нет в Qtickets</Tab>
+      <Tab value="important">Важные<span className="tab-qualifier"> мероприятия</span></Tab>
     </TabList>
+    {showSchedule&&!data&&(busy||needsSchedule)&&<PanelLoading label="Загрузка расписания"/>}
     <TabPanel value="important">
-      {scheduleView==='important'&&<ImportantOrder onRemoved={()=>void reload().catch(e=>setError(e.message))}/>}
+      {tab==='schedule'&&scheduleView==='important'&&<ImportantOrder onRemoved={()=>setNeedsSchedule(true)}/>}
     </TabPanel>
     <TabPanel value="missing">
     {data&&missingOnly&&<section className="missing-sessions" aria-label="Сеансы, которых нет в Qtickets">
-      <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>{
-        setBatch(data);setApproveRows(false);
-      }}>Опубликовать все</Button>
+      <div className="section-heading"><Text as="h2" variant="header-2">К публикации</Text><Button view="action" disabled={busy||offline||!data.unpublished.length} onClick={()=>setBatch(data)}>Опубликовать все</Button>
       {publishing&&<span role="status">Публикуется мероприятие «{publishing}»…</span>}</div>
-      {batch&&<Dialog open onOpenChange={open=>{if(!open)setBatch(undefined);}} aria-labelledby="publish-all-title">
-        <Dialog.Header id="publish-all-title" caption="Опубликовать все сеансы?"/>
-        <Dialog.Body><div className="confirm">
-          <Text>Сеансы к публикации в Qtickets</Text>
-          <ul>{batch.unpublished.map(r=><li key={r.row}>{r.date} · {r.time} · {r.title}</li>)}</ul>
-          <Checkbox checked={approveRows} onUpdate={setApproveRows}>Одобряю публикацию перечисленных сеансов</Checkbox>
-        </div></Dialog.Body>
-        <Dialog.Footer textButtonApply="Опубликовать все" textButtonCancel="Отмена"
-          propsButtonApply={{disabled:busy||!approveRows}}
-          onClickButtonCancel={()=>setBatch(undefined)} onClickButtonApply={()=>void task(()=>publishAll(batch))}/>
-      </Dialog>}
+      {batch&&<PublishDialog batch busy={busy} close={()=>setBatch(undefined)}
+        entries={batch.unpublished.filter((item,index,all)=>all.findIndex(r=>r.key===item.key&&r.start===item.start)===index).map(item=>{
+          const event=batch.groups.find(g=>g.key===item.key);
+          return {...item,pricing:event?.pricing,issue:event?.issues.join(' ')};
+        })}
+        publish={prices=>void task(()=>publishAll(batch,prices))}/>}
       {!offline&&data.unpublished.length===0&&<p>Все будущие сеансы из расписания есть в Qtickets.</p>}
       {data.unpublished.map(r=><div key={r.row} className="missing-item"><button type="button" className="missing-row" onClick={()=>{
           const g=data.groups.find(g=>g.key===r.key);
@@ -352,8 +408,13 @@ function App(){
         const result=await api('schedule-save',{mode:'draft'});setSelected(result.key);await reload();
       })}><Icon data={Plus} size={16}/>Добавить мероприятие</Button>
       {!data.groups.length&&<p>В расписании пока нет мероприятий.</p>}
-      <WeekList events={data.groups} selected={group?.key} preferredWeek={preferredWeek} disabled={busy} onSelect={(g,week)=>{select(g);setPreferredWeek(week);}}/></Card>
-      {group&&<div className="event-column"><WeekDownload key={activeWeek} week={activeWeek}/><article><div className="event-overview">
+      <WeekList events={data.groups} selected={group?.key} preferredWeek={preferredWeek} disabled={busy} onSelect={(g,week)=>{
+        select(g);setPreferredWeek(week);
+        if(matchMedia('(max-width:45rem)').matches)requestAnimationFrame(()=>document.querySelector('.event-column')?.scrollIntoView({block:'start'}));
+      }}/></Card>
+      {group&&<div className="event-column">
+        <Button className="return-to-events" view="flat" onClick={()=>document.querySelector('.event-picker')?.scrollIntoView({block:'start'})}>К списку мероприятий</Button>
+        <WeekDownload key={activeWeek} week={activeWeek}/><article><div className="event-overview">
         <div className="event-summary">
           <EventDetails statusTheme={offline?'normal':group.kind==='duplicate'?'success':'normal'} status={offline?'Статус Qtickets неизвестен':group.kind==='new'?'Новое мероприятие':group.kind==='duplicate'?'Уже в Qtickets':'Существующее мероприятие'} key={group.records[0].row} local={group.local} differences={group.differences.filter(d=>!d.row)} disabled={busy}
             save={(field,value)=>saveEventField(group,field,value)}
@@ -406,37 +467,35 @@ function App(){
             await reload();
           }}/>
           {posterControls(group,r,'session')}
-          {data.unpublished.some(s=>s.row===r.row)&&<Button disabled={busy||group.pending||group.idsPending} onClick={()=>{
-            setApproveRows(false);setConfirm({revision:group.revision,row:r});
+          {data.unpublished.some(s=>s.row===r.row)&&<Button disabled={busy||offline||group.pending||group.idsPending} onClick={()=>{
+            const session=data.unpublished.find(s=>s.row===r.row);
+            if(session)setConfirm({revision:group.revision,row:r,start:session.start,pricing:r.pricing??group.pricing});
           }}>Опубликовать сеанс</Button>}
           </SessionStartEditor>
         </section>})}</div>
-        {confirm&&<Dialog open onOpenChange={open=>{if(!open&&!busy)setConfirm(false);}} aria-labelledby="publish-title">
-          <Dialog.Header id="publish-title" caption={group.title}/>
-          <Dialog.Body><div className="confirm">
-          <SessionStart date={confirm.row.date} time={confirm.row.time}/>
-          <Checkbox checked={approveRows} onUpdate={setApproveRows}>Одобряю публикацию этого сеанса</Checkbox></div></Dialog.Body>
-          <Dialog.Footer
-            textButtonApply="Опубликовать сеанс"
-            textButtonCancel="Отмена"
-            loading={busy}
-            propsButtonApply={{disabled:offline||confirm.revision!==group.revision||!approveRows||busy}}
-            propsButtonCancel={{disabled:busy}}
-            onClickButtonCancel={()=>setConfirm(false)}
-            onClickButtonApply={()=>void task(async()=>{
-            try{await api('publish-session',{key:group.key,revision:confirm.revision,row:confirm.row.row,approveRows});setMessage('Сеанс опубликован в Qtickets.');}
-            catch(error){await reload().catch(()=>{});throw error;}
+        {confirm&&<PublishDialog busy={busy} close={()=>setConfirm(false)}
+          stale={offline||confirm.revision!==group.revision||confirm.pricing?.token!==(group.records.find(r=>r.row===confirm.row.row)?.pricing??group.pricing)?.token}
+          entries={[{key:group.key,title:group.title,start:confirm.start,pricing:confirm.pricing,issue:group.issues.join(' ')}]}
+          publish={prices=>void task(async()=>{
+            try{
+              await api('publish-session',{key:group.key,revision:confirm.revision,row:confirm.row.row,approveRows:true,pricing:prices.get(group.key)});
+              setMessage('Сеанс опубликован в Qtickets.');
+            }catch(error){await reload().catch(()=>{});throw error;}
             await reload();
-          })}/></Dialog>}
+          })}/>}
       </article></div>}</div>}
     </TabPanel>
     </TabProvider>
     </div>
     </TabPanel>
-    <TabPanel value="comedians"><Comedians/></TabPanel>
-    <TabPanel value="templates"><Templates entries={templates} refresh={refreshTemplates} onChange={(oldName,newName)=>{
+    <TabPanel value="comedians">{tab==='comedians'&&<Comedians dirty={dirtyComic} page={comicPage} onRename={()=>setNeedsSchedule(true)} onCreate={id=>{
+      history.replaceState(null,'','#comedians/'+id);setComicPage(id);
+    }}/>}</TabPanel>
+    <TabPanel value="templates">{templateError}
+    {tab==='templates'&&(templateState==='loading'||templateState==='idle')&&!templates.length&&<PanelLoading label="Загрузка шаблонов"/>}
+    {tab==='templates'&&(templateState==='ready'||templates.length>0)&&<Templates entries={templates} refresh={refreshTemplates} onChange={(oldName,newName)=>{
       if(newName)setData(prev=>prev&&({...prev,groups:prev.groups.map(g=>({...g,records:g.records.map(r=>normalize(r.template||'')===normalize(oldName)?{...r,template:newName}:r)}))}));
-    }}/></TabPanel>
+    }}/>}</TabPanel>
     </TabProvider>
   </main>;
 }

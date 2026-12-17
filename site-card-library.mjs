@@ -1,4 +1,4 @@
-import {siteArtwork,bundledBanner} from './web-template.mjs';
+import {siteArtwork,bundledBanner,bundledOpenGraph} from './web-template.mjs';
 import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
@@ -35,7 +35,7 @@ export async function loadCardLibrary(){
 
 export function applyCardLibrary(events,library){
   const files=new Map(), rows=new Map(), byEvent=new Map(),schedule=[];
-  const webFiles=new Map(),eventTemplates=new Map();
+  const webFiles=new Map(),previews=new Map(),eventTemplates=new Map();
   const ranks=new Map();
   const importantIds=new Set(), importantNames=new Set(), linkedNames=new Set();
   const header=library?.values[0]||[];
@@ -96,12 +96,14 @@ export function applyCardLibrary(events,library){
     const key=row?.templateKey||(keys?.size===1?[...keys][0]:'');
     const web=library?.webTemplates?.get(key);
     const banner=web?.layouts.banner??bundledBanner(key)??bundledBanner(template);
+    const preview=web?.layouts.opengraph??bundledOpenGraph(key)??bundledOpenGraph(template);
+    if(preview)previews.set(event.id,{layout:preview,times:row?.posterTimes});
     const bannerNeedsPhoto=banner?.html.includes('{{PHOTO}}');
-    const composition=web?.layouts.site?.html??banner?.html;
+    const composition=web?.layouts.site?.html??banner?.html??preview?.html;
     const four=usesFourPortraits(composition);
     const names=posterParticipants(row?.participants||[],template,four);
     let file;
-    if(variant==='best'||variant==='solo'||bannerNeedsPhoto||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
+    if(variant==='best'||variant==='solo'||bannerNeedsPhoto||preview?.html.includes('{{PHOTO}}')||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
       const people=names.length?names:variant==='solo'?[event.title]:[];
       const lineupKey=people.map(n=>norm(n).replaceAll('ё','е')).join('|');
       const keys=row?posterPhotoKeys({...row,groupPhoto:usesGroupPhoto(composition)},lineupKey):[lineupKey];
@@ -124,5 +126,5 @@ export function applyCardLibrary(events,library){
     }
     return {...event,importantRank:ranks.get(importantIds.has(eventId)?'id:'+eventId:'name:'+name),webLayouts,importantFlow:web?.importantFlow,siteFlow:web?.layouts?.site?.siteFlow,fieldColors:web?.layouts?.site?.fieldColors,important,template:template||'',caption:row?.caption||(row?.photoSource?'':names.join(', ')),photo};
   });
-  return {cards,files,webFiles};
+  return {cards,files,webFiles,previews};
 }

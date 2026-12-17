@@ -105,7 +105,7 @@ for name in "$site" "$panel"; do
 done
 rm -f "$webroot/.well-known/acme-challenge/$probe"
 certbot certonly --webroot -w "$webroot" --cert-name tomediya-staging-domains -d "$site" -d "$panel" --keep-until-expiring --deploy-hook 'nginx -t && systemctl reload nginx'
-# Keep the gateway's existing Basic Auth, safe asset policy and forwarded headers.
+# Keep the gateway's existing website access mode, safe asset policy and forwarded headers.
 cp "$tmp/http" "$tmp/final"
 for spec in "$site:19544" "$panel:19543"; do
   name=${spec%:*}; port=${spec#*:}
@@ -164,7 +164,9 @@ check(){
   status=$(curl --noproxy '*' -sS --max-time 10 --resolve "$name:443:$vps" -o /dev/null -w '%{http_code}' "https://$name$path")
   [[ $status == "$expected" ]] || die "$name$path вернул $status, ожидался $expected."
 }
-check "$site" / 401
+site_status=401
+if grep -Fq 'auth_basic off; # tomediya-site-access' "$dir/gateway.conf.template"; then site_status=200; fi
+check "$site" / "$site_status"
 check "$panel" /account/login 200
 check "$panel" /api/preview 401
 printf 'HTTPS проверен с VPS.\nАфиша: https://%s/\nПанель: https://%s/\n' "$site" "$panel"

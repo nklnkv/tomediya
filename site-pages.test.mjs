@@ -19,6 +19,15 @@ test('список и карта сайта не содержат прошедш
   assert.equal((sitemap([]).match(/<loc>/g) || []).length, 1);
 });
 
+test('до загрузки JavaScript сеанс и ссылка на билеты доступны в HTML', () => {
+  const page = eventPage(event);
+  assert.match(page, /<article id="detail">/);
+  assert.match(page, /<h1>Шоу «А &amp; Б»<\/h1>/);
+  assert.match(page, /<p class="detail-info">Клуб, Томск, ул\. Примерная, 1 · Билеты от 500 ₽<\/p>/);
+  assert.equal(page.split('href="https://example.org/?event=17&amp;show=23"').length - 1, 1);
+  assert.doesNotMatch(eventPage({...event, url:null}), /Билеты на Qtickets/);
+});
+
 test('экранирует данные Qtickets отдельно для HTML и JSON-LD', () => {
   const injection = '</script><img src=x onerror="alert(1)"> $& {{title}}';
   const detail = eventPage({...event, description:injection, disclaimer:injection});

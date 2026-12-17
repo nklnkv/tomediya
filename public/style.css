@@ -15,7 +15,7 @@
 * { box-sizing:border-box }
 html { background:var(--bg) }
 [hidden] { display:none !important }
-body { margin:0; padding-top:var(--header-height); background:var(--bg); color:var(--text); font:500 14px/1.35 var(--font) }
+body { margin:0; padding-top:var(--header-height); background:var(--bg); color:var(--text); font:500 14px/calc(4 / 3) var(--font) }
 .page-content { display:flow-root; min-height:calc(100vh - var(--header-height)); background:var(--bg) }
 body:has(> nav) .page-content { padding-bottom:calc(var(--calendar-height,159px) + env(safe-area-inset-bottom)) }
 button,input,select { font:inherit }
@@ -43,9 +43,11 @@ header {
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
 main { max-width:1200px; margin:auto; --gutter:16px; --day-gap:48px; --card-gap:16px }
-#important-events { display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scroll-snap-type:x proximity; scrollbar-width:none; padding:16px var(--gutter) calc(var(--day-gap) - var(--card-gap)); scroll-padding-inline:var(--gutter) }
-@media (any-pointer:fine) { #important-events { scroll-snap-type:none } }
+#important-events { display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:none; padding:16px var(--gutter) calc(var(--day-gap) - var(--card-gap)); scroll-padding-inline:var(--gutter) }
 #important-events::-webkit-scrollbar { display:none }
+/* Share spare space without pushing the first item out of a scrollable row. */
+:is(#important-events,#dates) > :first-child { margin-inline-start:auto }
+:is(#important-events,#dates) > :last-child { margin-inline-end:auto }
 #events article.event-card { border-radius:0 }
 #events .event-card[data-layout=night]::before { inset:0; border-radius:0; clip-path:var(--night-inner-shape) }
 :is(#events,.placeholder-events) { display:grid; grid-template-columns:minmax(0,640px); justify-content:center; align-content:start; align-items:start; gap:var(--card-gap); padding:var(--card-gap) var(--gutter) 0 }
@@ -54,19 +56,20 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item { container-type:inline-size; min-width:0; scroll-margin-top:calc(var(--header-height) + var(--day-gap)) }
 .event-list-item { align-self:stretch }
 .event-face { height:100% }
-.event-list-item h2 { display:none; margin:0 0 var(--card-gap); text-align:center; font-size:12px; line-height:16px; text-box:trim-both cap alphabetic }
+.event-list-item h2,.shortcuts button,#booking-title { font-size:12px; line-height:12px }
+.event-list-item h2 { display:none; margin:0 0 var(--card-gap); text-align:center; text-box:trim-both cap alphabetic }
 .event-list-item[id] h2 { display:block }
-.event-weekday { font-weight:700 }
+.event-weekday,.booking-date { font-size:12px; line-height:16px; font-weight:700 }
 .event-list-item + .event-list-item[id] { margin-top:calc(var(--day-gap) - var(--card-gap)) }
 .event-list-item .event-card { height:min(calc(56cqw + 17.92px),210px) }
 @media (prefers-reduced-motion:no-preference) {
-  #important-events > .story-link:first-child .story-icon { animation:story-breathe 4.8s ease-in-out infinite }
+  #important-events > .story-link:first-child .story-icon { animation:story-breathe 3.2s ease-in-out infinite }
   #important-events > .story-link:first-child .story-rim::before { animation:story-gradient 8s linear infinite }
   @keyframes story-breathe { 0%,100% { transform:scale(1) } 50% { transform:scale(1.07) } }
   @keyframes story-gradient { to { transform:rotate(1turn) } }
   #important-events .story-face { transition:scale 160ms ease-out, transform 140ms ease-out }
   #important-events .story-link:active > .story-face { transform:translateY(2px) scale(.99); transition-duration:65ms }
-  .story-link.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
+  .story-link.at-scroll-edge { perspective:1000px }
   .story-link.at-scroll-edge > .story-face { translate:0 0 var(--wheel-depth); rotate:y var(--wheel-tilt) }
   .event-list-item.at-scroll-edge { perspective:1000px; perspective-origin:var(--wheel-eye,50% 50%) }
   .at-scroll-edge > .event-face { translate:0 0 var(--wheel-depth,0px); rotate:x var(--wheel-tilt,0deg) }
@@ -79,24 +82,24 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .btn-accent { background:var(--yellow); color:var(--bg); border-radius:4px; text-decoration:none; padding:12px 9px }
 .empty,#status,#retry,footer { text-align:center }
 #status,.empty { color:var(--muted); margin:28px 16px }
-.placeholder-line,.placeholder-poster,.placeholder-stories i {
+.placeholder-block,.placeholder-line,.placeholder-poster,.placeholder-stories i {
   display:block; position:relative; overflow:hidden; background:var(--skeleton-base,#343436); border-radius:6px
 }
-.placeholder-line { width:9em; height:12px; margin:0 auto 16px }
-.placeholder-stories { display:flex; gap:36px; overflow:hidden; padding:40px calc(var(--gutter) + 14px) 70px }
+.placeholder-line { width:9em; height:10px; margin:0 auto 16px }
+.placeholder-stories { display:flex; gap:36px; overflow:hidden; padding:42px calc(var(--gutter) + 14px) 74px }
 .placeholder-stories i { flex:0 0 112px; height:112px; border-radius:18px }
 .placeholder-event { container-type:inline-size }
 .placeholder-poster { height:min(calc(56cqw + 17.92px),210px); border-radius:8px }
 @media (min-width:720px) { .placeholder-event .placeholder-line { margin-inline:0 } }
 @media (prefers-reduced-motion:no-preference) {
-  :is(.placeholder-line,.placeholder-poster,.placeholder-stories i)::after {
+  :is(.placeholder-block,.placeholder-line,.placeholder-poster,.placeholder-stories i)::after {
     content:""; position:absolute; inset:0; background:linear-gradient(90deg,transparent,rgb(255 255 255 / 9%),transparent);
     animation:skeleton-sweep 1.4s ease-in-out infinite
   }
   @keyframes skeleton-sweep { from { transform:translateX(-100%) } to { transform:translateX(100%) } }
 }
 #retry { display:block; margin:12px auto; padding:10px }
-footer { margin:58px auto 28px; color:var(--muted); font-size:8px }
+footer { margin:58px auto 28px; color:var(--muted); font-size:8px; line-height:12px }
 nav {
   position:fixed; z-index:2; bottom:0; width:100%; padding-bottom:env(safe-area-inset-bottom);
   color:var(--text);
@@ -140,14 +143,15 @@ nav {
 #dates::after { content:""; flex:none; width:var(--pad) }
 .calendar-month { flex:none; display:flex; flex-direction:column; padding-top:1px; min-width:0 }
 .calendar-month + .calendar-month { margin-left:28px }
-.month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-size:10px; line-height:14px; font-weight:500; font-variation-settings:"wdth" 75; text-transform:uppercase; color:#f0eee3b3; text-box:trim-both cap alphabetic }
-.month-days { display:grid; grid-auto-flow:column; grid-auto-columns:40px }
+.month-name,.date small { font-size:10px; line-height:12px; font-weight:500 }
+.month-name { position:sticky; left:0; z-index:1; pointer-events:none; align-self:flex-start; white-space:nowrap; height:16px; font-variation-settings:"wdth" 75; text-transform:uppercase; color:#f0eee3b3; text-box:trim-both cap alphabetic }
+.month-days { display:grid; grid-auto-flow:column; grid-auto-columns:40px; justify-content:center }
 .date { appearance:none; width:40px; min-width:0; height:36px; border:2px solid transparent; background:transparent; color:inherit; border-radius:4px; padding:3px 0 0; text-transform:uppercase; font-variation-settings:"wdth" 75 }
 .date b,.date small { display:block }
 .tap-switch { position:absolute; inset:0; z-index:1; cursor:inherit }
 :disabled > .tap-switch, [aria-disabled=true] > .tap-switch { pointer-events:none }
 .date b { font-size:18px; line-height:14px; font-weight:500 }
-.date small { margin-top:3px; font-size:10px; line-height:12px; font-weight:500; color:var(--muted) }
+.date small { margin-top:3px; color:var(--muted) }
 .date .weekend { color:#ff4980; font-weight:1000 }
 .date.featured[aria-pressed=false] { background:var(--featured-gradient) border-box; color:var(--bg) }
 .date.featured[aria-pressed=false] small { color:inherit }
@@ -169,7 +173,7 @@ nav {
 .rail > button { position:absolute; z-index:2; top:0; right:0; padding:0; background:transparent; touch-action:manipulation }
 .rail #prev { left:0; right:auto }
 .shortcuts { position:relative; --inset:min(48px,calc(50% - 127px)); display:flex; justify-content:center; padding:9px var(--inset); height:48px; margin-top:8px }
-.shortcuts button { position:relative; appearance:none; flex:1; min-width:0; padding:8px 16px; color:inherit; background:transparent; border-radius:4px; font-size:12px; line-height:14px; white-space:nowrap }
+.shortcuts button { position:relative; appearance:none; flex:1; min-width:0; padding:8px 16px; color:inherit; background:transparent; border-radius:4px; white-space:nowrap }
 .shortcuts button:disabled { padding-block:6px 10px; opacity:1; color:var(--muted); -webkit-text-fill-color:currentColor; cursor:default }
 .shortcuts small { position:absolute; top:22px; left:0; width:100%; text-box:trim-both cap alphabetic; font-size:8px; line-height:8px; font-weight:500; font-variation-settings:"wdth" 75 }
 @media (min-width:480px) {
@@ -204,11 +208,10 @@ body:has(#booking[open]) { overflow:hidden }
 .ticket-widget iframe { display:block; max-width:100%; border:0 }
 .booking-fallback { position:absolute; inset:0; padding:16px; text-align:center; font-size:14px; background:var(--text) }
 .booking-fallback a { color:inherit }
-#booking-title { margin:0; font:inherit; outline:none }
 
 #booking::backdrop { background:rgb(0 0 0 / 80%) }
 .booking-bar { position:relative; flex:none; background:var(--yellow); text-transform:uppercase; font-variation-settings:"wdth" 200 }
-#booking-title { min-width:0; font-weight:1000 }
+#booking-title { min-width:0; margin:0; outline:none }
 .booking-name { overflow-wrap:anywhere }
 .booking-bar button { position:absolute; right:2px; width:44px; height:44px; font-size:0; background:transparent url(/booking-close.svg) center / 16px no-repeat }
 .booking-fallback:not(.booking-error) > a,.booking-error .booking-loader { display:none }
@@ -220,7 +223,7 @@ body:has(#booking[open]) { overflow:hidden }
   .booking-wave { animation:booking-wave 2s steps(48,end) infinite }
   @keyframes booking-wave { to { background-position-y:calc(-48 * var(--wave-height)) } }
 }
-@media (max-width:719px) {
+@media (width < 720px) {
   #booking {
     --booking-top:calc(16px + env(safe-area-inset-top));
     --booking-bottom:calc(16px + env(safe-area-inset-bottom));
@@ -228,10 +231,9 @@ body:has(#booking[open]) { overflow:hidden }
     height:calc(100dvh - var(--booking-top) - var(--booking-bottom));
     overflow:visible;
   }
-  .booking-bar { position:static; flex-direction:column; justify-content:center; padding:12px 16px; gap:8px; min-height:48px; border-radius:8px 8px 0 0; text-align:center }
-  #booking-title { font-size:12px; line-height:13px }
+  .booking-bar { position:static; flex-direction:column; justify-content:center; padding:12px 16px; gap:7px; min-height:48px; border-radius:8px 8px 0 0; text-align:center }
   #booking-title,.booking-date { text-box:trim-both cap alphabetic }
-  .booking-date { font-size:8px; line-height:12px; font-weight:900 }
+  .booking-date { font-size:9px; line-height:12px }
   .booking-bar button {
     z-index:1; left:50%; right:auto; bottom:-8px; transform:translateX(-50%);
     width:48px; height:48px; border-radius:8px; background-color:var(--yellow);
@@ -245,10 +247,10 @@ body:has(#booking[open]) { overflow:hidden }
 }
 @media (min-width:720px) {
   #booking { --booking-inset:clamp(24px,5.556vw,80px); border-radius:16px }
-  .booking-bar { min-height:64px; justify-content:flex-start; padding:20px 68px 20px 20px; gap:16px; font-size:16px; line-height:1 }
-  #booking-title { text-align:left }
+  .booking-bar { min-height:64px; justify-content:flex-start; padding:20px 68px 20px 20px; gap:16px }
+  #booking-title { text-align:left; font-size:16px; line-height:16px }
   .booking-name { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden }
-  .booking-date { flex:none; font-weight:700 }
+  .booking-date { flex:none }
   .booking-bar button { right:8px; width:48px; height:48px; background-size:24px }
   .booking-loader { width:260px; gap:1px; align-items:flex-end }
   .booking-wave { --wave-height:108px; width:260px }

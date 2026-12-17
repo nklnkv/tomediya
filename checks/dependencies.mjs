@@ -13,6 +13,7 @@ import {mkdtemp,mkdir,readdir,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import sharp from 'sharp';
+import {DatabaseSync} from 'node:sqlite';
 import {importSchedule} from '../publisher/schedule-db.mjs';
 
 const project=resolve(import.meta.dirname,'..');
@@ -56,8 +57,72 @@ async function request(origin,path,body){
 async function json(origin,path,body){return (await request(origin,path,body)).json();}
 async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
 
+const production='https://tomediya.ru';
+const stage='https://stage.tomediya.ru';
+const attr=(node,key)=>node.attrs.find(a=>a.name===key)?.value;
+const text=node=>node.value??(node.childNodes??[]).map(text).join('');
+
+// Inspect the response before JavaScript can fetch or replace any content.
+function checkPage(html,path,artist,origin=production){
+  const nodes=[];
+  function visit(node){
+    if(node.tagName)nodes.push(node);
+    node.childNodes?.forEach(visit);
+  }
+  visit(parse(html));
+  const tags=tag=>nodes.filter(node=>node.tagName===tag);
+  function single(values,label){
+    assert.equal(values.length,1,origin+path+' must have exactly one '+label);
+    assert.ok(values[0]?.trim(),label+' must have a value');
+    return values[0];
+  }
+  const meta=key=>single(tags('meta').filter(node=>attr(node,key.startsWith('og:')?'property':'name')===key)
+    .map(node=>attr(node,'content')),key);
+  const canonical=tags('link').filter(node=>attr(node,'rel')==='canonical');
+  if(origin===production||canonical.length)assert.deepEqual(canonical.map(node=>attr(node,'href')),[production+path]);
+  const title=single(tags('title').map(text),'title'),description=meta('description');
+  if(artist){
+    for(const value of [title,description]){
+      assert.ok(value.includes(artist));
+      assert.match(value,/18:00/);
+    }
+    assert.deepEqual(tags('h1').map(text),[artist]);
+  }else{
+    assert.match(title,/афиша.*Томске/);
+    assert.match(description,/Томске/);
+  }
+  assert.equal(meta('og:title'),artist?artist+' — Томедия':'Томедия — афиша стендапа');
+  assert.equal(meta('og:url'),origin+path);
+  assert.equal(meta('twitter:card'),'summary_large_image');
+  assert.equal(meta('twitter:description'),meta('og:description'));
+  const image=new URL(meta('og:image'));
+  assert.equal(image.origin,origin);
+  assert.match(image.pathname,/^\/opengraph\/(?:index|\d+-\d+)\.jpg$/);
+  assert.ok(image.searchParams.get('v'));
+  assert.equal(meta('twitter:image'),image.href);
+  return {tags,title,description,image:image.pathname+image.search};
+}
+
+async function checkStageIndexing(site,host){
+  // Use the real Host header, including in the case where no preview flag is set.
+  for(const path of ['/','/events/101-202','/robots.txt','/sitemap.xml']){
+    const response=await new Promise((resolve,reject)=>{
+      http.get(site+path,{headers:host?{Host:host}:{}},resolve).on('error',reject);
+    });
+    response.setEncoding('utf8');
+    let body='';
+    for await(const part of response)body+=part;
+    assert.equal(response.statusCode,path==='/sitemap.xml'?404:200,path);
+    if(path==='/robots.txt')assert.match(body,/Disallow: \//);
+    else if(path!=='/sitemap.xml'){
+      assert.match(response.headers['x-robots-tag'],/\bnoindex\b/i);
+      checkPage(body,path,path==='/'?null:name,stage);
+    }
+  }
+}
+
 async function checkPublicIndexing(site){
-  const origin='https://tomediya.ru';
+  const origin=production;
   const sessions=['/events/101-202','/events/103-204'];
   const robots=await (await request(site,'/robots.txt')).text();
   assert.ok(robots.includes('Sitemap: '+origin+'/sitemap.xml'));
@@ -67,32 +132,22 @@ async function checkPublicIndexing(site){
   const locations=Array.from(xml.getElementsByTagName('loc'),node=>node.textContent.trim());
   assert.deepEqual(locations.sort(),['/',...sessions].map(path=>origin+path));
 
-  // Inspect the response before JavaScript can fetch or replace any content.
-  const attr=(node,key)=>node.attrs.find(a=>a.name===key)?.value;
-  const text=node=>node.value??(node.childNodes??[]).map(text).join('');
-  function page(html,path){
-    const nodes=[];
-    function visit(node){
-      if(node.tagName)nodes.push(node);
-      node.childNodes?.forEach(visit);
-    }
-    visit(parse(html));
-    const tags=tag=>nodes.filter(node=>node.tagName===tag);
-    const canonical=tags('link').filter(node=>attr(node,'rel')==='canonical');
-    assert.deepEqual(canonical.map(node=>attr(node,'href')),[origin+path]);
-    return tags;
-  }
-  const home=page(await (await request(site,'/')).text(),'/');
-  const links=home('a').map(node=>attr(node,'href'));
+  const index=await request(site,'/');
+  assert.doesNotMatch(index.headers.get('x-robots-tag')||'',/\bnoindex\b/i);
+  const home=checkPage(await index.text(),'/');
+  const links=home.tags('a').map(node=>attr(node,'href'));
   for(const path of sessions)assert.ok(links.includes(path),'Missing link to '+path);
 
   const path=sessions[0],query='?utm_source=x';
   const response=await request(site,path+query);
   assert.equal(response.redirected,false);
-  const detail=page(await response.text(),path);
-  assert.match(text(detail('title')[0]),/18:00/);
-  assert.deepEqual(detail('h1').map(text),[name]);
+  assert.doesNotMatch(response.headers.get('x-robots-tag')||'',/\bnoindex\b/i);
+  const first=checkPage(await response.text(),path,name);
+  const second=checkPage(await (await request(site,sessions[1])).text(),sessions[1],'Другой артист');
+  for(const key of ['title','description'])assert.equal(new Set([home,first,second].map(page=>page[key])).size,3);
+  const detail=first.tags;
   assert.match(text(detail('article')[0]),/Текст из Qtickets\./);
+  assert.deepEqual(detail('a').map(node=>attr(node,'href')).filter(url=>url===event.url),[event.url]);
   const structured=detail('script').filter(node=>attr(node,'type')==='application/ld+json')
     .map(node=>JSON.parse(text(node))).find(data=>data['@type']==='Event');
   assert.ok(structured,'Missing Event JSON-LD');
@@ -116,7 +171,7 @@ async function checkPublicIndexing(site){
   await api.body.cancel();
 }
 
-async function checkMobileBooking(browser,site){
+async function checkBooking(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true});
   try{
     const events=[11,15].map((hour,index)=>({
@@ -127,7 +182,11 @@ async function checkMobileBooking(browser,site){
       contentType:'text/javascript',body:'window.qTickets=class{constructor(options){window.checkout=options}}'
     }));
     await page.goto(site+'/events/101-202');
-    await page.locator('.buy-tickets').nth(1).tap();
+    const buttons=page.locator('.session-tickets .buy-tickets');
+    await buttons.nth(1).waitFor();
+    assert.deepEqual(await buttons.allTextContents(),['Купить билет на 18:00','Купить билет на 22:00']);
+    assert.equal(await page.locator('.session-tickets a').count(),0);
+    await buttons.nth(1).tap();
     const dialog=page.locator('#booking[open]');
     await dialog.waitFor();
     await page.evaluate(()=>document.fonts.ready);
@@ -140,10 +199,90 @@ async function checkMobileBooking(browser,site){
     });
     assert.deepEqual(geometry,[16,16,343,48,true,48,48,187.5,8,true]);
     await page.waitForFunction(()=>window.checkout?.request.show_id===203);
+    for(const width of [320,719,720,1440,375]){
+      await page.setViewportSize({width,height:667});
+      const type=await dialog.evaluate(el=>['#booking-title','.booking-date'].map(selector=>{
+        const style=getComputedStyle(el.querySelector(selector));
+        return [style.fontSize,style.lineHeight,style.fontWeight,style.fontVariationSettings];
+      }));
+      const mobile=width<720;
+      assert.deepEqual(type,[
+        [mobile?'12px':'16px',mobile?'12px':'16px','1000','"wdth" 200'],
+        [mobile?'9px':'12px',mobile?'12px':'16px','700','"wdth" 200']
+      ],'Booking typography at '+width+'px');
+    }
     await page.evaluate(()=>window.checkout.handlers.complete());
     await dialog.locator('button').tap();
     await dialog.waitFor({state:'hidden'});
   }finally{await page.close();}
+}
+
+async function checkCenteredRow(rail){
+  const [left,right,overflow]=await rail.evaluate(el=>{
+    const box=el.getBoundingClientRect();
+    return [el.firstElementChild.getBoundingClientRect().left-box.left,
+      box.right-el.lastElementChild.getBoundingClientRect().right,el.scrollWidth-el.clientWidth];
+  });
+  assert.equal(overflow,0);
+  assert.ok(Math.abs(left-right)<=1,'Equal margins for a row that fits: '+left+' / '+right);
+}
+
+async function checkImportantScroll(page){
+  const rail=page.locator('#important-events');
+  const result=await rail.evaluate(async el=>{
+    const story=el.children[0],face=story.querySelector('.story-face');
+    const wheel=(deltaX,deltaY,options={})=>{
+      const event=new WheelEvent('wheel',{deltaX,deltaY,cancelable:true,bubbles:true,...options});
+      el.dispatchEvent(event);
+      return [event.defaultPrevented,el.scrollLeft];
+    };
+    const frame=()=>new Promise(resolve=>requestAnimationFrame(resolve));
+    const max=el.scrollWidth-el.clientWidth;
+    await frame();
+    const steps=[wheel(0,-50),wheel(0,120)];
+    const trace=[];
+    for(let i=0;i<60 && el.scrollLeft<120;i++){
+      await frame();
+      trace.push(el.scrollLeft);
+    }
+    // Let the final fractional pixel settle before reversing.
+    await frame();
+    await frame();
+    steps.push(wheel(0,-60));
+    for(let i=0;i<60 && el.scrollLeft>60;i++)await frame();
+    await frame();
+    await frame();
+    steps.push(wheel(2,10),wheel(30,2),wheel(0,20,{ctrlKey:true}));
+    const settled=el.scrollLeft;
+    for(let i=0;i<20;i++)wheel(0,0.25);
+    const fine=el.scrollLeft-settled;
+    for(let i=0;i<20;i++)wheel(0,-0.25);
+    const reverse=el.scrollLeft-settled;
+    const start=story.getBoundingClientRect().left-el.getBoundingClientRect().left+settled;
+    const samples=[];
+    for (const hidden of [0.25,0.5,0.75,1]){
+      el.scrollLeft=start+story.offsetWidth*hidden;
+      await frame();
+      await frame();
+      const box=story.getBoundingClientRect(),paint=face.getBoundingClientRect();
+      samples.push([Math.abs((paint.left+paint.right-box.left-box.right)/2),Number(getComputedStyle(story).opacity)]);
+    }
+    el.scrollLeft=max;
+    const end=wheel(0,60);
+    el.scrollLeft=0;
+    return {steps,trace,settled,fine,reverse,samples,end,max,snap:getComputedStyle(el).scrollSnapType};
+  });
+  assert.equal(result.snap,'none');
+  assert.deepEqual(result.steps,[[false,0],[true,0],[true,120],[true,70],[false,70],[false,70]]);
+  assert.ok(new Set(result.trace.filter(x=>x>0 && x<120)).size>=3,'Wheel notches should be animated');
+  assert.ok(result.trace.every((x,i,positions)=>x>=(positions[i-1]??0) && x<=120),'No bounce or overshoot');
+  assert.equal(result.settled,70,'Small trackpad movements stay direct');
+  assert.deepEqual([result.fine,result.reverse],[5,0],'Preserve fractional trackpad steps');
+  assert.deepEqual(result.end,[false,result.max],'Return vertical scrolling to the page at the far end');
+  for(const [index,[drift,opacity]] of result.samples.entries()){
+    assert.ok(drift<2,'A story must not slide back towards the middle of a wide rail');
+    assert.ok(Math.abs(opacity-[0.890625,0.65,0.409375,0.3][index])<0.001);
+  }
 }
 
 async function checkCalendarMask(browser,site){
@@ -189,8 +328,8 @@ async function checkCalendarMask(browser,site){
       });
       assert.equal(opacity[0],1);
       assert.ok(opacity[1]<0.98 && opacity[1]>0.85,'Start fading at the top of the calendar');
-      assert.ok(opacity[2]<0.6 && opacity[2]>0.5);
-      assert.ok(opacity[3]<0.12,'Finish fading at the bottom of the calendar');
+      assert.ok(Math.abs(opacity[2]-0.65)<0.01);
+      assert.ok(Math.abs(opacity[3]-0.3)<0.01,'Finish fading at the bottom of the calendar');
     }
     // Isolate the actual mask from the dates, selection and artwork underneath.
     await page.addStyleTag({content:`
@@ -218,6 +357,9 @@ async function checkCalendarMask(browser,site){
     await checkEdges(true,true);
     await page.setViewportSize({width:820,height:667});
     await checkEdges(false,false);
+    await checkCenteredRow(dates);
+    assert.ok(await dates.evaluate(el=>Math.abs(el.querySelector('[aria-pressed=true]').offsetLeft-
+      parseFloat(el.style.getPropertyValue('--selection-x')))<=1),'Selected day stays aligned after resize');
     for(const width of [320,479,480,714,719,720,1200,1440]){
       await page.setViewportSize({width,height:667});
       const gaps=await page.locator('.event-face h2:visible').evaluateAll(nodes=>nodes.map(heading=>
@@ -229,6 +371,9 @@ async function checkCalendarMask(browser,site){
       event.start=events[0].start;
       event.important=true;
     }
+    // Keep the rail scrollable even on the widest desktop layout.
+    for(let i=3;i<11;i++)Object.assign(events[i],{id:(101+i)+'-'+(i+1),important:true});
+    events[0].title='Важное мероприятие в Томедии';
     const soloBundle=unzipSync(await readFile(join(project,'publisher/bundled/solo-recording.zip')));
     events[0].webLayouts={important:'/test-icon'};
     await page.route('**/test-icon',route=>route.fulfill({contentType:'text/html',
@@ -244,12 +389,12 @@ async function checkCalendarMask(browser,site){
       await Promise.all(images.map(img=>img.decode()));
       const breath=icon.getAnimations().find(a=>a.animationName==='story-breathe');
       breath.pause();
-      return [0,1200,2400].map(t=>{
+      return [0,800,1600,3200].map(t=>{
         breath.currentTime=t;
         return [icon,...images].map(el=>Math.round(el.getBoundingClientRect().width*100)/100);
       });
     });
-    assert.deepEqual(sizes,[[140,112,112],[144.9,115.92,115.92],[149.8,119.84,119.84]]);
+    assert.deepEqual(sizes,[[140,112,112],[144.9,115.92,115.92],[149.8,119.84,119.84],[140,112,112]]);
     assert.equal(await first.locator('.story-rim').evaluate(el=>getComputedStyle(el,'::before').animationDuration),'8s');
     // At 45 degrees the spinning gradient extends furthest beyond the icon.
     assert.equal(await page.locator('#important-events').evaluate(rail=>{
@@ -258,6 +403,7 @@ async function checkCalendarMask(browser,site){
       gradient.currentTime=1000;
       return rail.scrollHeight-rail.clientHeight;
     }),0,'The animated rim must not add vertical scrolling to the important events');
+    await checkImportantScroll(page);
     await page.emulateMedia({reducedMotion:'reduce'});
     await page.evaluate(()=>document.fonts.ready);
     for(const width of [375,714,1008,1200]){
@@ -272,6 +418,11 @@ async function checkCalendarMask(browser,site){
           rect('.event-list-item:nth-child(4) h2').top-cards[2].bottom];
       });
       assert.deepEqual(spacing.slice(0,5),[16,0,8,48,16]);
+      assert.deepEqual(await page.evaluate(()=>['.story-date','.story-title','.event-list-item h2','.event-weekday',
+        '.month-name','.shortcuts button','footer'].map(sel=>{
+        const style=getComputedStyle(document.querySelector(sel));
+        return [style.fontSize,style.lineHeight];
+      })),[['10px','12px'],['12px','16px'],['12px','12px'],['12px','16px'],['10px','12px'],['12px','12px'],['8px','12px']]);
       if(width<720)assert.equal(spacing[5],48);
     }
     // The top-ranked event starts on Sunday in Tomsk, still Saturday in UTC.
@@ -295,6 +446,36 @@ async function checkCalendarMask(browser,site){
     assert.deepEqual(await featuredStyle(),filled);
   }finally{await page.close();}
 }
+
+test('первый запуск панели проверяет копию старой базы и портретов до изменения схемы',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tomediya-migration-'));
+  t.after(()=>rm(dir,{force:true,recursive:true}));
+  const state=join(dir,'.publisher'),file=join(state,'schedule.sqlite'),portraits=join(dir,'portraits');
+  const row={'Название':name,'Дата':'02.01.2099','Начало':'18:00','Шаблон афиши':solo};
+  importSchedule([headers,headers.map(k=>row[k]||'')],file);
+  const env={PATH:process.env.PATH,TOMEDIYA_DATA_DIR:dir,COMEDIANS_DIR:portraits,TEST_SERVICE_ORIGIN:'http://127.0.0.1:1'};
+  const read=(file,sql)=>{
+    const db=new DatabaseSync(file,{readOnly:true});
+    try{return db.prepare(sql).get();}finally{db.close();}
+  };
+  const migrated="SELECT 1 FROM sqlite_master WHERE type='table' AND name='comedian_profiles'";
+  // A missing mounted directory must stop the server before any migration.
+  await assert.rejects(startService('publisher/server.mjs',dir,env),/ENOENT.*portraits/);
+  assert.equal(read(file,migrated),undefined);
+  await mkdir(portraits);
+  const portrait=await sharp({create:{width:8,height:8,channels:3,background:'black'}}).png().toBuffer();
+  await writeFile(join(portraits,name+'.png'),portrait);
+  const service=await startService('publisher/server.mjs',dir,env);
+  try{
+    const backups=join(state,'backups');
+    const copies=(await readdir(backups)).filter(n=>n.startsWith('before-profiles-'));
+    assert.equal(copies.length,1);
+    const snapshot=join(backups,copies[0]);
+    assert.equal(read(join(snapshot,'schedule.sqlite'),migrated),undefined);
+    assert.deepEqual(await readFile(join(snapshot,'comedians',name+'.png')),portrait);
+    assert.equal(read(file,'SELECT name FROM comedian_profiles').name,name);
+  }finally{await service.stop();}
+});
 
 test('panel writes → preview, export and public website read the same data across working directories', {timeout:120_000},async()=>{
   const root=await mkdtemp(join(tmpdir(),'tomediya-dependencies-'));
@@ -329,18 +510,33 @@ test('panel writes → preview, export and public website read the same data acr
       const parts=[];for await(const chunk of req)parts.push(chunk);
       const file=Buffer.concat(parts);uploaded.push(file);
       result={md5Checksum:createHash('md5').update(file).digest('hex')};
-    }else if(req.method==='POST'&&url.pathname==='/v1/images/edits'){
+    }else if(req.method==='GET'&&url.pathname==='/v1/key'){
+      assert.equal(req.headers.authorization,'Bearer fixture');
+      result={data:{is_management_key:false,limit_remaining:null,spend_limits:[],label:'not for client'}};
+    }else if(req.method==='GET'&&url.pathname==='/aitunnel/v1/aitunnel/key'){
+      assert.equal(req.headers.authorization,'Bearer fixture-aitunnel');
+      result={allowed_models:['gpt-image-2.5-sunburst'],name:'not for client'};
+    }else if(req.method==='POST'&&['/v1/images/edits','/aitunnel/v1/images/edits'].includes(url.pathname)){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       if(!Buffer.concat(chunks).includes(Buffer.from('frame.png'))){res.writeHead(400);return res.end();}
       edits++;
       if(edits===1)await Promise.race([soloResponse.promise,delay(8000)]);
 
       const form=await new Response(Buffer.concat(chunks),{headers:{'content-type':req.headers['content-type']}}).formData();
-      assert.equal(req.headers.authorization,'Bearer fixture');
+      const aitunnel=edits>1;
+      assert.equal(url.pathname,aitunnel?'/aitunnel/v1/images/edits':'/v1/images/edits');
+      assert.equal(req.headers.authorization,aitunnel?'Bearer fixture-aitunnel':'Bearer fixture');
+      const field=aitunnel?'image':'image[]';
       assert.equal(form.get('model'),'gpt-image-2.5-sunburst');
-      assert.equal(form.get('response_format'),'b64_json');
+      assert.equal(form.has('response_format'),false);
+      assert.equal(form.get('output_format'),'png');
+      assert.equal(form.get('size'),'2048x2048');
+      assert.equal(form.get('quality'),'medium');
+      assert.equal(form.get('n'),'1');
+      assert.equal(form.getAll(field).length,1);
+      assert.equal(form.get(field).type,'image/png');
       const prompt=form.get('prompt');
-      const source=Buffer.from(await form.get('image[]').arrayBuffer());
+      const source=Buffer.from(await form.get(field).arrayBuffer());
       if(edits===6){
         assert.match(prompt,/four selected comedians together/);
         assert.doesNotMatch(prompt,/SOLO PORTRAIT/);
@@ -368,7 +564,7 @@ test('panel writes → preview, export and public website read the same data acr
     for(const dir of [panelCwd,siteCwd])await mkdir(dir);
     // Whitelist the OS environment. Never inherit live API, OAuth or DB settings.
     const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|systemroot|windir|temp|tmp|tmpdir|home|userprofile|localappdata|programfiles(?:\(x86\))?|playwright_browsers_path|poster_chromium_path)$/i.test(k)));
-    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',PROVOD_API_KEY:'fixture'});
+    Object.assign(env,{TOMEDIYA_DATA_DIR:data,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture',QTICKETS_PARTNERS_TOKEN:'fixture',PROVOD_API_KEY:'fixture',AITUNNEL_API_KEY:'fixture-aitunnel'});
     const values={'Название':name,'Дата':'02.01.2099','Начало':'18:00','Шаблон афиши':solo,'ID мероприятия Qtickets':'101','ID сеанса Qtickets':'202','Участник 1':name};
     const second={...values,'Название':'Другой артист','ID мероприятия Qtickets':'103','ID сеанса Qtickets':'204'};
     importSchedule([headers,...[values,second].map(row=>headers.map(k=>row[k]||''))],join(data,'.publisher','schedule.sqlite'));
@@ -376,6 +572,16 @@ test('panel writes → preview, export and public website read the same data acr
     const panel=await boot('publisher/server.mjs',panelCwd);
     const site=await boot('server.mjs',siteCwd);
     await checkPublicIndexing(site);
+    await checkStageIndexing(site,'stage.tomediya.ru');
+    for(const flag of ['STAGING_SITE','STAGING_SCHEDULE_PREVIEW','STAGING_QTICKETS_READ']){
+      const staging=await startService('server.mjs',siteCwd,{...env,[flag]:'1'});
+      try{await checkStageIndexing(staging.origin);}finally{await staging.stop();}
+    }
+    const script=await request(panel,'/app.js');
+    assert.equal(script.headers.get('content-encoding'),'gzip');
+    assert.ok((await script.arrayBuffer()).byteLength>Number(script.headers.get('content-length')));
+    const cached=await fetch(panel+'/app.js',{headers:{'if-none-match':script.headers.get('etag')}});
+    assert.equal(cached.status,304);
     const preview=await json(panel,'/api/preview');
     assert.equal(preview.qticketsError,undefined);
     assert.ok(preview.groups.some(g=>g.eventId===event.id));
@@ -385,6 +591,37 @@ test('panel writes → preview, export and public website read the same data acr
     await json(panel,'/api/comedians',{name,bytes:portrait.toString('base64')});
     assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
+    const [profile]=await json(panel,'/api/comedian-profiles');
+    const portraitUrl=(entry,size)=>'/portraits/'+entry.id+'/'+entry.photoVersion+'/'+size+'.webp';
+    const small=await request(panel,portraitUrl(profile,320));
+    assert.equal(small.headers.get('content-type'),'image/webp');
+    assert.match(small.headers.get('cache-control'),/private, max-age=86400, immutable/);
+    assert.equal(small.headers.get('vary'),'Cookie');
+    const smallBytes=Buffer.from(await small.arrayBuffer());
+    assert.equal((await sharp(smallBytes).metadata()).format,'webp');
+    assert.deepEqual(await bytes(panel,portraitUrl(profile,320)),smallBytes);
+    const renamedProfile=await json(panel,'/api/comedian-profiles',{...profile,name:'Новое имя',archived:true});
+    assert.equal(renamedProfile.photoVersion,profile.photoVersion);
+    assert.deepEqual(await json(panel,'/api/comedians'),[]);
+    assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(renamedProfile.name)),portrait);
+    const renamedRecord=await json(panel,'/api/schedule-record?id=2');
+    assert.deepEqual(renamedRecord.record.participants,[renamedProfile.name]);
+    assert.deepEqual((await json(panel,'/api/preview')).groups.find(g=>g.eventId===event.id).records[0].participants,[renamedProfile.name]);
+    await json(panel,'/api/schedule-save',{mode:'session',id:2,revision:renamedRecord.revision,changes:{participants:[renamedProfile.name]}});
+    const newPortrait=await json(panel,'/api/comedian-profiles',{...renamedProfile,name,archived:false,bytes:processed.toString('base64')});
+    assert.notEqual(newPortrait.photoVersion,profile.photoVersion);
+    for(const size of [320,800]){
+      const content=await bytes(panel,portraitUrl(newPortrait,size));
+      const info=await sharp(content).metadata();
+      assert.deepEqual([info.format,info.width,info.height],['webp',size,size]);
+    }
+    const stale=await request(panel,portraitUrl(profile,320));
+    assert.match(stale.headers.get('cache-control'),/no-store/);
+    await stale.arrayBuffer();
+    await json(panel,'/api/replace-portrait',{name,bytes:portrait.toString('base64')});
+    assert.deepEqual(await bytes(panel,'/portraits/'+encodeURIComponent(name)),portrait);
+    assert.deepEqual((await json(panel,'/api/schedule-record?id=2')).record.participants,[name]);
+    assert.deepEqual(await json(panel,'/api/comedians'),[name]);
     const thumbnail='/api/poster-thumbnail?row=2&format=post';
     const original=await bytes(panel,thumbnail);
     const record=await json(panel,'/api/schedule-record?id=2');
@@ -400,7 +637,8 @@ test('panel writes → preview, export and public website read the same data acr
     const soloPhase=async()=>(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase;
     try{
       for(let i=0;i<100&&!edits;i++)await delay(30);
-      assert.equal(await soloPhase(),'submitted');
+      const preparing=(await json(panel,'/api/poster-jobs')).find(j=>j.id===job.id);
+      assert.equal(preparing?.phase,'submitted',preparing?.error);
       const current=await json(panel,'/api/schedule-record?id=2');
       await json(panel,'/api/schedule-save',{mode:'event',id:2,revision:current.revision,changes:{caption:'Подпись во время обработки'}});
       await assert.rejects(json(panel,'/api/render-posters',photoInput),/уже выполняется задача/);
@@ -408,9 +646,23 @@ test('panel writes → preview, export and public website read the same data acr
     for(let i=0;i<100&&await soloPhase()!=='done';i++)await delay(50);
     assert.equal(await soloPhase(),'done');
     const html=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
-    const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
+    const previewPhotoUrl=source=>source.match(/\/preview-photo\/[a-f0-9]{64}\.webp\?v=[a-f0-9]{24}/)?.[0];
+    const originalUrl=source=>previewPhotoUrl(source).split('.webp')[0]+'.png';
+    const image=previewPhotoUrl(html);
     assert.ok(image,'The rendered poster must reference a processed photo');
-    assert.deepEqual(await bytes(panel,image[0]),processed);
+    assert.ok(!html.includes('data:font/ttf;base64,'));
+    const fontUrl=html.match(/\/MartianGrotesk\.ttf\?v=[a-f0-9]{24}/)[0];
+    for(const url of [image,fontUrl]){
+      const response=await request(panel,url);
+      assert.match(response.headers.get('cache-control'),/private, max-age=\d+, immutable/);
+      assert.equal(response.headers.get('vary'),'Cookie');
+      const asset=Buffer.from(await response.arrayBuffer());
+      if(url===image){
+        const info=await sharp(asset).metadata();
+        assert.deepEqual([info.format,info.width,info.height],['webp',1280,1280]);
+      }else assert.deepEqual(asset,await readFile(join(project,'assets/poster-templates/MartianGrotesk.ttf')));
+    }
+    assert.deepEqual(await bytes(panel,originalUrl(html)),processed);
     const [thumb,duplicate]=await Promise.all([request(panel,thumbnail),bytes(panel,thumbnail)]);
     assert.equal(thumb.headers.get('content-type'),'image/webp');
     assert.match(thumb.headers.get('cache-control'),/private/);
@@ -423,8 +675,13 @@ test('panel writes → preview, export and public website read the same data acr
     assert.notDeepEqual(mini,placeholder);
     const revalidate=()=>fetch(panel+thumbnail,{headers:{'If-None-Match':etag}});
     assert.equal((await revalidate()).status,304);
-    const photoFile=join(data,'outputs','poster-photos',image[0].split('/').pop());
+    const photoFile=join(data,'outputs','poster-photos',originalUrl(html).split('/').pop());
     await writeFile(photoFile,portrait);
+    const next=previewPhotoUrl(await (await request(panel,'/api/live-poster?row=2&format=post')).text());
+    assert.notEqual(next,image);
+    const outdatedPreview=await request(panel,image);
+    assert.match(outdatedPreview.headers.get('cache-control'),/no-store/);
+    assert.deepEqual(Buffer.from(await outdatedPreview.arrayBuffer()),await bytes(panel,next));
     const updated=await revalidate();
     assert.equal(updated.status,200);
     assert.notDeepEqual(Buffer.from(await updated.arrayBuffer()),mini);
@@ -451,19 +708,72 @@ test('panel writes → preview, export and public website read the same data acr
     let archive,flowArchive;
     try{
       await checkCalendarMask(browser,site);
-      await checkMobileBooking(browser,site);
+      await checkBooking(browser,site);
       const secondRecord=await json(panel,'/api/schedule-record?id=3');
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
       const initialOrder=await json(panel,'/api/important-order');
       assert.deepEqual(initialOrder.items.map(item=>item.key),['id:101','id:103']);
+      const catalogPage=await browser.newPage();
+      const catalogRequests=[];
+      catalogPage.on('request',req=>{
+        if(req.url().includes('/api/'))catalogRequests.push(new URL(req.url()).pathname);
+      });
+      await catalogPage.goto(panel+'/#comedians');
+      const thumb=catalogPage.locator('.comic-card img').first();
+      await thumb.evaluate(img=>img.decode());
+      const thumbUrl=await thumb.getAttribute('src');
+      assert.match(thumbUrl,/\/320\.webp$/);
+      assert.deepEqual(catalogRequests,['/api/comedian-profiles']);
+      // A decoded in-memory image can be reused without a second Resource Timing entry.
+      const transferred=()=>catalogPage.evaluate(url=>performance.getEntriesByName(location.origin+url)
+        .reduce((total,entry)=>total+entry.transferSize,0),thumbUrl);
+      const firstTransfer=await transferred();
+      assert.ok(firstTransfer>0);
+      await thumb.click();
+      const editorImage=catalogPage.locator('.comic-photo img');
+      await editorImage.evaluate(img=>img.decode());
+      assert.equal(await editorImage.getAttribute('src'),thumbUrl.replace('320.webp','800.webp'));
+      await catalogPage.getByText('К списку комиков',{exact:true}).click();
+      await thumb.evaluate(img=>img.decode());
+      assert.equal(await transferred(),firstTransfer);
+      await catalogPage.close();
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
+      const beforeCheck=edits;
+      const checked=schedulePage.waitForResponse(r=>r.url().endsWith('/api/provod-check'));
+      const checkKey=schedulePage.getByRole('button',{name:'Проверить ключ'});
+      await checkKey.click();
+      assert.deepEqual(await (await checked).json(),{ok:true});
+      await schedulePage.getByText('provod.ai принял ключ панели.',{exact:false}).waitFor();
+      await schedulePage.getByRole('radio',{name:'AITUNNEL'}).check();
+      await schedulePage.reload();
+      const checkedAitunnel=schedulePage.waitForResponse(r=>r.url().endsWith('/api/aitunnel-check'));
+      await checkKey.click();
+      assert.deepEqual(await (await checkedAitunnel).json(),{ok:true});
+      await schedulePage.getByText('AITUNNEL принял ключ панели.',{exact:false}).waitFor();
+      assert.equal(await schedulePage.getByRole('link',{name:'Баланс',exact:true}).getAttribute('href'),'https://aitunnel.ru/panel/purchase');
+      assert.equal(edits,beforeCheck);
       const tile=schedulePage.locator('.session .live-tile').first();
       await tile.scrollIntoViewIfNeeded();
       await tile.locator('img').evaluate(img=>img.decode());
       assert.equal(await schedulePage.locator('.live-tile iframe').count(),0);
+      const imagePending=Promise.withResolvers(),releaseImage=Promise.withResolvers();
+      await schedulePage.route('**/preview-photo/*.webp?*',async route=>{
+        imagePending.resolve();await releaseImage.promise;await route.continue();
+      });
       await tile.click();
-      await schedulePage.locator('.html-poster iframe[src^="/api/live-poster?"]').waitFor();
+      const frame=schedulePage.locator('.html-poster iframe[src^="/api/live-poster?"]');
+      const poster=schedulePage.locator('.html-poster');
+      await frame.waitFor();
+      try{
+        await Promise.race([imagePending.promise,delay(4500).then(()=>{throw Error('Missing preview request');})]);
+        assert.equal(await frame.evaluate(el=>getComputedStyle(el).opacity),'0');
+        assert.ok(await poster.locator('canvas').evaluate(el=>el.getContext('2d').getImageData(el.width/2,el.height/2,1,1).data[3]>0));
+      }finally{releaseImage.resolve();}
+      await poster.locator('canvas').waitFor({state:'detached'});
+      assert.equal(await frame.evaluate(el=>getComputedStyle(el).opacity),'1');
+      assert.ok(await frame.evaluate(el=>Array.from(el.contentDocument.fonts).some(f=>f.family.includes('Martian')&&f.status==='loaded')));
+      await schedulePage.unroute('**/preview-photo/*.webp?*');
       await schedulePage.keyboard.press('Escape');
       await schedulePage.locator('.qt-differences summary').click();
       const imported=schedulePage.waitForResponse(r=>r.url().endsWith('/api/import-event-description')&&r.request().method()==='POST');
@@ -484,10 +794,22 @@ test('panel writes → preview, export and public website read the same data acr
       await schedulePage.getByRole('tabpanel',{name:'Важные мероприятия',exact:true}).waitFor();
       assert.equal(new URL(schedulePage.url()).hash,'#important');
       await schedulePage.route('**/api/preview',route=>route.fulfill({status:503,contentType:'application/json',body:'{"error":"Qtickets unavailable"}'}));
+      const importantRequests=[];
+      schedulePage.on('request',req=>{if(req.url().includes('/api/'))importantRequests.push(new URL(req.url()).pathname);});
       await schedulePage.reload();
       const handles=schedulePage.locator('.order-grip');
       await handles.nth(1).waitFor();
+      assert.deepEqual(importantRequests,['/api/important-order']);
       const firstHandle=await handles.first().boundingBox(),secondHandle=await handles.nth(1).boundingBox();
+      await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+15);
+      await schedulePage.mouse.down();
+      await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+3);
+      await schedulePage.locator('.important-order .moving').waitFor();
+      await schedulePage.waitForFunction(y=>Math.abs(document.querySelector('.moving .order-grip').getBoundingClientRect().y-y)<1,secondHandle.y-12);
+      await schedulePage.keyboard.press('Escape');
+      await schedulePage.mouse.up();
+      assert.equal(await schedulePage.locator('.important-order .moving').count(),0);
+      assert.equal((await json(panel,'/api/important-order')).revision,initialOrder.revision);
       const saved=schedulePage.waitForResponse(r=>r.url().endsWith('/api/important-order')&&r.request().method()==='POST');
       await schedulePage.mouse.move(secondHandle.x+15,secondHandle.y+15);
       await schedulePage.mouse.down();
@@ -500,12 +822,12 @@ test('panel writes → preview, export and public website read the same data acr
       await schedulePage.goto(site);
       const links=schedulePage.locator('#important-events .story-link');
       await links.nth(1).waitFor();
+      await checkCenteredRow(schedulePage.locator('#important-events'));
       assert.deepEqual(await links.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),['/events/103-204','/events/101-202']);
       // Swiping changes the corners but never shifts or resizes the artwork.
       const frames=await links.evaluateAll(async nodes=>{
         const rail=document.getElementById('important-events');
         rail.style.width='240px';
-        rail.style.scrollSnapType='none';
         const frames=nodes.map(node=>({poses:[],gradient:getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage}));
         for(const x of [0,40,80,0]){
           rail.scrollLeft=x;
@@ -523,14 +845,18 @@ test('panel writes → preview, export and public website read the same data acr
               });
             });
             frames[i].poses.push(edges);
+            const opacity=Number(getComputedStyle(node).opacity);
+            if(opacity<0.3||opacity>1)throw Error('Important card opacity outside 30–100%');
+            const paint=getComputedStyle(node.querySelector('.story-rim'),'::before').backgroundImage;
+            if(paint!==frames[i].gradient)throw Error('Scrolling must preserve the gradient angle');
           });
         }
         rail.removeAttribute('style');
         return frames;
       });
       assert.notDeepEqual(frames[0].poses,frames[1].poses);
-      assert.equal(frames[0].gradient,frames[1].gradient);
-      assert.match(frames[0].gradient,/conic-gradient/);
+      assert.notEqual(frames[0].gradient,frames[1].gradient);
+      for(const frame of frames)assert.match(frame.gradient,/conic-gradient/);
       for(const {poses} of frames){
         assert.deepEqual(poses[0],poses.at(-1));
         assert.notDeepEqual(poses[0],poses[1],'Scrolling moves the corners, not just their curvature');
@@ -564,7 +890,7 @@ test('panel writes → preview, export and public website read the same data acr
       const page=await browser.newPage();
       await page.setContent(strFromU8(plugin['ui.html']));
       archive=await page.evaluate(async()=>{
-        const files=Object.entries({site:[375,210],important:[140,174],banner:[344,115],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
+        const files=Object.entries({site:[375,210],important:[140,174],banner:[344,115],opengraph:[1200,630],post:[1080,1350],qtickets:[640,379],story:[1080,1920]}).map(([format,size])=>{
           const [width,height]=format==='important'?[140,140]:size;
           const fields=['important','banner'].includes(format)?[]:[{field:'name',layer:'name',value:'Название',css:{color:'white'},rect:{x:4,y:4,w:100,h:20}}];
           return {format,name:format,label:format,size,width,height,iconOnly:format==='important',fields,groups:[],
@@ -594,13 +920,29 @@ test('panel writes → preview, export and public website read the same data acr
     }finally{await browser.close();}
     const bundle={key:solo,action:'bundle',archive};
     const plan=await json(panel,'/api/template-manage',bundle);
-    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','banner','post','qtickets','story']);
+    assert.deepEqual(plan.plan.map(v=>v.key),['site','important','banner','opengraph','post','qtickets','story']);
     assert.equal(plan.plan.find(v=>v.key==='banner').replace,true);
     const previewUrl='/api/web-template?'+new URLSearchParams({key:solo,format:'banner'});
     assert.match(await (await request(panel,previewUrl)).text(),/data:image\/webp;base64,/);
+    const socialUrl=async path=>{
+      const html=await (await request(site,path)).text();
+      return checkPage(html,path,path==='/'?null:name).image;
+    };
+    const brand=await socialUrl('/');
+    assert.match(brand,/^\/opengraph\/index.jpg/);
+    const originalPreview=await socialUrl('/events/101-202');
+    assert.match(originalPreview,/^\/opengraph\/101-202.jpg/);
     const defaultBanner=(await publicCard()).webLayouts.banner;
     assert.match(await (await request(site,defaultBanner)).text(),/data:image\/webp;base64,/);
     await json(panel,'/api/template-manage',{...bundle,apply:true,revision:plan.revision});
+    const updatedPreview=await socialUrl('/events/101-202');
+    assert.notEqual(updatedPreview,originalPreview);
+    assert.ok((await (await request(panel,'/api/template-preview?'+new URLSearchParams({key:solo,format:'opengraph'}))).text()).includes('#123456'));
+    const picture=await bytes(site,updatedPreview);
+    const socialMeta=await sharp(picture).metadata();
+    assert.deepEqual([socialMeta.format,socialMeta.width,socialMeta.height],['jpeg',1200,630]);
+    const rgb=await sharp(picture).extract({left:600,top:315,width:1,height:1}).raw().toBuffer();
+    assert.ok([18,52,86].every((v,i)=>Math.abs(rgb[i]-v)<4));
     for(const card of (await json(site,'/api/events')).events){
       for(const format of ['site','important','banner']){
         const layout=await request(site,card.webLayouts[format]);
@@ -615,9 +957,39 @@ test('panel writes → preview, export and public website read the same data acr
     try{
       const page=await viewer.newPage({reducedMotion:'reduce'});
       await page.setViewportSize({width:375,height:716});
-      await page.goto(site+'/events/101-202');
+      const apiRequest=Promise.withResolvers(),bannerRequest=Promise.withResolvers();
+      await page.route('**/api/events',route=>apiRequest.resolve(route),{times:1});
+      await page.route('**/event-layout/**',route=>bannerRequest.resolve(route),{times:1});
+      await page.goto(site+'/events/101-202',{waitUntil:'domcontentloaded'});
+      const heading=page.locator('.detail-heading h1'),tickets=page.locator('.session-tickets');
+      const cover=page.locator('.detail-hero > .placeholder-block');
+      assert.ok(await heading.isVisible());
+      assert.equal(await heading.textContent(),name);
+      assert.ok(await page.locator('.detail-info').isVisible());
+      assert.ok(await tickets.locator('a').isVisible());
+      assert.equal(await tickets.locator('a').getAttribute('href'),event.url);
+      assert.equal(await tickets.locator('button').count(),0);
+      assert.ok(await cover.isVisible());
+      assert.equal(await cover.evaluate(el=>getComputedStyle(el,'::after').animationName),'none');
+      const heroBounds=await page.locator('.detail-hero').boundingBox();
+      await (await apiRequest.promise).continue();
+      await tickets.locator('.buy-tickets').waitFor();
+      assert.equal(await tickets.locator('a').count(),0);
+      assert.equal(await tickets.locator('button').count(),1);
+      assert.ok(await page.locator('.detail-info').isHidden());
+      assert.deepEqual(await page.locator('.detail-hero').boundingBox(),heroBounds);
+      await page.evaluate(()=>document.fonts.ready);
+      assert.deepEqual(await page.evaluate(()=>{
+        const rect=s=>document.querySelector(s).getBoundingClientRect();
+        const gap=(a,b)=>rect(b).top-rect(a).bottom;
+        return [gap('.detail-heading','.session-tickets'),gap('.session-tickets','.description'),
+          gap('.description','.disclaimer'),...['h1','.detail-start','.description','.disclaimer p'].map(s=>getComputedStyle(document.querySelector(s)).fontSize)];
+      }),[24,48,48,'14px','10px','12px','12px']);
+      assert.ok(await cover.isVisible());
+      await (await bannerRequest.promise).continue();
       const banner=page.locator('.detail-hero iframe');
       await banner.contentFrame().locator('rect[fill="#123456"]').waitFor({state:'attached'});
+      await cover.waitFor({state:'detached'});
       for(const width of [393,320,768]){
         await page.setViewportSize({width,height:716});
         await page.waitForFunction(()=>{
@@ -720,7 +1092,7 @@ test('panel writes → preview, export and public website read the same data acr
       revision:(await json(panel,'/api/schedule-record?id=2')).revision,changes});
     await select('template',{template:four});
     assert.notDeepEqual(await bytes(panel,thumbnail),mini);
-    const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true};
+    const fourInput={...input,template:four,scope:'session',refreshPhoto:true,photoOnly:true,photoProvider:'aitunnel'};
     await assert.rejects(json(panel,'/api/render-posters',fourInput),/четырёх/);
     for(const [i,n] of lineup.slice(1).entries()){
       const face=await sharp({create:{width:64,height:64,channels:3,background:['#ff0000','#00ff00','#0000ff'][i]}}).png().toBuffer();
@@ -735,12 +1107,12 @@ test('panel writes → preview, export and public website read the same data acr
       await new Promise(resolve=>setTimeout(resolve,200));
     }
     assert.equal(phase,'done');
+    assert.equal((await json(panel,'/api/poster-jobs')).find(j=>j.id===fourJob.id)?.photoProvider,'aitunnel');
     assert.equal(edits,5);
     const withFour=await publicCard();assert.ok(withFour.photo);
     const renderedFour=await (await request(panel,'/api/live-poster?row=2&format=post')).text();
-    const sheet=renderedFour.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
-    assert.ok(sheet);
-    const assembled=await bytes(panel,sheet[0]);
+    assert.ok(previewPhotoUrl(renderedFour));
+    const assembled=await bytes(panel,originalUrl(renderedFour));
     for(const path of ['/api/web-template?format=site','/api/template-preview?format=post']){
       const preview=await (await request(panel,path+'&key='+encodeURIComponent(four))).text();
       assert.ok(preview.includes(assembled.toString('base64')));
@@ -816,8 +1188,8 @@ test('panel writes → preview, export and public website read the same data acr
     }finally{await battleBrowser.close();}
     for(const format of ['qtickets','post','story']){
       const html=await (await request(panel,'/api/live-poster?row=2&format='+format)).text();
-      const image=html.match(/\/preview-photo\/[a-f0-9]{64}\.png/);
-      assert.deepEqual(await bytes(panel,image[0]),processed);
+      assert.ok(previewPhotoUrl(html));
+      assert.deepEqual(await bytes(panel,originalUrl(html)),processed);
     }
     await select('session',{participants:[...lineup].reverse()});
     const changed=await publicCard();
@@ -836,7 +1208,7 @@ test('panel writes → preview, export and public website read the same data acr
     const restarted=await boot('publisher/server.mjs',siteCwd);
     assert.equal((await json(restarted,'/api/poster-jobs')).find(j=>j.id===job.id)?.phase,'done');
     assert.equal((await json(restarted,'/api/schedule-record?id=2')).record.caption,'Подпись во время обработки');
-    assert.deepEqual(await bytes(restarted,image[0]),processed);
+    assert.deepEqual(await bytes(restarted,originalUrl(html)),processed);
   }finally{
     await Promise.all(services.map(service=>service.stop()));
     await close(upstream);
@@ -931,6 +1303,88 @@ test('calendar review reads iCal and provod.ai, edits a draft, adds a session an
     assert.equal(session.records.length,2);assert.equal(session.local.description,'Исходное описание.');
     const repeated=await json(panel,'/api/calendar-review',{from:'2099-01-03',to:'2099-01-04'});
     assert.deepEqual([repeated.total,repeated.skipped],[0,2]);
+  }finally{
+    await browser?.close();
+    await Promise.all(services.map(service=>service.stop()));
+    await close(upstream);
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
+test('новая дата в панели получает правила Qtickets, изменения подтверждаются до отправки',{timeout:45000},async()=>{
+  const root=await mkdtemp(join(tmpdir(),'tomediya-price-check-'));
+  const services=[],writes=[];
+  const donor={...show,prices:[{id:7,default_price:600,color_theme:2,modifiers:[
+    {type:'date',value:'450',active_from:'2099-01-01T14:00:00+03:00',active_to:'2099-01-02T14:00:00+03:00',sales_count_value:''},
+    {type:'sales_count',value:'800',active_from:'',active_to:'',sales_count_value:'20'}
+  ]}],scheme_properties:{zones:{BAR:{price_id:'7'}}}};
+  const shows=[donor];
+  let selected=[];
+  const upstream=http.createServer(async(req,res)=>{
+    const url=new URL(req.url,'http://fixture');
+    const payload=JSON.parse(url.searchParams.get('payload'));
+    let data;
+    if(req.method==='GET'&&url.pathname.endsWith('/events'))data=[event];
+    else if(req.method==='GET'&&url.pathname.endsWith('/shows/202'))data=donor;
+    else if(req.method==='GET'&&url.pathname.endsWith('/shows')){
+      if(payload.select.includes('prices.id'))selected=payload.select;
+      data=shows;
+    }else if(req.method==='PUT'&&url.pathname==='/api/rest/v1/events/101'){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const submission=JSON.parse(Buffer.concat(chunks)).data.shows;
+      writes.push(submission);
+      shows.push({...submission[1],id:209,event_id:101,is_active:1});
+      data={id:101};
+    }else{res.writeHead(404);res.end();return;}
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({data,paging:{total:data.length}}));
+  });
+  let browser;
+  try{
+    const fixture=await listen(upstream);
+    const rows=['02.01.2099','09.01.2099'].map((date,i)=>({
+      'Название':name,'Дата':date,'Начало':'18:00','ID мероприятия Qtickets':101,'ID сеанса Qtickets':i===0?202:''
+    }));
+    importSchedule([headers,...rows.map(row=>headers.map(k=>row[k]||''))],join(root,'.publisher','schedule.sqlite'));
+    const service=await startService('publisher/server.mjs',root,{PATH:process.env.PATH,HOME:root,
+      TOMEDIYA_DATA_DIR:root,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture'});
+    services.push(service);
+    const {origin}=service;
+    browser=await launchRenderer();
+    const page=await browser.newPage({viewport:{width:375,height:815}});
+    page.setDefaultTimeout(7500);
+    await page.goto(origin);
+    await page.getByRole('button',{name:'Опубликовать сеанс',exact:true}).click();
+    assert.ok(selected.includes('prices.modifiers')&&selected.includes('prices.color_theme'));
+    const dialog=page.getByRole('dialog');
+    await dialog.getByText('Бар · 600',{exact:false}).waitFor();
+    await dialog.getByRole('button',{name:'По дате'}).click();
+    const manual=dialog.locator('.price-rule').last();
+    const manualPeriod=await manual.locator('input').evaluateAll(fields=>fields.map(field=>field.value));
+    await dialog.getByRole('button',{name:'Сдвинуть к новому сеансу'}).click();
+    assert.deepEqual(await manual.locator('input').evaluateAll(fields=>fields.map(field=>field.value)),manualPeriod);
+    const approve=dialog.getByRole('checkbox');
+    assert.ok(await approve.isDisabled());
+    await manual.getByRole('button',{name:'Удалить правило'}).click();
+    await approve.check();
+    await dialog.getByRole('button',{name:'Поднять правило'}).last().click();
+    assert.ok(!await approve.isChecked());
+    await dialog.getByLabel('Новая цена в рублях').first().fill('950');
+    assert.equal(writes.length,0);
+    assert.ok(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1));
+    await approve.check();
+    const submitted=page.waitForResponse(r=>r.url().endsWith('/api/publish-session'));
+    await dialog.getByRole('button',{name:'Опубликовать сеанс',exact:true}).click();
+    const response=await submitted;
+    assert.equal(response.status(),200,await response.text());
+    assert.equal(writes.length,1);
+    const [existing,added]=writes[0];
+    assert.deepEqual(existing,{id:202});
+    assert.deepEqual(added.scheme_properties.zones.BAR,{price_id:'#0'});
+    assert.deepEqual(added.prices,[{default_price:600,color_theme:2,modifiers:[
+      {...donor.prices[0].modifiers[1],value:'950'},
+      {...donor.prices[0].modifiers[0],active_from:'2099-01-08T14:00:00+03:00',active_to:'2099-01-09T14:00:00+03:00'}
+    ]}]);
   }finally{
     await browser?.close();
     await Promise.all(services.map(service=>service.stop()));

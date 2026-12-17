@@ -19,7 +19,7 @@ export async function loadCurrentEvents(api, now = Date.now(), editorial = false
     throw new Error('Не удалось получить все актуальные записи');
   }
   const shows = await list('shows',
-    ['id', 'event_id', 'is_active', 'start_date', 'deleted_at', 'prices.default_price',...(editorial?['open_date','finish_date','sale_finish_date','prices.id','scheme_properties']:[])],
+    ['id', 'event_id', 'is_active', 'start_date', 'deleted_at', 'prices.default_price',...(editorial?['open_date','finish_date','sale_finish_date','prices.id','prices.color_theme','prices.modifiers','scheme_properties']:[])],
     [...active, { column: 'start_date', operator: '>=', value: new Date(now).toISOString() }]);
   const byEvent = new Map();
   for (const show of shows) {

@@ -23,6 +23,7 @@ export function CalendarImport({close,saved}:{close:()=>void;saved:(message:stri
   const [review,setReview]=useState<Review>(),[rows,setRows]=useState<Row[]>([]);
   const [busy,setBusy]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState('');
   const mounted=useRef(true);
+  const [expanded,setExpanded]=useState<Set<string>>(new Set());
   async function load(){
     const status:Setup=await api('calendar-status');
     if(!mounted.current)return;
@@ -94,7 +95,7 @@ export function CalendarImport({close,saved}:{close:()=>void;saved:(message:stri
             {setup.connected&&<Button disabled={busy} onClick={()=>{setEditingFeed(false);setFeedUrl('');setError('');}}>Отмена</Button>}</div>
         </>:<>
           <div className="tools"><strong>{setup.name}</strong><Button disabled={busy} onClick={()=>setEditingFeed(true)}>Сменить ссылку iCal</Button></div>
-          <div className="tools"><label>С <input type="date" disabled={busy} value={from} onChange={e=>setFrom(e.target.value)}/></label>
+          <div className="calendar-range"><label>С <input type="date" disabled={busy} value={from} onChange={e=>setFrom(e.target.value)}/></label>
             <label>По <input type="date" disabled={busy} min={from} value={to} onChange={e=>setTo(e.target.value)}/></label></div>
           <p>Даты указаны по Томску. Записи выбранного периода будут отправлены в provod.ai для разбора.</p>
           <Button view="action" disabled={busy||!from||!to||to<from} onClick={()=>void run(analyze)}>Разобрать события</Button>
@@ -102,14 +103,21 @@ export function CalendarImport({close,saved}:{close:()=>void;saved:(message:stri
       </>}
       {busy&&!saving&&<p role="status">{review?'Разобрано '+rows.length+' из '+review.total+'…':'Загрузка…'}</p>}
       {review&&<>
-        <div className="tools"><strong>{from} — {to}</strong><Button disabled={busy} onClick={()=>{setReview(undefined);setRows([]);setError('');}}>Изменить период</Button></div>
+        <div className="tools"><strong>{from} — {to}</strong><Button disabled={busy} onClick={()=>{setReview(undefined);setRows([]);setExpanded(new Set());setError('');}}>Изменить период</Button></div>
         {review.skipped>0&&<p>Уже импортировано: {review.skipped}.</p>}
         {review.total===0&&<p>За этот период новых записей нет.</p>}
         {!complete&&!busy&&<Button onClick={()=>void run(analyze)}>Продолжить разбор</Button>}
         {rows.map(row=><section className="calendar-row" key={row.source.id}>
           <Checkbox checked={row.selected} disabled={busy} onUpdate={selected=>update(row.source.id,{selected})}>{row.source.title||'Без названия'} · {row.source.date} {row.source.time}</Checkbox>
-          <details><summary>Проверить и исправить</summary>
-            <fieldset disabled={busy}>
+          <details onToggle={event=>{
+            const open=event.currentTarget.open;
+            setExpanded(prev=>{
+              const next=new Set(prev);
+              if(open)next.add(row.source.id);else next.delete(row.source.id);
+              return next;
+            });
+          }}><summary>Проверить и исправить</summary>
+            {expanded.has(row.source.id)&&<fieldset disabled={busy}>
               <details><summary>Запись календаря</summary><p>{row.source.date} · {row.source.time||'Весь день'} · {row.source.location}</p><p className="calendar-text">{row.source.text||row.source.title}</p></details>
               <Choice label="Сохранить как" value={row.target} options={[{value:'',content:'Черновик нового мероприятия'},...review.targets.map(t=>({value:t.key,content:'Сеанс · '+t.name}))]} onChange={target=>update(row.source.id,{target})}/>
               {row.past&&<p>Прошедший сеанс скрыт в актуальном расписании.</p>}
@@ -117,7 +125,7 @@ export function CalendarImport({close,saved}:{close:()=>void;saved:(message:stri
               <label>Дата сеанса <input type="date" value={row.date} onChange={e=>update(row.source.id,{date:e.target.value})}/></label>
               <label>Начало по Томску <input type="time" value={row.time} onChange={e=>update(row.source.id,{time:e.target.value})}/></label>
               {row.target?input(row,'participants'):(Object.keys(labels) as Field[]).map(key=>input(row,key))}
-            </fieldset>
+            </fieldset>}
           </details>
           <small>{row.target?'Сеанс · '+review.targets.find(t=>t.key===row.target)?.name:'Черновик · '+row.changes.name}</small>
         </section>)}

@@ -65,7 +65,7 @@ function animateDisclaimer(box) {
   updateMotion();
 }
 
-async function playPhotos(container) {
+async function playPhotos(container,placeholder) {
   let deck=[], current=null;
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const available=[...eventPhotos];
@@ -89,6 +89,7 @@ async function playPhotos(container) {
       continue;
     }
     container.append(next);
+    if(!current)placeholder.remove();
     if(current){
       if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
         await next.animate([{opacity:0},{opacity:1}],{duration:300,easing:'linear'}).finished;
@@ -97,6 +98,7 @@ async function playPhotos(container) {
     current=next;
     if(available.length===1)break;
   }
+  if(!current)placeholder.remove();
 }
 
 function showDaySessions(event,events){
@@ -114,8 +116,7 @@ function showDaySessions(event,events){
   const list=new Intl.ListFormat('ru',{type:'conjunction'}).format([...new Set(times)]);
   select('.detail-start').replaceChildren(date,' '+list);
 
-  const container=select('.session-tickets');
-  container.replaceChildren();
+  const buttons=document.createDocumentFragment();
   const template=select('#session-ticket').content.firstElementChild;
   sessions.forEach((session,index)=>{
     const button=template.cloneNode(true);
@@ -131,8 +132,11 @@ function showDaySessions(event,events){
       button.onclick=()=>booking.openBooking(showId,session);
       if(session.id===event.id)prepare();
     }
-    container.append(button);
+    buttons.append(button);
   });
+  // Keep the server-rendered ticket link until the booking controls are ready.
+  select('.session-tickets').replaceChildren(buttons);
+  select('.detail-info').hidden=true;
 }
 
 try{
@@ -155,10 +159,12 @@ try{
       animateDisclaimer(box);
     }
     const hero=select('.detail-photos');
+    const placeholder=select('.detail-hero > .placeholder-block');
     if(event.webLayouts?.banner){
       const banner=document.createElement('iframe');
       banner.setAttribute('sandbox','');
       banner.tabIndex=-1;
+      banner.addEventListener('load',()=>placeholder.remove(),{once:true});
       banner.src=event.webLayouts.banner;
       hero.append(banner);
       // WebKit can paint positioned HTML inside an SVG foreignObject at its
@@ -167,9 +173,15 @@ try{
         banner.style.transform='scale('+entry.contentRect.width/banner.offsetWidth+')';
       }).observe(hero);
     }else{
-      void playPhotos(hero);
+      void playPhotos(hero,placeholder);
     }
-    status.hidden=true;select('#detail').hidden=false;
-
   }
-}catch{status.hidden=false;status.textContent='Не удалось обновить данные сеанса. ';const retry=document.createElement('button');retry.textContent='Повторить';retry.onclick=()=>location.reload();status.append(retry);}
+}catch{
+  select('.detail-hero').hidden=true;
+  status.hidden=false;
+  status.textContent='Не удалось обновить данные сеанса. ';
+  const retry=document.createElement('button');
+  retry.textContent='Повторить';
+  retry.onclick=()=>location.reload();
+  status.append(retry);
+}

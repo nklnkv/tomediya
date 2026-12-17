@@ -14,6 +14,8 @@ export STAGING_HOST
 config=/etc/tomediya-staging
 exec 9>"$SOURCE_REPO/staging-release.lock"
 flock -x 9
+site_status=401
+if grep -Fq 'auth_basic off; # tomediya-site-access' "$config/gateway.conf.template"; then site_status=200; fi
 repo=(git --git-dir="$SOURCE_REPO")
 "${repo[@]}" fetch --no-tags origin "refs/heads/$branch"
 export STAGING_SHA
@@ -102,7 +104,7 @@ activate() {
     response=$("${check[@]}" --fail --write-out '%{http_code} %header{x-release-revision}' https://panel.stage.tomediya.ru/account/login) || return 1
     [[ $response == "200 $STAGING_SHA" ]] || { echo "Unexpected panel response: $response" >&2; return 1; }
     status=$("${check[@]}" --write-out '%{http_code}' https://stage.tomediya.ru/) || return 1
-    [[ $status == 401 ]] || { echo "Stage returned $status, expected 401" >&2; return 1; }
+    [[ $status == "$site_status" ]] || { echo "Stage returned $status, expected $site_status" >&2; return 1; }
     return 0
   fi
   "${compose[@]}" up -d --no-build --wait --wait-timeout 120 || return 1
@@ -111,7 +113,7 @@ activate() {
   if [[ -n ${STAGING_CA:-} ]]; then trust=(--cacert "$STAGING_CA"); fi
   for port in 9543 9544; do
     path=/account/setup; expected=200
-    if [[ $port == 9544 ]]; then path=/; expected=401; fi
+    if [[ $port == 9544 ]]; then path=/; expected=$site_status; fi
     status=$(curl --silent --show-error --noproxy '*' --max-time 10 --retry 4 --retry-all-errors \
       --resolve "$STAGING_HOST:$port:127.0.0.1" "${trust[@]}" --output /dev/null --write-out '%{http_code}' \
       "https://$STAGING_HOST:$port$path") || return 1

@@ -1,4 +1,7 @@
 import {posterDocument} from './render-posters.mjs';
+import {join} from 'node:path';
+import {posterPhotoDirectory} from '../card-data-paths.mjs';
+import {previewHtml} from './poster-preview.mjs';
 import {existingPhoto,previewPhotoFile} from './poster-photo.mjs';
 import {capture,launchRenderer} from './html-posters.mjs';
 import {posterPixels} from './poster-pixels.mjs';
@@ -44,7 +47,7 @@ export async function livePoster(input,exportPng=false){
 }
 export async function posterForRow(row,input,exportPng,renderer){
   const {html,size,photo}=await posterMarkup(row,input,exportPng);
-  if(!exportPng)return photo?html.replaceAll('{{PHOTO}}','/preview-photo/'+photo+'?v='+encodeURIComponent(input.v||'')):html;
+  if(!exportPng)return previewHtml(html,photo&&join(posterPhotoDirectory,photo));
   const page=photo?html.replaceAll('{{PHOTO}}','data:image/png;base64,'+photo.toString('base64')):html;
   const browser=renderer??await launchRenderer();
   try{return await capture(browser,page,size,(posterPixels[input.format]||size)[0]/size[0]);}finally{if(!renderer)await browser.close();}

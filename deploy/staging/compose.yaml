@@ -10,6 +10,7 @@ services:
     restart: unless-stopped
     environment:
       HOST: 0.0.0.0
+      STAGING_SITE: "1"
       STAGING_SCHEDULE_PREVIEW: "1"
     networks: [isolated]
     volumes:

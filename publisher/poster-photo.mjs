@@ -21,8 +21,8 @@ async function loadOrCreate(names,key,keys,refresh,hooks,session){
     }
   }
   const photo=names.length===4&&!session.groupPhoto
-    ? await contactSheet(names,async name=>editPortrait(await renderSource([name]),hooks.submitting,'сольный концерт'),1024)
-    : await editPortrait(await renderSource(names,session.groupPhoto),hooks.submitting,session.template,session.groupPhoto);
+    ? await contactSheet(names,async name=>editPortrait(await renderSource([name]),hooks.submitting,'сольный концерт',false,session.photoProvider),1024)
+    : await editPortrait(await renderSource(names,session.groupPhoto),hooks.submitting,session.template,session.groupPhoto,session.photoProvider);
   await hooks.save(photo);
   await mkdir(folder,{recursive:true});
   const temp=file+'.'+randomUUID()+'.tmp';

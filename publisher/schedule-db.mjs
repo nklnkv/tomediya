@@ -28,6 +28,26 @@ function transaction(db,fn){
   db.exec('BEGIN IMMEDIATE');
   try{const result=fn();db.exec('COMMIT');return result;}catch(e){db.exec('ROLLBACK');throw e;}
 }
+export function withScheduleDatabase(write,fn){
+  const db=connect(write);
+  try{return write?transaction(db,()=>fn(db)):fn(db);}finally{db.close();}
+}
+// Session participant values double as portrait filenames and generated poster cache keys.
+// Only translate names at the panel boundary so renaming cannot orphan existing artwork.
+export const participantKey=name=>normalizeName(name.normalize('NFC')).replaceAll('ё','е');
+function participantMapper(db,from,to){
+  if(!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='comedian_profiles'").get())return name=>name;
+  const exact=new Map(),normalized=new Map();
+  for(const row of db.prepare('SELECT portrait,name FROM comedian_profiles').all()){
+    const key=participantKey(row[from]);
+    exact.set(row[from],row[to]);
+    normalized.set(key,normalized.has(key)?null:row[to]);
+  }
+  return name=>exact.get(name)??normalized.get(participantKey(name))??name;
+}
+export function displayParticipant(){
+  return withScheduleDatabase(false,db=>participantMapper(db,'portrait','name'));
+}
 function indexLegacySessions(db){
   db.exec('CREATE TABLE IF NOT EXISTS imported_sessions AS SELECT id, "Название" AS name, "Дата" AS date, "Начало" AS time FROM sessions');
 }
@@ -134,7 +154,7 @@ export function saveImportantOrder({keys,revision,removeKey}){
   });
 }
 function mutate(fn){
-  const db=connect(true);try{return transaction(db,()=>{ensureEventColumns(db);return fn(db);});}finally{db.close();}
+  return withScheduleDatabase(true,db=>{ensureEventColumns(db);return fn(db);});
 }
 function update(db,id,fields){
   const keys=Object.keys(fields);
@@ -292,7 +312,8 @@ function editScheduleIn(db,{mode,id,revision,fieldRevision,changes={}},matchedEv
       if(['front','other','bar','general'].includes(k)&&v&&!/^\d+(?:[.,]\d{1,2})?$/.test(String(v).replace(/[\s₽]/g,'')))throw Error('Введите цену в рублях.');
       if(k==='participants'){
         if(!Array.isArray(v)||v.length>8||v.some(x=>typeof x!=='string'))throw Error('Можно выбрать до восьми участников.');
-        participantNames.forEach((h,i)=>fields[h]=(v[i]||'').trim());
+        const portrait=participantMapper(db,'name','portrait');
+        participantNames.forEach((h,i)=>fields[h]=portrait((v[i]||'').trim()));
       }else if(Object.hasOwn(columns,k)&&typeof v==='string')fields[columns[k]]=k==='disclaimer'?normalizeDisclaimer(v):v.trim();
       else throw Error('Неизвестное поле расписания.');
     }

@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Run as root on the staging host. Only the public website's location changes.
+set -euo pipefail
+die(){ echo "$*" >&2; exit 1; }
+case "${1:-}" in
+  public) expected=200 ;;
+  private) expected=401 ;;
+  *) die "Используйте site-access public или site-access private." ;;
+esac
+[[ $EUID == 0 ]] || die 'Запустите от root на VPS.'
+config=/etc/tomediya-staging
+template=$config/gateway.conf.template
+release=/usr/local/sbin/tomediya-staging-release
+gateway=tomediya-staging-gateway-1
+source "$config/release.conf"
+exec 9>"${SOURCE_REPO:?}/staging-release.lock"
+flock -w 600 9 || die 'Идёт выкладка стенда. Повторите после её окончания.'
+umask 077
+work=$(mktemp -d)
+changed=0
+reload(){
+  docker exec "$gateway" /docker-entrypoint.d/20-envsubst-on-templates.sh &&
+  docker exec "$gateway" nginx -t &&
+  docker exec "$gateway" nginx -s reload
+}
+finish(){
+  result=$?
+  trap - EXIT INT TERM HUP
+  if (( result && changed )); then
+    echo 'Проверка не прошла. Восстанавливаю прежние настройки.' >&2
+    cat "$work/template" > "$template"
+    install -m 0755 "$work/release" "$release"
+    reload || die "Проверьте шлюз вручную. Резервные копии в $work"
+  fi
+  rm -rf "$work"
+  exit "$result"
+}
+trap finish EXIT
+trap 'exit 1' INT TERM HUP
+cp "$template" "$work/template"
+cp "$release" "$work/release"
+# The host-mounted file must be the one Nginx will read on the next restart.
+mounted=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/etc/nginx/templates/default.conf.template"}}{{.Source}}{{end}}{{end}}' "$gateway")
+[[ $mounted == "$template" ]] || die "Неожиданный шаблон шлюза: $mounted"
+docker exec "$gateway" cat /etc/nginx/templates/default.conf.template | cmp - "$template"
+if [[ -n ${2:-} ]]; then
+  [[ $2 =~ ^[0-9a-f]{40}$ ]] || die 'Нужен полный SHA коммита.'
+  git --git-dir="$SOURCE_REPO" show "$2:deploy/staging/release" > "$work/new-release"
+else
+  cp "$(dirname "$0")/release" "$work/new-release"
+fi
+bash -n "$work/new-release"
+if ! cmp -s "$release" "$work/new-release"; then
+  # Only upgrade the known pre-switch release script. Never overwrite local modifications.
+  [[ $(git hash-object "$release") == bd055be9aaca72b0af269d15bcac7c0eb6ee7e01 ]] ||
+    die 'На VPS другая версия tomediya-staging-release. Настройки не изменены.'
+fi
+python3 - "$work" "$1" <<'PY'
+from pathlib import Path
+import sys
+work=Path(sys.argv[1])
+text=(work/'template').read_text()
+private='auth_basic "Tomediya staging";'
+public='auth_basic off; # tomediya-site-access'
+blocks=text.split('server {')
+sites=[block for block in blocks[1:] if 'set $backend website:3000;' in block]
+if len(sites)!=1 or 'publisher:3010' in sites[0] or 'auth_basic_user_file ' not in sites[0] or sites[0].count(private)+sites[0].count(public)!=1:
+    raise SystemExit('Неизвестная конфигурация афиши. Настройки не изменены.')
+old=sites[0]
+new=old.replace(private,public) if sys.argv[2]=='public' else old.replace(public,private)
+(work/'new-template').write_text(text.replace(old,new,1))
+PY
+check(){
+  local url=$1 want=$2 status
+  for attempt in {1..10}; do
+    status=$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$url") || status=000
+    if [[ $status == "$want" ]]; then echo "$url HTTP $status"; return; fi
+    sleep 1
+  done
+  die "$url HTTP $status, ожидался $want"
+}
+changed=1
+if ! cmp -s "$release" "$work/new-release"; then install -m 0755 "$work/new-release" "$release"; fi
+# Keep the inode of the gateway's read-only bind mount.
+cat "$work/new-template" > "$template"
+reload
+sleep 1
+check https://stage.tomediya.ru/ "$expected"
+check https://stage.tomediya.ru/opengraph/index.jpg "$expected"
+check https://panel.stage.tomediya.ru/api/preview 401
+echo "Готово: stage.tomediya.ru — $1"

@@ -4,8 +4,8 @@ import {validateHtml} from './html-posters.mjs';
 
 const sameSize=(a,b)=>a[0]===b[0]&&a[1]===b[1];
 const validSize=s=>Array.isArray(s)&&s.length===2&&s.every(n=>Number.isInteger(n)&&n>0&&n<=2400);
-const names={qtickets:'Qtickets',post:'Пост',story:'Сторис',site:'Блок сайта',important:'Важное мероприятие',banner:'Баннер мероприятия'};
-const standard={qtickets:[640,379],post:[1080,1350],story:[1080,1920],site:[375,210],important:[140,174],banner:[344,115]};
+const names={qtickets:'Qtickets',post:'Пост',story:'Сторис',site:'Блок сайта',important:'Важное мероприятие',banner:'Баннер мероприятия',opengraph:'Open Graph'};
+const standard={qtickets:[640,379],post:[1080,1350],story:[1080,1920],site:[375,210],important:[140,174],banner:[344,115],opengraph:[1200,630]};
 export async function readBundle(base64){
   if(typeof base64!=='string'||base64.length>24_000_000)throw Error('Выберите ZIP до 18 МБ.');
   const zip=await fromBufferPromise(Buffer.from(base64,'base64'),{lazyEntries:true});
@@ -52,7 +52,7 @@ export function planBundle(variants,extra,choices={},web={}){
     if(key&&key!=='new'){
       if(assigned.has(key))throw Error('Два макета для одного формата: '+key);
       assigned.add(key);
-      if(['post','story','qtickets','banner'].includes(key)&&!sameSize(v.canvas,standard[key]))throw Error(v.label+': ожидается '+standard[key].join(' × '));
+      if(['post','story','qtickets','banner','opengraph'].includes(key)&&!sameSize(v.canvas,standard[key]))throw Error(v.label+': ожидается '+standard[key].join(' × '));
     }
     if(v.iconOnly&&key!=='important')throw Error('Слой icon предназначен для важного мероприятия.');
     validateHtml(v.html,{requireName:!!key&&!['important','banner'].includes(key)});

@@ -1,4 +1,4 @@
-import {readFile} from 'node:fs/promises';
+import {sendPanelAsset} from './panel-assets.mjs';
 import {revision} from './release-revision.mjs';
 import QRCode from 'qrcode';
 import {lifetime,newSeed} from './access.mjs';
@@ -23,11 +23,11 @@ async function fields(req){
 }
 const writes=new Set([
   'important-order','binding-review','binding-save',
-  'calendar-feed','calendar-review','calendar-analyze','calendar-save','schedule-save','delete-draft','delete-session','templates','template-manage','comedians','replace-portrait','export-poster',
-  'week-assets','photo-source','drive-upload','publish','publish-session','publish-cover','update-event-field','import-event-description','reconcile',
+  'calendar-feed','calendar-review','calendar-analyze','calendar-save','schedule-save','delete-draft','delete-session','templates','template-manage','comedian-profiles','comedians','replace-portrait','export-poster',
+  'week-assets','photo-source','provod-check','aitunnel-check','drive-upload','publish','publish-session','publish-cover','update-event-field','import-event-description','reconcile',
   'sync-ids','result','render-posters','drive-connect'
 ].map(path=>'/api/'+path));
-const reads=new Set(['calendar-status','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','poster-thumbnail','drive-status','comedians','preview'].map(p=>'/api/'+p));
+const reads=new Set(['calendar-status','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','poster-thumbnail','drive-status','comedian-profiles','comedians','preview'].map(p=>'/api/'+p));
 export function accountGate(store,origin){
   return async function gate(req,res,path){
     const key=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
@@ -45,8 +45,7 @@ export function accountGate(store,origin){
         if(path==='/account/status'){res.writeHead(who?204:401);res.end();return;}
         if(publicAssets.has(path)){
           const [file,type]=publicAssets.get(path);
-          res.setHeader('Content-Type',type);
-          res.end(await readFile(new URL(file,import.meta.url)));return;
+          await sendPanelAsset(req,res,file,type);return;
         }
         if(path==='/account/login'){
           if (/^[0-9a-f]{40}$/.test(revision)) res.setHeader('X-Release-Revision',revision);
