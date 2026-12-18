@@ -42,6 +42,19 @@ header {
 :is(.header-blur,.calendar-blur) i:nth-child(5) { --radius:20px; --solid:8%; --end:36% }
 header a { z-index:1; pointer-events:auto }
 header img,.rail img { display:block }
+header a:has(.logo-lights) { position:relative }
+.logo-lights {
+  position:absolute; inset:0; width:100%; height:100%; overflow:visible; pointer-events:none;
+}
+@media (prefers-reduced-motion:no-preference) {
+  .logo-lights .emission { animation:twinkle 4s ease-in-out infinite }
+  @keyframes twinkle {
+    0%,23%,100% { opacity:1 }
+    39%,49% { opacity:.05 }
+    63%,70% { opacity:.9 }
+    84% { opacity:.2 }
+  }
+}
 main { max-width:1200px; margin:auto; --gutter:16px; --day-gap:48px; --card-gap:16px }
 #important-events { display:flex; gap:8px; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain; scrollbar-width:none; padding:16px var(--gutter) calc(var(--day-gap) - var(--card-gap)); scroll-padding-inline:var(--gutter) }
 #important-events::-webkit-scrollbar { display:none }

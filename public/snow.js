@@ -1,3 +1,5 @@
+import {random, sampleScroll, updateBank, advanceClump} from './snow-physics.js';
+
 // The falling snow lives in viewport coordinates. Each drift belongs to its
 // card so scrolling, hover and the 3D edge transitions move them together.
 const motion = matchMedia('(prefers-reduced-motion: no-preference)');
@@ -34,7 +36,6 @@ function resize(ctx, w, h, ratio) {
   ctx.setTransform(ratio,0,0,ratio,0,0);
 }
 
-const random = (lo,hi) => lo + Math.random() * (hi-lo);
 const tau = Math.PI * 2;
 const density = 1.24;
 
@@ -55,6 +56,7 @@ function measure(node) {
     bank.target = new Float32Array(count+1);
     bank.powder = new Float32Array(count+1);
     bank.depth = new Float32Array(count+1);
+    bank.packed = new Float32Array(count+1);
     bank.limit = Array.from(bank.depth, (_,i) => {
       const t = i/count;
       const wave = Math.sin(i*drift+phase) + .65*Math.sin(i*.75-phase);
@@ -148,7 +150,6 @@ const clumps = [];
 const content = document.querySelector('.page-content');
 const stories = document.getElementById('important-events');
 const horizontal = {}, vertical = {};
-const gravity = 1250; // CSS pixels per second squared
 
 function resetMotion() {
   clumps.length = 0;
@@ -156,91 +157,10 @@ function resetMotion() {
   horizontal.speed = vertical.speed = 0;
 }
 
-// Use scroll positions, not card bounds: hover, layout and the breathing
-// animation of the first story must never shake the snow loose.
-function sampleScroll(axis, position, dt) {
-  const delta = position - (axis.position ?? position);
-  axis.position = position;
-  axis.before = axis.speed || 0;
-  const speed = Math.max(-1200, Math.min(1200,delta/dt));
-  axis.speed = axis.before + (speed-axis.before) * (1-Math.exp(-dt/.055));
-  axis.acceleration = (axis.speed-axis.before)/dt;
-  axis.delta = delta;
-}
-
-function shed(bank) {
-  const {depth, target, powder, small, scale, span} = bank;
-  const vx = small ? horizontal.before : 0, vy = vertical.before;
-  const speed = Math.max(Math.hypot(vx,vy), Math.hypot(small ? horizontal.speed : 0,vertical.speed));
-  if (speed < 80) {
-    if (speed < 20) bank.cracks = null;
-    return;
-  }
-  // Downward acceleration unloads the ledge. Sideways acceleration shears
-  // the crust, and air resistance strips a little powder off a fast card.
-  const shear = small ? Math.abs(horizontal.acceleration) : 0;
-  const lift = Math.max(0,vertical.acceleration-gravity)/2100 + Math.max(0,shear-600)/4200;
-  const load = Math.min(1,(speed-80)/130)*lift + Math.max(0,speed**2-200**2)/800**2;
-  if (load < .04) return;
-  // Start at the previous edge, before the card accelerated away.
-  const edgeX = bank.left + bank.start*scale - (small ? horizontal.delta : 0);
-  const edgeY = bank.top + bank.base*scale - vertical.delta;
-  if (edgeY < -12 || edgeY > height+12) return;
-  if (!bank.cracks) {
-    bank.cracks = [];
-    for (let start=1; start<depth.length-1;) {
-      const end = Math.min(depth.length-1,start+Math.floor(random(3,small ? 8 : 10)));
-      bank.cracks.push({start,end,grip:random(.04,1)});
-      start = end;
-    }
-  }
-  const step = span/(depth.length-1);
-  for (const cut of bank.cracks) {
-    if (load < cut.grip || cut.free || clumps.length >= 96) continue;
-    cut.free = true;
-    if (edgeX+cut.end*step*scale < 0 || edgeX+cut.start*step*scale > width) continue;
-    // Detach a contiguous layer. Keep a little frost, and remove the same
-    // fraction of pending snow so it cannot pop back after the scroll.
-    const grains = [];
-    let mass = 0, centre = 0;
-    for (let i=cut.start; i<cut.end; i++) {
-      if (depth[i] < .65) continue;
-      const fraction = random(.63,.94);
-      const amount = depth[i]*fraction;
-      const r = Math.sqrt(amount*step/Math.PI);
-      grains.push({x:i*step, y:amount/2-depth[i], r, offset:random(-1.25,1.25)*r});
-      mass += amount;
-      centre += i*step*amount;
-      depth[i] -= amount;
-      target[i] *= 1-fraction;
-      powder[i] *= 1-fraction;
-    }
-    if (!mass) continue;
-    bank.dirty = true;
-    centre /= mass;
-    for (const g of grains) g.x -= centre;
-    clumps.push({
-      grains, scale, age:0, angle:Math.atan(bank.slope), spin:random(-4,4),
-      x:edgeX+centre*scale, y:edgeY+bank.slope*centre*scale,
-      vx:vx+random(-48,48), vy:vy+random(-30,30),
-      drag:random(.8,1.25)*(1.6+6/Math.sqrt(mass*step))
-    });
-  }
-}
-
 function fall(dt, wind) {
   for (let i=clumps.length-1; i>=0; i--) {
     const c = clumps[i];
-    c.age += dt;
-    // The pieces retain the card's momentum at release. Gravity and drag
-    // now act in viewport space, independently of any subsequent scrolling.
-    const damping = Math.exp(-c.drag*dt);
-    const travel = (1-damping)/c.drag, terminal = gravity/c.drag;
-    c.x += wind*dt + (c.vx-wind)*travel;
-    c.y += terminal*dt + (c.vy-terminal)*travel;
-    c.vx = wind + (c.vx-wind)*damping;
-    c.vy = terminal + (c.vy-terminal)*damping;
-    c.angle += c.spin*dt;
+    advanceClump(c,dt,wind);
     if (c.y > height+24 || c.x < -24 || c.x > width+24 || c.age > 3) {
       clumps.splice(i,1);
       continue;
@@ -300,7 +220,7 @@ function drawFlake(f, time) {
 function tick(now) {
   if (document.getElementById('booking')?.open) return;
   frame = requestAnimationFrame(tick);
-  if (now-last < 1000/40) return;
+  if (now-last < (clumps.length ? 15 : 25)) return;
   const dt = Math.min((now-last)/1000,.065);
   last = now;
   const time = now/1000;
@@ -320,14 +240,81 @@ function tick(now) {
       flakes[i] = newFlake(false);
     } else drawFlake(f,time);
   }
+  const scene = {horizontal,vertical,clumps,width,height};
   for (const bank of banks) {
-    shed(bank);
+    updateBank(bank,dt,scene);
     if (!bank.dirty) continue;
     settleBank(bank,dt);
     paintBank(bank);
   }
   fall(dt,wind);
 }
+
+function hangLights(logo) {
+  const colors = ['#ff4980','#ffdd34','#27e9d2'];
+  // Fixed clusters 2.65 units outside the first path in header-logo.svg.
+  // Store the local outward angle too: uneven gaps skew it at the corners
+  // if we estimate it from the two neighbouring lights.
+  const leds = [
+    [4.1,.5,-15],[11.6,.2,4],[28.6,-.1,0],[50.1,-.6,-4],[58.9,-.8,-8],[69.7,-1,5],
+    [89.7,-1.4,1],[102.9,-1.7,-3],[109.7,-1.8,-7],[130.4,-2.2,6],[146.5,-2.6,2],[155.9,-2.2,15],
+    [160.5,8.3,90],[159.5,18,104],[149.6,27.6,-176],[132.7,27.3,-179],[125.7,27.2,-183],
+    [112.5,27,-187],[89.9,26.5,-174],[81.1,26.4,-178],[66.8,26.1,-182],[45.2,25.7,-186],
+    [37.9,25.5,-173],[27.9,25.3,-177],[8.9,25,-181],[-2.3,19.2,-108],[-2.6,9.3,-82]
+  ];
+  const lamps = leds.map(([x,y,angle],i)=>{
+    const tone = i%colors.length;
+    const period = 3400+i*317%1100;
+    return `<g class="led" transform="translate(${x} ${y}) rotate(${angle}) scale(.66 1)" color="${colors[tone]}">
+      <use href="#led-lens"/>
+      <use class="emission" href="#led-light-${tone}" style="animation-duration:${period}ms;animation-delay:-${i*1373%period}ms"/>
+      <use href="#led-reflection"/>
+    </g>`;
+  });
+  logo.insertAdjacentHTML('beforeend',`<svg class="logo-lights" viewBox="0 0 158 25" aria-hidden="true" focusable="false">
+    <defs>
+      <path id="led-dome" d="M-1.26 1L-1.2-.5a1.2 1.2 0 0 1 2.4 0L1.26 1Q1.27 1.32 1 1.37Q0 1.56-1 1.37Q-1.27 1.32-1.26 1Z"/>
+      <linearGradient id="led-glass">
+        <stop stop-color="#fff" stop-opacity=".6"/>
+        <stop offset=".18" stop-color="#fff" stop-opacity=".14"/>
+        <stop offset=".52" stop-opacity=".22"/>
+        <stop offset=".83" stop-opacity=".52"/>
+        <stop offset="1" stop-color="#fff" stop-opacity=".5"/>
+      </linearGradient>
+      <g id="led-lens">
+        <use href="#led-dome" fill="currentColor" opacity=".31"/>
+        <path d="M-.57 1.2V.12H-.4V1.2ZM.18 1.2V.44L-.24-.08H.76L.43.44V1.2Z" fill="#faf7e9" opacity=".46"/>
+        <use href="#led-dome" fill="url(#led-glass)"/>
+      </g>
+      <g id="led-reflection" fill="none" stroke="white" stroke-linecap="round">
+        <path d="M-.8-.43Q-.78-1.1-.22-1.24" stroke-width=".34" opacity=".85"/>
+        <path d="M-.97 1.11Q0 1.37.97 1.11" stroke-width=".18" opacity=".48"/>
+      </g>
+      ${colors.map((color,i)=>`<radialGradient id="led-halo-${i}">
+        <stop stop-color="${color}" stop-opacity=".98"/>
+        <stop offset=".18" stop-color="${color}" stop-opacity=".68"/>
+        <stop offset=".36" stop-color="${color}" stop-opacity=".27"/>
+        <stop offset=".65" stop-color="${color}" stop-opacity=".075"/>
+        <stop offset="1" stop-color="${color}" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="led-core-${i}" cy=".56" r=".61">
+        <stop offset=".16" stop-color="#fffef0"/>
+        <stop offset=".44" stop-color="${color}"/>
+        <stop offset=".8" stop-color="${color}" stop-opacity=".32"/>
+        <stop offset="1" stop-color="${color}" stop-opacity=".8"/>
+      </radialGradient>
+      <g id="led-light-${i}">
+        <ellipse rx="10" ry="7" fill="url(#led-halo-${i})"/>
+        <use href="#led-dome" fill="url(#led-core-${i})"/>
+        <rect x="-.33" y="-.45" width=".66" height="1" rx=".26" fill="#fffff4"/>
+      </g>`).join('')}
+    </defs>
+    ${lamps.join('')}
+  </svg>`);
+}
+
+const logo = document.querySelector('header img[src="/header-logo.svg"]')?.parentElement;
+if (logo) hangLights(logo);
 
 const toggle = document.createElement('button');
 toggle.type = 'button';

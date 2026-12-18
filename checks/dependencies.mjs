@@ -66,6 +66,10 @@ async function checkSnow(browser,site){
     const sky=page.locator('.snowfall');
     const toggle=page.getByRole('button',{name:'Снег'});
     await sky.waitFor();
+    const lights=page.locator('header .logo-lights');
+    await lights.waitFor();
+    assert.ok(await lights.evaluate(el=>getComputedStyle(el).pointerEvents==='none' &&
+      el.getAttribute('aria-hidden')==='true' && el.getAnimations({subtree:true}).length>1));
     assert.ok(await sky.evaluate(el=>{
       const rect=el.getBoundingClientRect();
       return rect.top>document.querySelector('header').getBoundingClientRect().bottom &&
@@ -125,6 +129,7 @@ async function checkSnow(browser,site){
     await sky.waitFor();
     await page.emulateMedia({reducedMotion:'reduce'});
     await sky.waitFor({state:'detached'});
+    assert.equal(await lights.evaluate(el=>el.getAnimations({subtree:true}).length),0);
     assert.equal(await page.locator('.snow-cap:visible,.snow-toggle:visible').count(),0);
     await page.emulateMedia({reducedMotion:'no-preference'});
     await sky.waitFor();
