@@ -56,6 +56,24 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
 .event-list-item { container-type:inline-size; min-width:0; scroll-margin-top:calc(var(--header-height) + var(--day-gap)) }
 .event-list-item { align-self:stretch }
 .event-face { height:100% }
+.event-poster { position:relative }
+.snowfall,.snow-cap { pointer-events:none; user-select:none }
+/* Keep the moving canvas clear of both backdrop filters, including rounding. */
+.snowfall {
+  position:fixed; inset:calc(var(--header-height) + 4px) 0 auto; width:100%; z-index:1;
+  height:calc(100% - var(--header-height) - var(--snow-footer,0px) - 8px);
+}
+body:has(> nav) .snowfall { --snow-footer:calc(var(--calendar-height,159px) + env(safe-area-inset-bottom)) }
+.snow-cap { position:absolute; top:-14px; left:0; width:100%; height:28px }
+body:has(#booking[open]) .snowfall { visibility:hidden }
+body:not(.snowing) .snow-cap { display:none }
+.snow-toggle {
+  position:absolute; right:max(8px,50% - 560px); width:44px; height:44px;
+  display:grid; place-items:center; background:none; color:var(--text); pointer-events:auto;
+}
+.snow-toggle[aria-pressed=false] { color:var(--muted) }
+.snow-toggle[aria-pressed=true] g { display:none }
+@media (hover:hover) { .snow-toggle:hover { color:var(--yellow) } }
 .event-list-item h2,.shortcuts button,#booking-title { font-size:12px; line-height:12px }
 .event-list-item h2 { display:none; margin:0 0 var(--card-gap); text-align:center; text-box:trim-both cap alphabetic }
 .event-list-item[id] h2 { display:block }
@@ -75,9 +93,9 @@ h2,.buy,.shortcuts button,.card h3 { font-weight:1000; font-variation-settings:"
   .at-scroll-edge > .event-face { translate:0 0 var(--wheel-depth,0px); rotate:x var(--wheel-tilt,0deg) }
 }
 @media (hover:hover) and (pointer:fine) and (prefers-reduced-motion:no-preference) {
-  #events .event-card { transition:scale 160ms ease-out, transform 140ms ease-out }
+  #events .event-poster { transition:scale 160ms ease-out, transform 140ms ease-out }
   #important-events .story-link:hover > .story-face,
-  #events .event-card:hover { scale:1.025 }
+  #events .event-poster:hover { scale:1.025 }
 }
 .btn-accent { background:var(--yellow); color:var(--bg); border-radius:4px; text-decoration:none; padding:12px 9px }
 .empty,#status,#retry,footer { text-align:center }

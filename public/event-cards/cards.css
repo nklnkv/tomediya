@@ -39,8 +39,8 @@ article.event-card { border-radius:8px }
 .event-card[data-color=aqua] { background:var(--aqua) }
 .has-detail { cursor:pointer }
 @media (prefers-reduced-motion:no-preference) {
-  .has-detail { transition:transform 140ms ease-out }
-  .has-detail.is-pressed {
+  .event-poster { transition:transform 140ms ease-out }
+  .event-poster:has(> .is-pressed) {
     transform:translateY(2px) scale(.99);
     transition-duration:65ms;
     animation:card-hold-shake 200ms ease-in-out 1s infinite;

@@ -54,6 +54,84 @@ async function request(origin,path,body){
 async function json(origin,path,body){return (await request(origin,path,body)).json();}
 async function bytes(origin,path,body){return Buffer.from(await (await request(origin,path,body)).arrayBuffer());}
 
+async function checkSnow(browser,site){
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  try{
+    await page.clock.install();
+    const events=Array.from({length:8},(_,i)=>({
+      id:'101-'+(202+i),title:name,start:new Date(Date.UTC(2099,0,i+1,13)).toISOString(),important:i===0,url:'/'
+    }));
+    await page.route('**/api/events',route=>route.fulfill({json:{events}}));
+    await page.goto(site);
+    const sky=page.locator('.snowfall');
+    const toggle=page.getByRole('button',{name:'Снег'});
+    await sky.waitFor();
+    assert.ok(await sky.evaluate(el=>{
+      const rect=el.getBoundingClientRect();
+      return rect.top>document.querySelector('header').getBoundingClientRect().bottom &&
+        rect.bottom<document.querySelector('nav').getBoundingClientRect().top &&
+        getComputedStyle(el).pointerEvents==='none' && el.ariaHidden==='true';
+    }));
+    await page.locator('.story-icon .snow-cap').first().waitFor();
+    // Measure the actual ridge, excluding the moving flakes on the other canvas.
+    // Even several landings together should grow over many frames.
+    const sample=await page.evaluateHandle(()=>({frames:0,previous:null}));
+    await page.waitForFunction(state=>{
+      const el=document.querySelector('.event-poster .snow-cap');
+      if(!el)return false;
+      const {width,height}=el;
+      const pixels=el.getContext('2d').getImageData(0,0,width,height).data;
+      const columns=new Uint32Array(width);
+      for(let i=0;i<width*height;i++)columns[i%width]+=pixels[4*i+3];
+      if(state.previous){
+        const scale=width/el.clientWidth;
+        const growth=columns.some((v,i)=>v>state.previous[i]);
+        if(columns.some((v,i)=>v-state.previous[i]>255*scale))throw Error('Snow jumped over a pixel in one frame');
+        if(growth)state.frames++;
+      }
+      state.previous=columns;
+      return state.frames>=8;
+    },sample,{timeout:10000});
+    await sample.dispose();
+    // Let a ridge form, then check how much of it stays on the moving card.
+    await page.clock.runFor(15000);
+    const coverage=()=>page.locator('.event-poster .snow-cap').first().evaluate(el=>{
+      const pixels=el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+      let sum=0;
+      for(let i=3;i<pixels.length;i+=4)sum+=pixels[i];
+      return sum;
+    });
+    const before=await coverage();
+    const content=page.locator('.page-content');
+    for(let i=0;i<8;i++){
+      await content.evaluate(el=>el.scrollTop+=2);
+      await page.clock.runFor(48);
+    }
+    const slow=await coverage();
+    assert.ok(before>0 && slow>=before*.99,'Snow should stick during slow scrolling');
+    await content.evaluate(el=>el.scrollTop+=110);
+    await page.clock.runFor(160);
+    const fast=await coverage();
+    assert.ok(fast>0 && fast<slow*.8,'A flick should dislodge snow and leave some frost');
+    assert.ok(await page.locator('.snow-cap').evaluateAll(nodes=>nodes.every(el=>
+      getComputedStyle(el).pointerEvents==='none' && el.ariaHidden==='true')));
+    await toggle.tap();
+    await sky.waitFor({state:'detached'});
+    assert.equal(await page.locator('.snow-cap:visible').count(),0);
+    await page.reload();
+    await toggle.waitFor();
+    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
+    await toggle.tap();
+    await sky.waitFor();
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await sky.waitFor({state:'detached'});
+    assert.equal(await page.locator('.snow-cap:visible,.snow-toggle:visible').count(),0);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await sky.waitFor();
+    assert.equal(await sky.count(),1);
+  }finally{await page.close();}
+}
+
 async function checkBooking(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true});
   try{
@@ -68,6 +146,7 @@ async function checkBooking(browser,site){
     await page.locator('.buy-tickets').nth(1).tap();
     const dialog=page.locator('#booking[open]');
     await dialog.waitFor();
+    await page.locator('.snowfall').waitFor({state:'hidden'});
     await page.evaluate(()=>document.fonts.ready);
     assert.match(await dialog.locator('.booking-date').textContent(),/22:00/);
     const geometry=await dialog.evaluate(el=>{
@@ -93,6 +172,8 @@ async function checkBooking(browser,site){
     await page.evaluate(()=>window.checkout.handlers.complete());
     await dialog.locator('button').tap();
     await dialog.waitFor({state:'hidden'});
+    await page.locator('.snowfall').waitFor();
+    assert.ok(await page.locator('.snowfall').evaluate(el=>el.width>0 && el.height>0));
   }finally{await page.close();}
 }
 
@@ -551,6 +632,7 @@ test('panel writes → preview, export and public website read the same data acr
     let archive,flowArchive;
     try{
       await checkCalendarMask(browser,site);
+      await checkSnow(browser,site);
       await checkBooking(browser,site);
       const secondRecord=await json(panel,'/api/schedule-record?id=3');
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});
