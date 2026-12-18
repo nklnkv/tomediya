@@ -39,6 +39,22 @@ function resize(ctx, w, h, ratio) {
 const tau = Math.PI * 2;
 const density = 1.24;
 
+// On a story the snow reaches the outer rim's rounded shoulders. Invert
+// the upper cubic of roundedShape (radius 22) to get its drop at x.
+// The ridge ends 16px from the corner, before the second cubic starts.
+function storyDrop(x) {
+  const radius = 22;
+  if (x >= 2*radius) return 0;
+  let lo = 0, hi = 1;
+  for (let n=0; n<8; n++) {
+    const t = (lo+hi)/2, u = 1-t;
+    const along = 2*u*u*u + 3*1.05719*u*u*t + 3*.58579*u*t*t + .29289*t*t*t;
+    if (along*radius > x) lo = t;
+    else hi = t;
+  }
+  return radius*.29289*hi**3;
+}
+
 // The two corners come from the same contour that clips the artwork. Leave
 // room for its rounded ends and the date above. Retain the snow on resize.
 function measure(node) {
@@ -57,6 +73,7 @@ function measure(node) {
     bank.powder = new Float32Array(count+1);
     bank.depth = new Float32Array(count+1);
     bank.packed = new Float32Array(count+1);
+    bank.drop = new Float32Array(count+1);
     bank.limit = Array.from(bank.depth, (_,i) => {
       const t = i/count;
       const wave = Math.sin(i*drift+phase) + .65*Math.sin(i*.75-phase);
@@ -67,9 +84,18 @@ function measure(node) {
     const inset = small ? 8 : 0;
     const [[x1,y1],[x2,y2]] = corners;
     bank.slope = (y2-y1) / (width-2*inset+x2-x1);
-    bank.start = inset + x1 + (small ? 16 : 9);
-    bank.span = width - inset + x2 - (small ? 16 : 9) - bank.start;
+    const margin = small ? 16 : 9;
+    bank.start = inset + x1 + margin;
+    bank.span = width - inset + x2 - margin - bank.start;
     bank.base = inset + y1 + bank.slope * (bank.start-inset-x1);
+    if (small) {
+      // Recompute only on a new contour. Overlap the antialiased edge slightly.
+      bank.base += .4;
+      const last = bank.drop.length-1;
+      for (let i=0; i<=last/2; i++) {
+        bank.drop[i] = bank.drop[last-i] = storyDrop(margin+i*bank.span/last);
+      }
+    }
     if (width !== bank.width) resize(bank.ctx,width,28,2);
     bank.width = width;
     bank.corners = corners;
@@ -87,7 +113,7 @@ function land(flake, previousY, bank) {
   const {depth,target,limit} = bank;
   const step = bank.span/(depth.length-1);
   const centre = Math.round(x/step);
-  const y = bank.top + (bank.base + bank.slope*x - depth[centre])*bank.scale;
+  const y = bank.top + (bank.base + bank.slope*x + bank.drop[centre] - depth[centre])*bank.scale;
   // Test at each crossing so flakes can also reach the lower rows.
   if (previousY > y || flake.y < y || Math.random() > .5 || limit[centre]-target[centre] < .15) return false;
   const radius = (bank.small ? 12 : 24) + flake.size*4;
@@ -120,23 +146,24 @@ function settleBank(bank, dt) {
 }
 
 function paintBank(bank) {
-  const {ctx,width,depth,span,slope,start,base} = bank;
+  const {ctx,width,depth,drop,span,slope,start,base} = bank;
   ctx.clearRect(0,0,width,28);
   ctx.save();
-  ctx.transform(1,slope,0,1,start,14+base);
+  ctx.transform(1,slope,0,1,start,(bank.small ? 0 : 14)+base);
   const step = span/(depth.length-1);
   // A soft blue lip under the white ridge gives it volume on light posters.
   for (const shadow of [true,false]) {
     ctx.beginPath();
-    ctx.moveTo(0,0);
+    ctx.moveTo(0,drop[0]);
     for (let i=1; i<depth.length; i++) {
-      const a = -depth[i-1], b = -depth[i];
+      const a = drop[i-1]-depth[i-1], b = drop[i]-depth[i];
       ctx.quadraticCurveTo((i-1)*step,a,(i-.5)*step,(a+b)/2);
     }
-    ctx.lineTo(span,0);
+    ctx.lineTo(span,drop[depth.length-1]);
     for (let i=depth.length-1; i>0; i--) {
       const lip = shadow ? .32 : .095;
-      ctx.quadraticCurveTo(i*step,depth[i]*lip,(i-.5)*step,(depth[i]+depth[i-1])*lip/2);
+      const a = drop[i]+depth[i]*lip, b = drop[i-1]+depth[i-1]*lip;
+      ctx.quadraticCurveTo(i*step,a,(i-.5)*step,(a+b)/2);
     }
     ctx.fillStyle = shadow ? '#c1d9ee' : '#f5fbff';
     ctx.fill();
@@ -252,20 +279,17 @@ function tick(now) {
 
 function hangLights(logo) {
   const colors = ['#ff4980','#ffdd34','#27e9d2'];
-  // Fixed clusters 2.65 units outside the first path in header-logo.svg.
-  // Store the local outward angle too: uneven gaps skew it at the corners
-  // if we estimate it from the two neighbouring lights.
+  // Light positions and outward angles on the header-logo.svg contour.
+  // Allow for the longer lenses, keeping their bases just outside the mark.
   const leds = [
-    [4.1,.5,-15],[11.6,.2,4],[28.6,-.1,0],[50.1,-.6,-4],[58.9,-.8,-8],[69.7,-1,5],
-    [89.7,-1.4,1],[102.9,-1.7,-3],[109.7,-1.8,-7],[130.4,-2.2,6],[146.5,-2.6,2],[155.9,-2.2,15],
-    [160.5,8.3,90],[159.5,18,104],[149.6,27.6,-176],[132.7,27.3,-179],[125.7,27.2,-183],
-    [112.5,27,-187],[89.9,26.5,-174],[81.1,26.4,-178],[66.8,26.1,-182],[45.2,25.7,-186],
-    [37.9,25.5,-173],[27.9,25.3,-177],[8.9,25,-181],[-2.3,19.2,-108],[-2.6,9.3,-82]
+    [6.4,-1,-7],[27.8,-1.4,1],[46.4,-1.8,-3],[68.4,-2.3,4],[87.4,-2.6,0],[109.7,-3.1,-4],
+    [131.6,-3.6,3],[150.3,-3.9,-1],[161.4,12,92],[153.7,28.7,172],[135.7,28.7,-180],[112.9,28.3,-184],
+    [93.5,27.9,-177],[70.3,27.5,-181],[50.5,27.1,-174],[31.2,26.7,-178],[8.3,26.3,-182],[-3.9,12.8,-86]
   ];
   const lamps = leds.map(([x,y,angle],i)=>{
     const tone = i%colors.length;
     const period = 3400+i*317%1100;
-    return `<g class="led" transform="translate(${x} ${y}) rotate(${angle}) scale(.66 1)" color="${colors[tone]}">
+    return `<g class="led" transform="translate(${x} ${y}) rotate(${angle}) scale(1.32 2)" color="${colors[tone]}">
       <use href="#led-lens"/>
       <use class="emission" href="#led-light-${tone}" style="animation-duration:${period}ms;animation-delay:-${i*1373%period}ms"/>
       <use href="#led-reflection"/>
@@ -304,7 +328,7 @@ function hangLights(logo) {
         <stop offset="1" stop-color="${color}" stop-opacity=".8"/>
       </radialGradient>
       <g id="led-light-${i}">
-        <ellipse rx="10" ry="7" fill="url(#led-halo-${i})"/>
+        <ellipse rx="8" ry="5.6" fill="url(#led-halo-${i})"/>
         <use href="#led-dome" fill="url(#led-core-${i})"/>
         <rect x="-.33" y="-.45" width=".66" height="1" rx=".26" fill="#fffff4"/>
       </g>`).join('')}
@@ -316,35 +340,11 @@ function hangLights(logo) {
 const logo = document.querySelector('header img[src="/header-logo.svg"]')?.parentElement;
 if (logo) hangLights(logo);
 
-const toggle = document.createElement('button');
-toggle.type = 'button';
-toggle.className = 'snow-toggle';
-toggle.setAttribute('aria-label','Снег');
-toggle.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  ${[0,60,120].map(a=>`<path transform="rotate(${a} 12 12)" d="M12 2V22 M9 4L12 7L15 4 M9 20L12 17L15 20"/>`).join('')}
-  <g><path d="M3 3L21 21" stroke="var(--bg)" stroke-width="5"/><path d="M3 3L21 21"/></g>
-</svg>`;
-document.querySelector('header').append(toggle);
-let enabled = true;
-function restorePreference() {
-  try { enabled = localStorage.getItem('snow') !== 'off'; } catch {}
-  update();
-}
-toggle.onclick = () => {
-  enabled = !enabled;
-  try { localStorage.setItem('snow',enabled ? 'on' : 'off'); } catch {}
-  update();
-};
-
 function update() {
   cancelAnimationFrame(frame);
   resetMotion();
-  toggle.hidden = !motion.matches;
-  toggle.setAttribute('aria-pressed',String(enabled));
-  toggle.title = enabled ? 'Выключить снег' : 'Включить снег';
-  document.body.classList.toggle('snowing',motion.matches && enabled);
-  if (!motion.matches || !enabled) {
+  document.body.classList.toggle('snowing',motion.matches);
+  if (!motion.matches) {
     sky?.canvas.remove();
     sky = null;
     return;
@@ -352,10 +352,7 @@ function update() {
   if (document.hidden) return;
   if (!sky) {
     sky = canvas('snowfall',document.body);
-    if (!sky) {
-      toggle.hidden = true;
-      return;
-    }
+    if (!sky) return;
     fit();
   }
   last = performance.now();
@@ -363,9 +360,8 @@ function update() {
 }
 
 window.addEventListener('resize', () => { if (sky) fit(); });
-window.addEventListener('pageshow', event => { if (event.persisted) restorePreference(); });
-window.addEventListener('storage', event => { if (event.key === 'snow') restorePreference(); });
+window.addEventListener('pageshow', event => { if (event.persisted) update(); });
 document.addEventListener('visibilitychange',update);
 document.addEventListener('close',update,true);
 motion.addEventListener('change',update);
-restorePreference();
+update();

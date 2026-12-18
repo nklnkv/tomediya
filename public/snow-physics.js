@@ -96,7 +96,8 @@ export function updateBank(bank,dt,scene) {
       const amount = (depth[i]-packed[i])*peel*taper+base;
       if (amount < .35) continue;
       const r = Math.sqrt(amount*step/Math.PI);
-      grains.push({x:i*step, y:amount/2-depth[i], r, offset:random(-1,1)*r});
+      const drop = small ? bank.drop[i] : 0;
+      grains.push({x:i*step, y:drop+amount/2-depth[i], r, offset:random(-1,1)*r});
       mass += amount;
       centre += i*step*amount;
       const retained = 1-amount/depth[i];

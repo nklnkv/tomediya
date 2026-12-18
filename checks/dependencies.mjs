@@ -64,12 +64,12 @@ async function checkSnow(browser,site){
     await page.route('**/api/events',route=>route.fulfill({json:{events}}));
     await page.goto(site);
     const sky=page.locator('.snowfall');
-    const toggle=page.getByRole('button',{name:'Снег'});
     await sky.waitFor();
+    assert.equal(await page.locator('.snow-toggle').count(),0);
     const lights=page.locator('header .logo-lights');
     await lights.waitFor();
     assert.ok(await lights.evaluate(el=>getComputedStyle(el).pointerEvents==='none' &&
-      el.getAttribute('aria-hidden')==='true' && el.getAnimations({subtree:true}).length>1));
+      el.getAttribute('aria-hidden')==='true' && el.getAnimations({subtree:true}).length===18));
     assert.ok(await sky.evaluate(el=>{
       const rect=el.getBoundingClientRect();
       return rect.top>document.querySelector('header').getBoundingClientRect().bottom &&
@@ -99,6 +99,24 @@ async function checkSnow(browser,site){
     await sample.dispose();
     // Let a ridge form, then check how much of it stays on the moving card.
     await page.clock.runFor(15000);
+    // Every painted column must reach the actual curved rim, including
+    // the two tapered ends. Allow half a CSS pixel for antialiasing.
+    assert.ok(await page.locator('.story-icon .snow-cap').first().evaluate(el=>{
+      const clip=el.parentElement.querySelector('.story-rim').style.clipPath;
+      const rim=new Path2D(clip.match(/path\("(.+)"\)/)[1]);
+      const probe=document.createElement('canvas').getContext('2d');
+      const {width,height}=el, scale=width/el.clientWidth;
+      const pixels=el.getContext('2d').getImageData(0,0,width,height).data;
+      let columns=0;
+      for(let x=0;x<width;x++){
+        let y=height-1;
+        while(y>=0 && pixels[4*(y*width+x)+3]<64)y--;
+        if(y<0)continue;
+        if(!probe.isPointInPath(rim,(x+.5)/scale,el.offsetTop+(y+1)/scale+.5))return false;
+        columns++;
+      }
+      return columns>0;
+    }),'Snow must touch the rounded story rim');
     const coverage=()=>page.locator('.event-poster .snow-cap').first().evaluate(el=>{
       const pixels=el.getContext('2d').getImageData(0,0,el.width,el.height).data;
       let sum=0;
@@ -119,18 +137,15 @@ async function checkSnow(browser,site){
     assert.ok(fast>0 && fast<slow*.8,'A flick should dislodge snow and leave some frost');
     assert.ok(await page.locator('.snow-cap').evaluateAll(nodes=>nodes.every(el=>
       getComputedStyle(el).pointerEvents==='none' && el.ariaHidden==='true')));
-    await toggle.tap();
-    await sky.waitFor({state:'detached'});
-    assert.equal(await page.locator('.snow-cap:visible').count(),0);
+    // The removed toggle must not leave returning visitors stuck with snow off.
+    await page.evaluate(()=>localStorage.setItem('snow','off'));
     await page.reload();
-    await toggle.waitFor();
-    assert.equal(await toggle.getAttribute('aria-pressed'),'false');
-    await toggle.tap();
     await sky.waitFor();
+    assert.equal(await page.locator('.snow-toggle').count(),0);
     await page.emulateMedia({reducedMotion:'reduce'});
     await sky.waitFor({state:'detached'});
     assert.equal(await lights.evaluate(el=>el.getAnimations({subtree:true}).length),0);
-    assert.equal(await page.locator('.snow-cap:visible,.snow-toggle:visible').count(),0);
+    assert.equal(await page.locator('.snow-cap:visible').count(),0);
     await page.emulateMedia({reducedMotion:'no-preference'});
     await sky.waitFor();
     assert.equal(await sky.count(),1);
