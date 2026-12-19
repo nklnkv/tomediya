@@ -284,6 +284,10 @@ const rimWidth = 4, gap = 2;
 const storyInset = (140 - 112) / 2 - rimWidth - gap;
 const storyFrames = new WeakMap();
 
+export function storyOffsets(icon) {
+  return storyFrames.get(icon).offsets;
+}
+
 function frameStory(icon, art) {
   const rim = element('span','story-rim');
   const outline = element('span','story-outline');
@@ -303,6 +307,7 @@ export function setStoryTime(icon,ms) {
   const eased=t*t*(3-2*t);
   const from=poses[step%poses.length], to=poses[(step+1)%poses.length];
   const offsets=from.map(([x,y],i)=>[x+(to[i][0]-x)*eased,y+(to[i][1]-y)*eased]);
+  frame.offsets=offsets;
   // One scroll sample drives the outer edge, the dark gap and the photo.
   // Avoid SVG <use> masks that can retain different animation frames in Safari.
   const contour=depth=>'path("'+roundedShape(offsets,storyInset+depth,22-depth,140,140)+'")';

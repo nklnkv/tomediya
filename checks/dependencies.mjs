@@ -171,6 +171,117 @@ async function checkPublicIndexing(site){
   await api.body.cancel();
 }
 
+async function checkSnow(browser,site){
+  const page=await browser.newPage({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+  try{
+    await page.clock.install();
+    const events=Array.from({length:8},(_,i)=>({
+      id:'101-'+(202+i),title:name,start:new Date(Date.UTC(2099,0,i+1,13)).toISOString(),important:i===0,url:'/'
+    }));
+    await page.route('**/api/events',route=>route.fulfill({json:{events}}));
+    await page.goto(site);
+    const sky=page.locator('.snowfall');
+    await sky.waitFor();
+    assert.equal(await page.locator('.snow-toggle').count(),0);
+    const lights=page.locator('body > svg.viewport-lights');
+    await lights.locator('.led').first().waitFor({state:'attached'});
+    assert.equal(await page.locator('header .led').count(),0);
+    assert.ok(await lights.evaluate(el=>{
+      const style=getComputedStyle(el);
+      const rect=el.getBoundingClientRect();
+      const lamps=[...el.querySelectorAll('.led')];
+      const edges=new Set(lamps.map(lamp=>{
+        const {e:x,f:y}=lamp.getScreenCTM();
+        const gaps=[y-rect.top,rect.right-x,rect.bottom-y,x-rect.left];
+        return gaps.indexOf(Math.min(...gaps));
+      }));
+      return style.position==='fixed' && style.pointerEvents==='none' &&
+        el.getAttribute('aria-hidden')==='true' && edges.size===4 &&
+        el.getAnimations({subtree:true}).length===lamps.length &&
+        lamps.every(lamp=>['0','1'].includes(getComputedStyle(lamp.querySelector('.emission')).opacity));
+    }));
+    assert.ok(await sky.evaluate(el=>{
+      const rect=el.getBoundingClientRect();
+      return rect.top>document.querySelector('header').getBoundingClientRect().bottom &&
+        rect.bottom<document.querySelector('nav').getBoundingClientRect().top &&
+        getComputedStyle(el).pointerEvents==='none' && el.ariaHidden==='true';
+    }));
+    await page.locator('.story-icon .snow-cap').first().waitFor();
+    // Measure the actual ridge, excluding the moving flakes on the other canvas.
+    // Even several landings together should grow over many frames.
+    const sample=await page.evaluateHandle(()=>({frames:0,previous:null}));
+    await page.waitForFunction(state=>{
+      const el=document.querySelector('.event-poster .snow-cap');
+      if(!el)return false;
+      const {width,height}=el;
+      const pixels=el.getContext('2d').getImageData(0,0,width,height).data;
+      const columns=new Uint32Array(width);
+      for(let i=0;i<width*height;i++)columns[i%width]+=pixels[4*i+3];
+      if(state.previous){
+        const scale=width/el.clientWidth;
+        const growth=columns.some((v,i)=>v>state.previous[i]);
+        if(columns.some((v,i)=>v-state.previous[i]>255*scale))throw Error('Snow jumped over a pixel in one frame');
+        if(growth)state.frames++;
+      }
+      state.previous=columns;
+      return state.frames>=8;
+    },sample,{timeout:10000});
+    await sample.dispose();
+    // Let a ridge form, then check how much of it stays on the moving card.
+    await page.clock.runFor(15000);
+    // Every painted column must reach the actual curved rim, including
+    // the two tapered ends. Allow half a CSS pixel for antialiasing.
+    assert.ok(await page.locator('.story-icon .snow-cap').first().evaluate(el=>{
+      const clip=el.parentElement.querySelector('.story-rim').style.clipPath;
+      const rim=new Path2D(clip.match(/path\("(.+)"\)/)[1]);
+      const probe=document.createElement('canvas').getContext('2d');
+      const {width,height}=el, scale=width/el.clientWidth;
+      const pixels=el.getContext('2d').getImageData(0,0,width,height).data;
+      let columns=0;
+      for(let x=0;x<width;x++){
+        let y=height-1;
+        while(y>=0 && pixels[4*(y*width+x)+3]<64)y--;
+        if(y<0)continue;
+        if(!probe.isPointInPath(rim,(x+.5)/scale,el.offsetTop+(y+1)/scale+.5))return false;
+        columns++;
+      }
+      return columns>0;
+    }),'Snow must touch the rounded story rim');
+    const coverage=()=>page.locator('.event-poster .snow-cap').first().evaluate(el=>{
+      const pixels=el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+      let sum=0;
+      for(let i=3;i<pixels.length;i+=4)sum+=pixels[i];
+      return sum;
+    });
+    const before=await coverage();
+    const content=page.locator('.page-content');
+    for(let i=0;i<8;i++){
+      await content.evaluate(el=>el.scrollTop+=2);
+      await page.clock.runFor(48);
+    }
+    const slow=await coverage();
+    assert.ok(before>0 && slow>=before*.99,'Snow should stick during slow scrolling');
+    await content.evaluate(el=>el.scrollTop+=110);
+    await page.clock.runFor(160);
+    const fast=await coverage();
+    assert.ok(fast>0 && fast<slow*.8,'A flick should dislodge snow and leave some frost');
+    assert.ok(await page.locator('.snow-cap').evaluateAll(nodes=>nodes.every(el=>
+      getComputedStyle(el).pointerEvents==='none' && el.ariaHidden==='true')));
+    // The removed toggle must not leave returning visitors stuck with snow off.
+    await page.evaluate(()=>localStorage.setItem('snow','off'));
+    await page.reload();
+    await sky.waitFor();
+    assert.equal(await page.locator('.snow-toggle').count(),0);
+    await page.emulateMedia({reducedMotion:'reduce'});
+    await sky.waitFor({state:'detached'});
+    assert.equal(await lights.evaluate(el=>el.getAnimations({subtree:true}).length),0);
+    assert.equal(await page.locator('.snow-cap:visible').count(),0);
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    await sky.waitFor();
+    assert.equal(await sky.count(),1);
+  }finally{await page.close();}
+}
+
 async function checkBooking(browser,site){
   const page=await browser.newPage({viewport:{width:375,height:667},isMobile:true,hasTouch:true});
   try{
@@ -197,6 +308,8 @@ async function checkBooking(browser,site){
     await buttons.nth(1).tap();
     const dialog=page.locator('#booking[open]');
     await dialog.waitFor();
+    await page.locator('.snowfall').waitFor({state:'hidden'});
+    await page.locator('.viewport-lights').waitFor({state:'hidden'});
     await page.evaluate(()=>document.fonts.ready);
     assert.match(await dialog.locator('.booking-date').textContent(),/22:00/);
     const geometry=await dialog.evaluate(el=>{
@@ -225,6 +338,9 @@ async function checkBooking(browser,site){
     await page.evaluate(()=>window.checkout.handlers.complete());
     await dialog.locator('button').tap();
     await dialog.waitFor({state:'hidden'});
+    await page.locator('.snowfall').waitFor();
+    await page.locator('.viewport-lights').waitFor();
+    assert.ok(await page.locator('.snowfall').evaluate(el=>el.width>0 && el.height>0));
     // A new campaign replaces the old yclid. A speculative preload must not
     // freeze the checkout without a ClientID before the counter has responded.
     await page.route('https://mc.yandex.ru/**',route=>route.fulfill({
@@ -739,6 +855,7 @@ test('panel writes → preview, export and public website read the same data acr
     let archive,flowArchive;
     try{
       await checkCalendarMask(browser,site);
+      await checkSnow(browser,site);
       await checkBooking(browser,site);
       const secondRecord=await json(panel,'/api/schedule-record?id=3');
       await json(panel,'/api/schedule-save',{id:3,mode:'event',revision:secondRecord.revision,changes:{important:'1'}});

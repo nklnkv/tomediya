@@ -1,5 +1,7 @@
 import * as booking from '/booking.js';
-import {eventCard, importantCard, setStoryTime, inwardCornerOffsets, roundedShape} from '/event-cards/card.js';
+import {eventCard, importantCard, setStoryTime, storyOffsets, inwardCornerOffsets, roundedShape} from '/event-cards/card.js';
+// An optional decoration must never block the schedule or the ticket widget.
+const snow = import('/snow.js').catch(() => null);
 const get = id => document.getElementById(id);
 const list = get('events'), status = get('status'), dates = get('dates');
 const shortcuts = document.querySelector('.shortcuts');
@@ -221,10 +223,14 @@ function card(event) {
     siteFlow:event.siteFlow, webLayout:event.webLayouts?.site, fieldColors:event.fieldColors, photo:event.photo, ticketUrl:event.url, showId:event.id.split('-')[1], detailUrl:'/events/'+event.id
   });
   const item = el('div','event-list-item');
-  posterOffsets.set(article,inwardCornerOffsets(8));
+  const poster = el('div','event-poster');
+  poster.append(article);
+  const offsets = inwardCornerOffsets(8);
+  posterOffsets.set(article,offsets);
+  snow.then(effect => effect?.observe(poster, () => offsets));
   posterSizes.observe(article);
   const face = el('div','event-face');
-  face.append(eventDateHeading(start),article);
+  face.append(eventDateHeading(start),poster);
   item.append(face);
   return item;
 }
@@ -257,6 +263,8 @@ function renderImportantEvents(upcoming) {
       // A scaled iframe rounds its contents separately from the animated rim.
       importantFlow:seen.size===1 || event.importantFlow,photoUrl:event.photo,href:'/events/'+event.id,colorIndex:seen.size});
     link.style.setProperty('--story-gradient-angle',rimAngle+'deg');
+    const icon = link.querySelector('.story-icon');
+    snow.then(effect => effect?.observe(icon, () => storyOffsets(icon)));
     // Keep neighboring frames at least 60° apart, independent of scroll and shape.
     rimAngle = (rimAngle + 60 + Math.random() * 240) % 360;
     fragment.append(link);

@@ -211,6 +211,8 @@ function loadSeatmap(eventId, showId) {
 }
 const files = { '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
 files['/attribution.js'] = ['attribution.js','text/javascript; charset=utf-8'];
+files['/snow.js'] = ['snow.js','text/javascript; charset=utf-8'];
+files['/snow-physics.js'] = ['snow-physics.js','text/javascript; charset=utf-8'];
 Object.assign(files,{'/booking.js':['booking.js','text/javascript; charset=utf-8'],'/event.js':['event.js','text/javascript; charset=utf-8'],'/event.css':['event.css','text/css; charset=utf-8'],'/event-best.png':['event-best.png','image/png'],'/event-back.svg':['event-back.svg','image/svg+xml']});
 files['/booking-wave.webp'] = ['booking-wave.webp','image/webp'];
 files['/booking-close.svg'] = ['booking-close.svg','image/svg+xml'];
