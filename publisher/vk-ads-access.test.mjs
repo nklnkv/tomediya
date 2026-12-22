@@ -149,3 +149,21 @@ test('VK: отчёт показывает только итог пробы вл�
   assert.doesNotMatch(JSON.stringify(r.data),/founder|private-name/);
   assert.equal(data.ownerRenameProbe,undefined);
 });
+
+test('VK: рекламный чат видит только результат создания в своём кабинете и не может его вызвать',async t=>{
+  const {get,save,auth,access,report}=await setup(t);
+  await save();
+  const data={status:'ok',account:{id:123,ok:true},permissions:{writeTested:false}};
+  report.mock.mockImplementation(async()=>data);
+  access.reserveVkTestCreation('owner',123);
+  assert.equal((await get(auth)).data.ownerCreationProbe.status,'pending');
+  assert.equal(access.reserveVkTestCreation('owner',124),false);
+  access.log('owner','vk-create:finish',123,'verified');
+  const r=await get(auth);
+  assert.equal(r.data.ownerCreationProbe.status,'verified');
+  assert.equal(r.data.permissions.writeTested,false);
+  assert.equal(r.data.ownerRenameProbe,undefined);
+  data.account.id=124;
+  assert.equal((await get(auth)).data.ownerCreationProbe,undefined);
+  assert.equal((await get(auth,{method:'POST',url:'/account/vk-probe'},accountGate(access,origin))).status,403);
+});

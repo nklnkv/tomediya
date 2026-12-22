@@ -1,4 +1,4 @@
-// One reversible name check on an empty, explicitly designated, stopped test plan.
+// A single empty, stopped test plan and one separate reversible name check.
 // This module is never called by the report reader or by a scheduled task.
 import {createHash,randomBytes} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
@@ -18,8 +18,9 @@ const planFields=['id','name','status','updated','budget_limit','budget_limit_da
 const validLimit=x=>typeof x==='number'&&Number.isFinite(x)||typeof x==='string'&&/^-?\d+(\.\d+)?$/.test(x);
 const validDate=x=>x===null||typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
 
-function testPlan(fetchImpl,token,id){
-  const path=base+'v2/ad_plans/'+id+'.json';
+function testPlan(fetchImpl,token){
+  const listPath=base+'v2/ad_plans.json';
+  const planPath=id=>base+'v2/ad_plans/'+id+'.json';
   const headers={Accept:'application/json',Authorization:'Bearer '+token};
   const read=async url=>{
     const r=await fetchImpl(url,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(6000)});
@@ -28,32 +29,106 @@ function testPlan(fetchImpl,token,id){
     if(!data||data.error)throw Error('read');
     return data;
   };
-  async function snapshot(){
+  async function account(){
     const user=await read(base+'v3/user.json?fields=id,status,permissions');
     if(!validId(user.id)||user.status!=='active'||user.permissions?.can_create_ads!==true)throw Error('account');
+    return user.id;
+  }
+  async function inventory(resource,fields){
     // A partial page or a missing parent link must never qualify as an empty plan.
-    const groups=await read(base+'v2/ad_groups.json?limit=20&offset=0&fields=id,ad_plan_id,status&_status__in=active,blocked,deleted');
-    if(!Array.isArray(groups.items)||groups.items.length>20||groups.count!==groups.items.length||
-      (groups.offset!==undefined&&groups.offset!==0)||new Set(groups.items.map(g=>g.id)).size!==groups.count||
-      groups.items.some(g=>!validId(g.id)||!validId(g.ad_plan_id)))throw Error('incomplete');
-    if(groups.items.some(g=>g.ad_plan_id===id))return null;
-    const plan=await read(path+'?fields='+planFields.join(','));
+    const page=await read(base+'v2/'+resource+'.json?limit=20&offset=0&fields='+fields+'&_status__in=active,blocked,deleted');
+    if(!Array.isArray(page.items)||page.items.length>20||page.count!==page.items.length||
+      (page.offset!==undefined&&page.offset!==0)||new Set(page.items.map(row=>row.id)).size!==page.count||
+      page.items.some(row=>!validId(row.id)))throw Error('incomplete');
+    return page.items;
+  }
+  async function campaigns(){
+    const rows=await inventory('ad_plans','id,name,status');
+    if(rows.some(row=>typeof row.name!=='string'||!row.name.trim()||
+      !['active','blocked','deleted'].includes(row.status)))throw Error('incomplete');
+    return rows;
+  }
+  async function groupParents(){
+    const groups=await inventory('ad_groups','id,ad_plan_id,status');
+    if(groups.some(g=>!validId(g.ad_plan_id)))throw Error('incomplete');
+    return new Set(groups.map(g=>g.ad_plan_id));
+  }
+  async function snapshot(id){
+    const owner=await account();
+    if((await groupParents()).has(id))return null;
+    const plan=await read(planPath(id)+'?fields='+planFields.join(','));
     if(plan.id!==id||plan.status!=='blocked'||typeof plan.updated!=='string'||!plan.updated||
       !validLimit(plan.budget_limit)||!validLimit(plan.budget_limit_day)||
       !validDate(plan.date_start)||!validDate(plan.date_end))return null;
     const {name,updated}=plan;
-    const stable={account:user.id,id,status:plan.status,total:plan.budget_limit,daily:plan.budget_limit_day,
+    const stable={account:owner,id,status:plan.status,total:plan.budget_limit,daily:plan.budget_limit_day,
       start:plan.date_start,end:plan.date_end};
     return {name,updated,stable};
   }
-  async function rename(name){
+  async function create(){
+    const r=await fetchImpl(listPath,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+      body:JSON.stringify({name:original,status:'blocked',ad_groups:[]}),redirect:'error',signal:AbortSignal.timeout(8000)});
+    if([400,401,403,422].includes(r.status)){
+      const error=(await r.json().catch(()=>null))?.error;
+      const fields=['objective','ad_groups','name','status','budget_limit','budget_limit_day','autobidding_mode']
+        .filter(field=>Object.hasOwn(error?.fields||{},field));
+      return {rejected:true,fields};
+    }
+    if(r.status!==200)return {};
+    const data=await r.json();
+    if(data.error||!validId(data.id)||(data.ad_groups!==undefined&&
+      (!Array.isArray(data.ad_groups)||data.ad_groups.length)))return {};
+    return {id:data.id};
+  }
+  async function verifyCreated(id,owner){
+    if(await account()!==owner||(await groupParents()).has(id))return false;
+    const plan=await read(planPath(id)+'?fields=id,name,status');
+    return plan.id===id&&plan.name===original&&plan.status==='blocked';
+  }
+  async function rename(id,name){
     // No redirect, retry, PATCH of a full VK object, or caller-provided name.
-    const r=await fetchImpl(path,{method:'POST',headers:{...headers,'Content-Type':'application/json'},
+    const r=await fetchImpl(planPath(id),{method:'POST',headers:{...headers,'Content-Type':'application/json'},
       body:JSON.stringify({name}),redirect:'error',signal:AbortSignal.timeout(6000)});
     await r.body?.cancel();
     return r.status===200||r.status===204;
   }
-  return {snapshot,rename};
+  return {snapshot,rename,account,campaigns,groupParents,create,verifyCreated};
+}
+
+const sameTest=row=>row.name.normalize('NFKC').trim().replace(/\s+/gu,' ').toUpperCase().startsWith(original.toUpperCase());
+
+async function createStopped({client,store,actor,key}){
+  const owner=await client.account();
+  const before=await client.campaigns();
+  if(before.length>=20)throw Error('incomplete');
+  if(before.some(sameTest))return reject(409,'Тестовая кампания уже есть. Проверьте её ID в VK.');
+  // Check that the entire group inventory is readable before attempting creation.
+  await client.groupParents();
+  if(store.readerAdmin(key)?.name!==actor)return reject(403,'Сеанс завершён.');
+  if(!store.reserveVkTestCreation(actor,owner))
+    return reject(409,'Попытка создания уже зарегистрирована. Проверьте кабинет VK, не повторяйте запрос.');
+  const finish=status=>store.log(actor,'vk-create:finish',owner,status);
+  try{
+    const reply=await client.create().catch(()=>({}));
+    if(reply.rejected){
+      finish('rejected');
+      const detail=reply.fields.length?' Проверьте поля '+reply.fields.join(', ')+'.':'';
+      return reject(409,'VK отклонил создание пустой остановленной кампании.'+detail+' Повторной отправки не будет.');
+    }
+    const after=await client.campaigns();
+    const matches=after.filter(sameTest);
+    const plan=matches[0];
+    if(matches.length!==1||plan.name!==original||plan.status!=='blocked'||after.length!==before.length+1||
+      before.some(prev=>!after.some(row=>row.id===prev.id&&row.status===prev.status&&row.name===prev.name))||
+      before.some(prev=>prev.id===plan.id)||!await client.verifyCreated(plan.id,owner)||plan.id!==reply.id)
+      throw Error('unconfirmed');
+    store.log(actor,'vk-create:plan',owner,String(plan.id));
+    finish('verified');
+    return {status:200,data:{id:plan.id,verified:true,name:original,created:true}};
+  }catch{
+    try{finish('unknown');}catch{/* The durable reservation still prevents a second POST. */}
+    return hold();
+  }
 }
 
 export function createVkProbe({origin,env=process.env,fetchImpl=fetch,now=Date.now}={}){
@@ -64,8 +139,9 @@ export function createVkProbe({origin,env=process.env,fetchImpl=fetch,now=Date.n
     const actor=admin.name;
     const action=fields.get('action');
     const preview=action==='preview';
-    const allowed=preview?['action','id']:['action','nonce','code'];
-    if((!preview&&action!=='confirm')||fields.size!==allowed.length||allowed.some(k=>fields.getAll(k).length!==1))
+    const creating=action==='create';
+    const allowed=creating?['action','code']:preview?['action','id']:['action','nonce','code'];
+    if((!preview&&!creating&&action!=='confirm')||fields.size!==allowed.length||allowed.some(k=>fields.getAll(k).length!==1))
       return reject(400,'Проверьте поля формы.');
     if(busy)return reject(409,'Проверка уже выполняется.');
     try{store.limit('vk-probe:'+actor,8);}catch{return reject(429,'Слишком много запросов. Подождите пять минут.');}
@@ -75,10 +151,12 @@ export function createVkProbe({origin,env=process.env,fetchImpl=fetch,now=Date.n
       id=Number(fields.get('id'));
       if(!validId(id)||String(id)!==fields.get('id'))return reject(400,'Проверьте ID кампании.');
     }else{
-      if(!pending||pending.session!==digest(key)||pending.nonce!==fields.get('nonce')||now()>=pending.until)return expired();
-      approved=pending;
+      if(!creating){
+        if(!pending||pending.session!==digest(key)||pending.nonce!==fields.get('nonce')||now()>=pending.until)return expired();
+        approved=pending;
+        id=approved.id;
+      }
       pending=undefined;
-      id=approved.id;
       try{store.confirmReader(key,actor,fields.get('code'));}
       catch{return reject(403,'Нужен новый код из аутентификатора. Проверьте кампанию заново.');}
     }
@@ -92,8 +170,9 @@ export function createVkProbe({origin,env=process.env,fetchImpl=fetch,now=Date.n
       const auth=await authorization.grant(credentials);
       if(auth.rights.createAdsDeclared===false||auth.until-now()<90000)
         return reject(409,'Не подтверждены права или достаточный срок авторизации VK.');
-      const client=testPlan(fetchImpl,auth.token,id);
-      const before=await client.snapshot();
+      const client=testPlan(fetchImpl,auth.token);
+      if(creating)return await createStopped({client,store,actor,key});
+      const before=await client.snapshot(id);
       if(!before||before.name!==original)return ineligible();
       if(store.readerAdmin(key)?.name!==actor)return reject(403,'Сеанс завершён.');
       target=before.stable.account+'/'+id;
@@ -111,13 +190,13 @@ export function createVkProbe({origin,env=process.env,fetchImpl=fetch,now=Date.n
       reserved=true;
       // Even if the first response is lost, inspect the object once. Only an exact
       // match of our unique marker can authorize the distinct compensating change.
-      const renamed=await client.rename(temporary).catch(()=>false);
-      const after=await client.snapshot();
+      const renamed=await client.rename(id,temporary).catch(()=>false);
+      const after=await client.snapshot(id);
       if(after?.name!==temporary||!isDeepStrictEqual(before.stable,after.stable))throw Error('unconfirmed');
-      if(!isDeepStrictEqual(after,await client.snapshot()))throw Error('conflict');
+      if(!isDeepStrictEqual(after,await client.snapshot(id)))throw Error('conflict');
       // Compensation is part of the one owner-approved operation, even on logout.
-      const reverted=await client.rename(original).catch(()=>false);
-      const final=await client.snapshot();
+      const reverted=await client.rename(id,original).catch(()=>false);
+      const final=await client.snapshot(id);
       if(final?.name!==original||!isDeepStrictEqual(before.stable,final.stable))throw Error('unconfirmed');
       store.log(actor,'vk-probe:finish',target,renamed&&reverted?'verified':'restored_unconfirmed');
       if(!renamed||!reverted)return reject(409,'Исходное название восстановлено. VK не подтвердил оба ответа. Пробу не повторяйте.');
@@ -127,7 +206,7 @@ export function createVkProbe({origin,env=process.env,fetchImpl=fetch,now=Date.n
         store.log(actor,'vk-probe:finish',target,'unknown');
         return hold();
       }
-      if(error.message==='incomplete')return reject(409,'Не удалось получить полный список групп VK. Изменения заблокированы.');
+      if(error.message==='incomplete')return reject(409,'Не удалось получить полные данные VK. Изменения заблокированы.');
       return reject(409,'Не удалось сверить данные VK. Команда изменения не отправлена.');
     }finally{busy=false;}
   };

@@ -166,6 +166,14 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     });
   }
   return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
+    // One creation per staging database, even after losing the response or switching accounts.
+    reserveVkTestCreation:(actor,accountId)=>atomic(()=>{
+      if(get("SELECT 1 FROM audit WHERE action='vk-create:start'"))return false;
+      log(actor,'vk-create:start',accountId,'pending');
+      return true;
+    }),
+    lastVkTestCreation:accountId=>get(
+      "SELECT at,result FROM audit WHERE action IN ('vk-create:start','vk-create:finish') AND target=? ORDER BY id DESC LIMIT 1",String(accountId)),
     // Reserve before either POST. An interrupted or uncertain attempt also blocks replay.
     reserveVkProbe:(actor,target,names)=>atomic(()=>{
       if(get("SELECT 1 FROM audit WHERE action='vk-probe:start' AND target=?",target))return false;

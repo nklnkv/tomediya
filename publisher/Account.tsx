@@ -20,13 +20,16 @@ const readerLogin=initial.screen==='login'&&location.origin==='https://panel.sta
 const readerPage='/account/vk-reader';
 if(invitation)history.replaceState(null,'',location.pathname);
 
-const probeUnknown='Результат проверки неизвестен. Не повторяйте её. Проверьте название и статус кампании в VK Рекламе.';
+const probeUnknown='Результат проверки неизвестен. Не повторяйте её. Проверьте наличие, название и статус кампании в VK Рекламе.';
 async function post(action:string,data:Record<string,string>={}){
-  const confirming=action==='vk-probe'&&data.action==='confirm';
+  const confirming=action==='vk-probe'&&(data.action==='confirm'||data.action==='create');
   const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data),
     redirect:action==='vk-probe'?'error':'follow'}).catch(error=>{throw confirming?Error(probeUnknown):error;});
   const result=await response.json().catch(()=>null);
-  if(confirming&&(!result||response.status>=500))throw Error(probeUnknown);
+  if(confirming){
+    if(!result||response.status>=500)throw Error(probeUnknown);
+    if(!response.ok)throw Error(typeof result.error==='string'&&result.error?result.error:'Панель отклонила запрос. Проверьте доступ и код подтверждения.');
+  }
   if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
   if((action==='invite'||action==='vk-reader')&&response.status===428)return {needsCode:true};
   if(!response.ok){
@@ -121,6 +124,7 @@ function Login({setup}:{setup:boolean}){
 type ProbePreview={id:number;name:string;temporary:string;nonce:string};
 function VkProbe(){
   const [open,setOpen]=useState(false),[preview,setPreview]=useState<ProbePreview>();
+  const [creating,setCreating]=useState(false),[created,setCreated]=useState<number>();
   const [verified,setVerified]=useState<number>();
   const confirming=useRef(false);
   const action=useAction();
@@ -133,39 +137,58 @@ function VkProbe(){
     });
   }
   function confirm(code:string){
-    if(!preview||confirming.current||action.busy)return;
+    if((!preview&&!creating)||confirming.current||action.busy)return;
     confirming.current=true;
     setPreview(undefined);
     void action.run(async()=>{
+      if(creating){
+        const result=await post('vk-probe',{action:'create',code});
+        if(result.created!==true||result.verified!==true||result.name!=='Томедия VK TEST'||
+          !Number.isSafeInteger(result.id)||result.id<=0||result.id>4294967295)throw Error(probeUnknown);
+        setCreated(result.id);
+        setCreating(false);
+        return;
+      }
+      if(!preview)return;
       const result=await post('vk-probe',{action:'confirm',nonce:preview.nonce,code});
       if(result.verified!==true||result.id!==preview.id)throw Error(probeUnknown);
       setVerified(preview.id);
     }).finally(()=>{confirming.current=false;});
   }
-  return <div className="auth-fields">
+  return <div id="vk-probe" className="auth-fields">
     <Button view="outlined" aria-expanded={open} disabled={action.busy} onClick={()=>{
-      setOpen(!open);setPreview(undefined);
+      setOpen(!open);setPreview(undefined);setCreating(false);
     }}>{open?'Свернуть проверку':'Проверка записи в VK'}</Button>
     {open&&action.error!==probeUnknown&&(verified?<div role="status"><Alert theme="success"
       message={`VK подтвердил переименование кампании №${verified} и возврат исходного названия. Кампания остановлена.`}/></div>:
-      action.busy?<Text role="status">{confirming.current?'Проверяем переименование и возврат названия…':'Проверяем кампанию…'}</Text>:
-      preview?<form className="auth-fields" onSubmit={e=>e.preventDefault()}>
-        <Text as="h2" variant="subheader-2">Кампания №{preview.id} остановлена, групп нет</Text>
-        <Text>Панель изменит название «{preview.name}» на «{preview.temporary}», проверит его в VK и вернёт исходное. Команды запуска и изменения бюджета не отправляются.</Text>
-        <Alert theme="warning" message="При сбое временное название может сохраниться. Пока идёт проверка, не редактируйте кампанию."/>
-        <Text>Введите новый код из приложения в течение двух минут.</Text>
-        <CodeField confirm id="probe-code"/>
+      action.busy?<Text role="status">{creating?'Создаём и проверяем кампанию…':confirming.current?'Проверяем переименование и возврат названия…':'Проверяем кампанию…'}</Text>:
+      (creating||preview)?<form key="confirm" className="auth-fields" onSubmit={e=>e.preventDefault()}>
+        {preview?<><Text as="h2" variant="subheader-2">Кампания №{preview.id} остановлена, групп нет</Text>
+          <Text>Панель изменит название «{preview.name}» на «{preview.temporary}», проверит его в VK и вернёт исходное. Команды запуска и изменения бюджета не отправляются.</Text>
+          <Alert theme="warning" message="При сбое временное название может сохраниться. Пока идёт проверка, не редактируйте кампанию."/>
+          <Text>Введите новый код из приложения в течение двух минут.</Text>
+        </>:<><Text as="h2" variant="subheader-2">Создать «Томедия VK TEST»</Text>
+          <Text>В кабинете VK появится пустая кампания со статусом «Остановлена» (blocked). Без групп, объявлений, показов и расходов.</Text>
+          <Alert theme="warning" message="Создать кампанию можно только один раз. Для переименования понадобится отдельное подтверждение."/>
+          <Text>Введите новый код из приложения.</Text>
+        </>}
+        <CodeField confirm id={creating?'create-code':'probe-code'}/>
         <Button type="button" view="action" size="l" onClick={e=>{
           const form=e.currentTarget.closest('form');
           if(form?.reportValidity())confirm(values(form).code);
-        }}>Переименовать и вернуть</Button>
-        <Button type="button" view="flat-secondary" onClick={()=>setPreview(undefined)}>Отмена</Button>
-      </form>:<form className="auth-fields" onSubmit={e=>{e.preventDefault();inspect(values(e.currentTarget).id);}}>
+        }}>{creating?'Создать остановленной':'Переименовать и вернуть'}</Button>
+        <Button type="button" view="flat-secondary" onClick={()=>{setPreview(undefined);setCreating(false);action.clear();}}>Отмена</Button>
+      </form>:created?<div className="auth-fields">
+        <div role="status"><Alert theme="success" message={`Кампания «Томедия VK TEST» создана. ID ${created}. Кампания остановлена, групп нет.`}/></div>
+        <Button view="outlined" size="l" onClick={()=>inspect(String(created))}>Предпросмотр переименования</Button>
+        <Text color="secondary">Переименование потребует нового кода из приложения.</Text>
+      </div>:<form key="inspect" className="auth-fields" onSubmit={e=>{e.preventDefault();inspect(values(e.currentTarget).id);}}>
         <Text>Нужна отдельная кампания «Томедия VK TEST», остановленная с момента создания, без групп и объявлений. Права рекламного чата останутся прежними.</Text>
         <div className="account-field"><label htmlFor="probe-id">ID тестовой кампании VK</label>
           <TextInput id="probe-id" name="id" size="l" autoComplete="off"
             controlProps={{required:true,pattern:'[1-9][0-9]{0,9}',maxLength:10,inputMode:'numeric'}}/></div>
         <Button type="submit" view="outlined" size="l">Проверить без изменений</Button>
+        <Button type="button" view="flat-secondary" size="l" onClick={()=>{action.clear();setCreating(true);}}>Создать пустую кампанию</Button>
       </form>)}
     <Message error={action.error}/>
   </div>;

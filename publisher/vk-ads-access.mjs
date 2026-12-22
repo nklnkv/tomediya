@@ -71,6 +71,10 @@ export function createVkAdsHandler({access,origin,report,env=process.env,stateDi
       if(probe&&['pending','unknown','restored_unconfirmed','verified'].includes(probe.result)){
         data.ownerRenameProbe={at:probe.at,status:probe.result};
       }
+      const creation=data.account?.ok&&Number.isSafeInteger(data.account.id)&&access.lastVkTestCreation(data.account.id);
+      if(creation&&['pending','unknown','rejected','verified'].includes(creation.result)){
+        data.ownerCreationProbe={at:creation.at,status:creation.result};
+      }
       log(data.status);
       send(['ok','partial'].includes(data.status)?200:503,data);
     }catch{
