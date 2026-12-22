@@ -1,0 +1,324 @@
+import {createHash} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
+import {draftRequest} from './vk-draft.mjs';
+import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
+
+const base='https://ads.vk.ru/api/';
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const goodId=id=>Number.isSafeInteger(id)&&id>0;
+const record=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
+const result=(status,data)=>({status,data});
+const fail=(error,status=409)=>result(status,{error});
+class Blocked extends Error{}
+function check(ok,msg='invalid_action'){if(!ok)throw new Blocked(msg);}
+function exact(x,keys){check(record(x)&&Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k)));}
+const normal=s=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
+const allowedCodes=new Set(['validation_failed','permission_required','access_denied','invalid_token','required',
+  'max_value','min_value','bad_value','bad_items','read_only_field','duplicate_value','required_value',
+  'required_one_of_value','unallowed_value','unallowed_field','invalid_package','empty','not_found',
+  'can_not_set','not_allowed','bad_request','invalid_request','unsupported','invalid_format','forbidden']);
+const fields=new Set(('name objective ad_groups campaigns banners status ad_plan_id ad_group_id campaign_id age_restrictions '+
+  'package_id price max_price budget_limit budget_limit_day autobidding_mode targetings geo regions age age_list expand '+
+  'segments urls url primary content textblocks icon_256x256 image_600x600 image_1080x607 image_607x1080 '+
+  'title_40_vkads text_90 cta_sites_full date_start date_end delivery file flags').split(' '));
+function rejection(http,data){
+  const issues=[];
+  function walk(x,path,depth){
+    if(depth>8||!record(x)&&!Array.isArray(x)||issues.length>=16)return;
+    const code=allowedCodes.has(x.code)?x.code:undefined;
+    if(path||code)issues.push({field:path||'request',code});
+    for(const [key,v] of Object.entries(x)){
+      if(['fields','errors','items'].includes(key)||/^\d{1,2}$/.test(key))walk(v,path,depth+1);
+      else if(fields.has(key))walk(v,path?path+'.'+key:key,depth+1);
+    }
+  }
+  walk(data?.error??data?.errors,'',0);
+  return {http,issues};
+}
+const resources={plan:'ad_plans',group:'ad_groups',banner:'banners'};
+const projection={plan:'id,name,status',group:'id,ad_plan_id,name,status',banner:'id,ad_group_id,status'};
+const allowedOps=['create','group','url','image','copy','rename','pause','budget','audience','bid'];
+function api(fetchImpl,token){
+  const headers={Accept:'application/json',Authorization:'Bearer '+token};
+  async function get(path){
+    const r=await fetchImpl(base+path,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000)});
+    check(r.status===200,'read_'+path.split('?')[0].split('/')[1].split('.')[0]+'_'+r.status);
+    const data=await r.json();
+    check(record(data)&&!data.error,'invalid_read');
+    return data;
+  }
+  async function inventory(kind){
+    const out=[];
+    const fields=projection[kind];
+    for(let page=0;page<10;page++){
+      const data=await get('v2/'+resources[kind]+'.json?limit=20&offset='+out.length+'&fields='+fields+'&_status__in=active,blocked,deleted');
+      check(Array.isArray(data.items)&&data.items.length<=20&&Number.isSafeInteger(data.count)&&data.count>=0&&
+        (data.offset===undefined||data.offset===out.length),'incomplete_'+kind);
+      for(const row of data.items){
+        check(goodId(row?.id)&&['blocked','active','deleted'].includes(row.status)&&
+          (kind==='banner'?goodId(row.ad_group_id):typeof row.name==='string'&&row.name.trim())&&
+          (kind!=='group'||goodId(row.ad_plan_id)),'invalid_'+kind);
+        out.push(Object.fromEntries(fields.split(',').map(k=>[k,row[k]])));
+      }
+      if(out.length===data.count&&new Set(out.map(row=>row.id)).size===out.length)return out.sort((a,b)=>a.id-b.id);
+      check(out.length<data.count&&data.items.length===20,'incomplete_'+kind);
+    }
+    throw new Blocked('incomplete_'+kind);
+  }
+  async function list(){
+    const [plan,group,banner]=await Promise.all(['plan','group','banner'].map(inventory));
+    return {plan,group,banner};
+  }
+  async function write({path,body}){
+    const form=body instanceof FormData;
+    // Exactly one request. A missing response is never interpreted as permission to try again.
+    const response=await fetchImpl(base+path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(form?22000:14000),
+      headers:form?headers:{...headers,'Content-Type':'application/json'},body:form?body:JSON.stringify(body)});
+    const data=await response.json().catch(()=>null);
+    if([400,401,403,405,422].includes(response.status)&&!data?.id)
+      return {rejected:rejection(response.status,data)};
+    check([200,201,204].includes(response.status)&&!data?.error&&!data?.errors,'unknown_response');
+    return {data};
+  }
+  return {get,list,write};
+}
+
+async function catalog(client){
+  const [packages,cities]=await Promise.all([
+    client.get('v2/packages.json?fields=id,status,objective,package_request,banner_format_id,paid_event_type,priced_event_type,url_types,flags'),
+    client.get('v2/regions.json?_q=Tomsk&fields=id,parent_id,name,type,flags')]);
+  const matches=packages.items?.filter(p=>p.id===3232)??[];
+  const p=matches[0];
+  check(matches.length===1&&p.status==='active'&&p.package_request==='allowed'&&
+    [p.objective].flat().includes('site_conversions')&&Array.isArray(p.flags)&&!p.flags.includes('no_create_campaigns'),'package_unconfirmed');
+  const citiesFound=cities.items?.filter(r=>r.id===5568&&r.parent_id===126&&r.type==='city'&&/^(Tomsk|Томск)$/iu.test(r.name))??[];
+  check(citiesFound.length===1,'city_unconfirmed');
+}
+function find(list,kind,id){
+  const obj=list[kind].find(r=>r.id===id);
+  check(obj,'not_found');
+  return obj;
+}
+function ownedPath(list,kind,id,owned,allowActive=false){
+  check(Object.hasOwn(resources,kind)&&goodId(id));
+  const obj=find(list,kind,id);
+  check(owned(kind,id),'not_managed');
+  check(obj.status==='blocked'||allowActive&&obj.status==='active','object_not_stopped');
+  if(kind==='banner')ownedPath(list,'group',obj.ad_group_id,owned,allowActive);
+  if(kind==='group')ownedPath(list,'plan',obj.ad_plan_id,owned,allowActive);
+  return obj;
+}
+function at(kind,id){return 'v2/'+resources[kind]+'/'+id+'.json';}
+async function groupInfo(client,id){
+  const group=await client.get(at('group',id)+'?fields=id,status,ad_plan_id,package_id,age_restrictions,targetings,budget_limit_day,max_price');
+  check(group.id===id&&group.status==='blocked','group_changed');
+  const t=group.targetings;
+  const age=t?.age?.age_list;
+  const regions=t?.geo?.regions??t?.regions;
+  return {city:regions?.length===1&&regions[0]===5568,adult:group.age_restrictions==='18+'&&
+    Array.isArray(age)&&age.length>0&&age.every(n=>Number.isInteger(n)&&n>=18&&n<=75)&&t.age.expand!==true,
+    plan:group.ad_plan_id,package:group.package_id,daily:group.budget_limit_day??null,
+    ceiling:group.max_price??null,segments:Array.isArray(t?.segments)?t.segments.filter(goodId):[]};
+}
+function stopped(before,kind,id,owned){return ownedPath(before,kind,id,owned);}
+function actionShape(action){
+  check(record(action)&&allowedOps.includes(action.op));
+  if(action.op==='create'||action.op==='group'){
+    const {banner,...rest}=action;
+    check(rest.budget===undefined||rest.budget<=100000,'invalid_budget');
+    return draftRequest(rest,banner===undefined?undefined:bannerBody(banner));
+  }
+  if(action.op==='pause'){
+    exact(action,['op','kind','id']);
+    check(Object.hasOwn(resources,action.kind)&&goodId(action.id));
+    return {path:at(action.kind,action.id),body:{status:'blocked'}};
+  }
+  if(action.op==='rename'){
+    const kind=Object.hasOwn(action,'plan')?'plan':'group';
+    exact(action,['op',kind,'name']);
+    check(goodId(action[kind])&&typeof action.name==='string'&&action.name.trim()===action.name&&
+      action.name.length>0&&action.name.length<=100&&!/[\p{Cc}\p{Cf}]/u.test(action.name));
+    return {path:at(kind,action[kind]),body:{name:action.name}};
+  }
+  if(action.op==='budget'||action.op==='bid'){
+    exact(action,['op','group','rub']);
+    check(goodId(action.group)&&Number.isInteger(action.rub)&&action.rub>0&&action.rub<=100000);
+    return {path:at('group',action.group),body:{[action.op==='budget'?'budget_limit_day':'max_price']:action.rub}};
+  }
+  if(action.op==='audience'){
+    exact(action,['op','group','segments']);
+    check(goodId(action.group)&&Array.isArray(action.segments)&&action.segments.length>0&&
+      action.segments.length<=20&&action.segments.every(goodId)&&new Set(action.segments).size===action.segments.length);
+    return {path:at('group',action.group),body:{targetings:{segments:action.segments}}};
+  }
+  return creativeRequest(action);
+}
+const sortIds=a=>[...a].sort((a,b)=>a-b);
+function normalized(x){
+  if(Array.isArray(x))return x.map(normalized);
+  if(record(x))return Object.fromEntries(Object.keys(x).sort().map(k=>[k,normalized(x[k])]));
+  return x;
+}
+function identity(input){return hash(JSON.stringify(normalized(input)));}
+function noDuplicate(rows,name,id){
+  check(!rows.some(r=>r.id!==id&&normal(r.name)===normal(name)),'duplicate_name');
+}
+async function prepare(client,a,req,owned){
+  const before=await client.list();
+  let current=null;
+  if(['create','group'].includes(a.op)){
+    if(a.op==='create')noDuplicate(before.plan,a.name);
+    else stopped(before,'plan',a.plan,owned);
+    noDuplicate(before.group.filter(g=>g.ad_plan_id===a.plan),a.groupName);
+    if(a.banner)for(const [field,id] of Object.entries(a.banner)){
+      if(field.endsWith('Id'))check(owned(field==='urlId'?'url':'image',id),'unverified_asset');
+    }
+    await catalog(client);
+  }else if(a.op==='rename'){
+    const kind=a.plan?'plan':'group';
+    const obj=stopped(before,kind,a[kind],owned);
+    noDuplicate(before[kind],a.name,obj.id);
+    check(obj.name!==a.name,'unchanged');
+  }else if(a.op==='copy'){
+    stopped(before,'banner',a.banner,owned);
+    const ad=await client.get(at('banner',a.banner)+'?fields=id,status,textblocks');
+    check(ad.id===a.banner&&ad.status==='blocked'&&record(ad.textblocks),'banner_changed');
+    current=ad.textblocks;
+  }else if(a.op==='pause'){
+    check(ownedPath(before,a.kind,a.id,owned,true).status==='active','already_stopped');
+  }else if(['budget','bid','audience'].includes(a.op)){
+    stopped(before,'group',a.group,owned);
+    current=await groupInfo(client,a.group);
+    check(current.adult&&current.city&&current.package===3232,'check_targeting');
+    if(a.op==='audience'){
+      // Reassert mandatory geography and age even if VK replaces the full targeting structure.
+      const fixed=draftRequest({op:'group',groupName:'Томск',plan:current.plan}).body.targetings;
+      req.body.targetings={...fixed,segments:a.segments};
+    }
+  }
+  return {before,current};
+}
+function verifyTree(before,after,action,reply){
+  const creating=action.op==='create';
+  const id=reply?.id;
+  check(goodId(id),'missing_id');
+  const plan=creating?id:action.plan;
+  const parent=find(after,'plan',plan);
+  check(parent.status==='blocked'&&(!creating||parent.name===action.name),'plan_mismatch');
+  const groups=after.group.filter(g=>g.ad_plan_id===plan&&g.name===action.groupName);
+  check(groups.length===1&&groups[0].status==='blocked','group_mismatch');
+  const group=groups[0].id;
+  const linked=creating?(reply.campaigns??reply.ad_groups):[reply];
+  if(linked!==undefined)check(Array.isArray(linked)&&linked.length===1&&linked[0]?.id===group,'group_id');
+  const ads=after.banner.filter(ad=>ad.ad_group_id===group);
+  check(ads.length===(action.banner?1:0)&&ads.every(ad=>ad.status==='blocked'),'banner_mismatch');
+  const objects=[...(creating?[['plan',plan]]:[]),['group',group],...ads.map(ad=>['banner',ad.id])];
+  for(const kind of Object.keys(resources)){
+    const expected=objects.filter(([k])=>kind===k).map(([,id])=>id);
+    check(expected.every(id=>!before[kind].some(r=>r.id===id))&&
+      isDeepStrictEqual(before[kind],after[kind].filter(r=>!expected.includes(r.id))),'inventory_changed');
+  }
+  return {objects,receipt:{plan,group,banners:ads.map(ad=>ad.id),status:'blocked'}};
+}
+async function verify(client,action,req,before,reply){
+  const op=action.op;
+  if(op==='image'||op==='url'){
+    const id=creativeId(op,reply);
+    return {objects:[[op,id]],receipt:{id}};
+  }
+  const after=await client.list();
+  if(op==='create'||op==='group'){
+    const tree=verifyTree(before,after,action,reply);
+    const info=await groupInfo(client,tree.receipt.group);
+    check(info.plan===tree.receipt.plan&&info.city&&info.adult&&info.package===3232,'unexpected_targeting');
+    if(action.budget!==undefined)check(Number(info.daily)===action.budget,'value_unconfirmed');
+    tree.receipt.settings=info;
+    return tree;
+  }
+  const kind=op==='pause'?action.kind:action.plan?'plan':action.banner?'banner':'group';
+  const id=op==='pause'?action.id:action[kind];
+  const obj=find(after,kind,id);
+  check(obj.status==='blocked','not_stopped');
+  const expected=structuredClone(before);
+  Object.assign(find(expected,kind,id),op==='rename'?{name:action.name}:{status:'blocked'});
+  check(isDeepStrictEqual(after,expected),'inventory_changed');
+  if(op==='budget'||op==='bid'||op==='audience'){
+    const info=await groupInfo(client,id);
+    check(info.adult&&info.city&&info.package===3232,'unexpected_targeting');
+    if(op==='audience')check(isDeepStrictEqual(sortIds(info.segments),sortIds(action.segments)),'segments_changed');
+    else check(Number(op==='budget'?info.daily:info.ceiling)===action.rub,'value_unconfirmed');
+  }else if(op==='copy'){
+    const ad=await client.get(at('banner',id)+'?fields=id,status,textblocks');
+    check(ad.id===id&&ad.status==='blocked'&&Object.entries(req.body.textblocks)
+      .every(([k,v])=>ad.textblocks?.[k]?.text===v.text),'text_unconfirmed');
+  }
+  return {objects:[],receipt:{kind,id,status:obj.status}};
+}
+
+export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,accountHash}){
+  const authorization=createVkAuthorization({fetchImpl,stateDir});
+  let busy=false;
+  return async function execute({actor,requestId,input,stillAuthorized}){
+    if(busy)return fail('busy');
+    busy=true;
+    let reserved=false,account;
+    try{
+      check(stillAuthorized(),'revoked');
+      const mode=input.op;
+      check(['list','preview','apply','result'].includes(mode));
+      exact(input,mode==='list'?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:['op','proof','action']);
+      const a=input.action;
+      const req=a!==undefined?await actionShape(a):undefined;
+      const creds=await serverCredentials(stateDir,env);
+      check(creds.VK_ADS_CLIENT_ID&&creds.VK_ADS_CLIENT_SECRET,'configuration');
+      const grant=await authorization.grant(creds);
+      const client=api(fetchImpl,grant.token);
+      const user=await client.get('v3/user.json?fields=id,status,permissions');
+      check(goodId(user.id)&&hash('tomediya/vk/v1/'+user.id)===accountHash&&user.status==='active','account_mismatch');
+      account=user.id;
+      const owned=(kind,id)=>access.vkOwned(account,kind,id);
+      if(mode==='result'){
+        check(typeof input.id==='string'&&/^[a-f0-9]{32}$/.test(input.id));
+        const row=access.vkResult(account,input.id);
+        return row?result(200,{...row,receipt:JSON.parse(row.receipt??'null')}):fail('not_found',404);
+      }
+      if(mode==='list'){
+        const all=await client.list();
+        const managed={};
+        for(const [kind,rows] of Object.entries(all))
+          managed[kind]=rows.filter(r=>owned(kind,r.id)).map(r=>({...r}));
+        for(const row of managed.group){
+          if(row.status==='blocked')try{row.settings=await groupInfo(client,row.id);}catch{row.settings=null;}
+        }
+        return result(200,{managed,counts:Object.fromEntries(Object.entries(all).map(([k,rs])=>[k,rs.length]))});
+      }
+      check(grant.rights.createAdsDeclared!==false&&user.permissions?.can_create_ads===true&&
+        grant.until-Date.now()>90000,'write_unavailable');
+      const {before,current}=await prepare(client,a,req,owned);
+      const proof=identity({account,a,before,current});
+      if(mode==='preview')return result(200,{proof,operation:a.op,write:false,
+        proposed:a.op==='image'?{role:a.role}:req.body});
+      check(input.proof===proof,'stale_preview');
+      check(stillAuthorized(),'revoked');
+      const slot=access.reserveVkCommand(actor,account,requestId,a.op,proof);
+      if(slot!=='reserved')return fail(slot);
+      reserved=true;
+      const reply=await client.write(req);
+      if(reply.rejected){
+        access.finishVkCommand(actor,account,requestId,'rejected',reply.rejected);
+        return result(409,{state:'rejected',...reply.rejected});
+      }
+      const {objects,receipt}=await verify(client,a,req,before,reply.data);
+      access.finishVkCommand(actor,account,requestId,'verified',receipt,objects);
+      return result(200,{state:'verified',...receipt});
+    }catch(error){
+      if(reserved){
+        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed'};
+        try{access.finishVkCommand(actor,account,requestId,'unknown',receipt);}catch{/* pending also prevents replay */}
+        return result(503,{state:'unknown',...receipt});
+      }
+      return fail(error instanceof Blocked?error.message:error instanceof TypeError?'invalid_or_unavailable':'read_failed',409);
+    }finally{busy=false;}
+  };
+}

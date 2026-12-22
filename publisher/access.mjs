@@ -56,7 +56,13 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY,name TEXT UNIQUE,rights TEXT,issuer TEXT,expires INTEGER);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,name TEXT,created INTEGER,seen INTEGER);
     CREATE TABLE IF NOT EXISTS attempts(bucket TEXT PRIMARY KEY,until INTEGER,count INTEGER);
-    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT,target TEXT,result TEXT);`);
+    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT,target TEXT,result TEXT);
+    CREATE TABLE IF NOT EXISTS vk_commands(
+      id TEXT PRIMARY KEY,account TEXT NOT NULL,actor TEXT NOT NULL,at INTEGER NOT NULL,
+      operation TEXT NOT NULL,proof TEXT NOT NULL UNIQUE,state TEXT NOT NULL,receipt TEXT);
+    CREATE TABLE IF NOT EXISTS vk_managed(
+      account TEXT NOT NULL,kind TEXT NOT NULL,object_id INTEGER NOT NULL,
+      command TEXT NOT NULL,PRIMARY KEY(account,kind,object_id));`);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   const get=(sql,...args)=>db.prepare(sql).get(...args);
   const all=(sql,...args)=>db.prepare(sql).all(...args);
@@ -167,6 +173,24 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
   }
   const hasVkTestCreation=()=>Boolean(get("SELECT 1 FROM audit WHERE action='vk-create:start' LIMIT 1"));
   return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,hasVkTestCreation,
+    vkOwned:(account,kind,id)=>Boolean(get('SELECT 1 FROM vk_managed WHERE account=? AND kind=? AND object_id=?',
+      String(account),kind,id)),
+    vkResult:(account,id)=>get('SELECT at,operation,state,receipt FROM vk_commands WHERE account=? AND id=?',
+      String(account),id),
+    reserveVkCommand:(actor,account,id,operation,proof)=>atomic(()=>{
+      if(get("SELECT 1 FROM vk_commands WHERE account=? AND state IN ('pending','unknown')",String(account)))return 'hold';
+      if(!run("INSERT OR IGNORE INTO vk_commands VALUES(?,?,?,?,?,?,'pending',NULL)",
+        id,String(account),actor,Date.now(),operation,proof).changes)return 'duplicate';
+      log(actor,'vk-manage:'+operation,id,'pending');
+      return 'reserved';
+    }),
+    finishVkCommand:(actor,account,id,state,receipt,objects=[])=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state=?,receipt=? WHERE id=? AND actor=? AND account=? AND state='pending'",
+        state,JSON.stringify(receipt),id,actor,String(account)).changes)throw Error('reservation');
+      if(state==='verified')for(const [kind,objectId] of objects)
+        run('INSERT OR IGNORE INTO vk_managed VALUES(?,?,?,?)',String(account),kind,objectId,id);
+      log(actor,'vk-manage:finish',id,state);
+    }),
     // One creation per staging database, even after losing the response or switching accounts.
     reserveVkTestCreation:(actor,accountId)=>atomic(()=>{
       if(hasVkTestCreation())return false;
