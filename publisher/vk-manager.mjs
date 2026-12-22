@@ -4,6 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
+import {audienceCatalog,readCreatives} from './vk-inventory.mjs';
 
 const base='https://ads.vk.ru/api/';
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -18,7 +19,8 @@ const normal=s=>s.normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase();
 const allowedCodes=new Set(['validation_failed','permission_required','access_denied','invalid_token','required',
   'max_value','min_value','bad_value','bad_items','read_only_field','duplicate_value','required_value',
   'required_one_of_value','unallowed_value','unallowed_field','invalid_package','empty','not_found',
-  'can_not_set','not_allowed','bad_request','invalid_request','unsupported','invalid_format','forbidden']);
+  'can_not_set','not_allowed','bad_request','invalid_request','unsupported','invalid_format','forbidden',
+  'one_url_object_id','ad_group_one_url','url_not_checked','url_not_valid','bad_length','bad_size','bad_width','bad_height']);
 const fields=new Set(('name objective ad_groups campaigns banners status ad_plan_id ad_group_id campaign_id age_restrictions '+
   'package_id price max_price budget_limit budget_limit_day autobidding_mode targetings geo regions age age_list expand '+
   'segments urls url primary content textblocks icon_256x256 image_600x600 image_1080x607 image_607x1080 '+
@@ -136,9 +138,23 @@ function stopped(before,kind,id,owned){return ownedPath(before,kind,id,owned);}
 function actionShape(action){
   check(record(action)&&allowedOps.includes(action.op));
   if(action.op==='create'||action.op==='group'){
-    const {banner,...rest}=action;
+    const {banner,banners,segments,...rest}=action;
     check(rest.budget===undefined||rest.budget<=100000,'invalid_budget');
-    return draftRequest(rest,banner===undefined?undefined:bannerBody(banner));
+    if(banners!==undefined){
+      check(banner===undefined&&Array.isArray(banners)&&banners.length>0&&banners.length<=30);
+      check(new Set(banners.map(b=>normal(b.name))).size===banners.length,'duplicate_name');
+    }
+    const items=banners??(banner===undefined?[]:[banner]);
+    const bodies=items.map(bannerBody);
+    const request=draftRequest(rest,bodies[0]);
+    const group=action.op==='create'?request.body[rest.schema??'campaigns'][0]:request.body;
+    group.banners.push(...bodies.slice(1));
+    if(segments!==undefined){
+      check(Array.isArray(segments)&&segments.length>0&&segments.length<=20&&
+        segments.every(goodId)&&new Set(segments).size===segments.length);
+      group.targetings.segments=[...segments];
+    }
+    return request;
   }
   if(action.op==='pause'){
     exact(action,['op','kind','id']);
@@ -185,7 +201,7 @@ async function prepare(client,a,req,owned){
     if(a.op==='create')noDuplicate(before.plan,a.name);
     else stopped(before,'plan',a.plan,owned);
     noDuplicate(before.group.filter(g=>g.ad_plan_id===a.plan),a.groupName);
-    if(a.banner)for(const [field,id] of Object.entries(a.banner)){
+    for(const banner of a.banners??(a.banner?[a.banner]:[]))for(const [field,id] of Object.entries(banner)){
       if(field.endsWith('Id'))check(owned(field==='urlId'?'url':'image',id),'unverified_asset');
     }
     await catalog(client);
@@ -263,7 +279,7 @@ function verifyTree(before,after,action,reply){
   const linked=creating?(reply.campaigns??reply.ad_groups):[reply];
   if(linked!==undefined)check(Array.isArray(linked)&&linked.length===1&&linked[0]?.id===group,'group_id');
   const ads=after.banner.filter(ad=>ad.ad_group_id===group);
-  check(ads.length===(action.banner?1:0)&&ads.every(ad=>ad.status==='blocked'),'banner_mismatch');
+  check(ads.length===(action.banners?.length??(action.banner?1:0))&&ads.every(ad=>ad.status==='blocked'),'banner_mismatch');
   const objects=[...(creating?[['plan',plan]]:[]),['group',group],...ads.map(ad=>['banner',ad.id])];
   for(const kind of Object.keys(resources)){
     const expected=objects.filter(([k])=>kind===k).map(([,id])=>id);
@@ -284,6 +300,7 @@ async function verify(client,action,req,before,reply){
     const info=await groupInfo(client,tree.receipt.group);
     check(info.plan===tree.receipt.plan&&info.city&&info.adult&&info.package===3232,'unexpected_targeting');
     if(action.budget!==undefined)check(Number(info.daily)===action.budget,'value_unconfirmed');
+    if(action.segments!==undefined)check(isDeepStrictEqual(sortIds(info.segments),sortIds(action.segments)),'segments_changed');
     tree.receipt.settings=info;
     return tree;
   }
@@ -315,8 +332,8 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
     try{
       check(stillAuthorized(),'revoked');
       const mode=input.op;
-      check(['list','preview','apply','result','reconcile'].includes(mode));
-      exact(input,mode==='list'?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
+      check(['list','audiences','creatives','preview','apply','result','reconcile'].includes(mode));
+      exact(input,['list','audiences','creatives'].includes(mode)?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
         mode==='reconcile'?['op','proof','action','id']:['op','proof','action']);
       const a=input.action;
       const req=a!==undefined?await actionShape(a):undefined;
@@ -328,6 +345,8 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       check(goodId(user.id)&&hash('tomediya/vk/v1/'+user.id)===accountHash&&user.status==='active','account_mismatch');
       account=user.id;
       const owned=(kind,id)=>access.vkOwned(account,kind,id);
+      if(mode==='audiences')return result(200,await audienceCatalog(client));
+      if(mode==='creatives')return result(200,await readCreatives(client,owned));
       if(mode==='reconcile')return await reconcileCopy({input,req,client,access,actor,account,owned,stillAuthorized});
       if(mode==='result'){
         check(typeof input.id==='string'&&/^[a-f0-9]{32}$/.test(input.id));

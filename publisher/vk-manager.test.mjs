@@ -68,6 +68,11 @@ async function fixture(t){
       const {campaigns,...plan}=body;
       plans.push({...observed,...plan,id:99});
       groups.push(structuredClone({...observed,...campaigns[0],id:100,ad_plan_id:99}));
+      for(const row of campaigns[0].banners){
+        banners.push({...row,id:101+banners.length,ad_group_id:100});
+      }
+      if(state.mode==='missing')banners.pop();
+      if(state.mode==='running')banners[0].status='active';
       if(state.mode==='lost')throw Error('fixture-private');
       if(state.mode==='changed')groups.at(-1).status='active';
       if(state.mode==='age')groups.at(-1).targetings.age.age_list.push(17);
@@ -263,3 +268,38 @@ for(const [mode,expected] of [['rejected','rejected'],['lost','unknown'],['chang
     assert.equal(f.writes.length,1);
   });
 }
+
+function batch(f){
+  f.seed('image',[['image',200],['image',201],['image',202],['url',300],['url',301]]);
+  const banners=[0,1].map(n=>({name:'Тест '+n,title:'Съёмка '+n,text:'18+',urlId:300+n,iconId:200,imageId:201+n}));
+  return {...create,banners,segments:[12],budget:300};
+}
+test('VK: два объявления одной остановленной группы, аудитория, активы и сверка',async t=>{
+  const f=await fixture(t),action=batch(f);
+  const proof=await f.preview(action);
+  assert.equal(f.writes.length,0);
+  const result=await f.apply(proof,action);
+  assert.equal(result.data.state,'verified');
+  assert.deepEqual(result.data.banners,[101,102]);
+  assert.deepEqual(result.data.settings.segments,[12]);
+  assert.equal(f.writes.length,1);
+  assert.deepEqual(f.banners.map(b=>b.status),['blocked','blocked']);
+  const ads=await f.send({op:'creatives'});
+  assert.deepEqual(ads.data.items.map(x=>[x.image,x.url,x.icon]),[[201,300,200],[202,301,200]]);
+});
+test('VK: пакет проверяет каждое объявление и уникальность имён до записи',async t=>{
+  const f=await fixture(t),action=batch(f);
+  const [a,b]=action.banners;
+  for(const wrong of [{banners:[]},{banner:a},{banners:[a,a]},{segments:[-2]},
+    {banners:[a,{...b,imageId:10}]},{banners:[a,{...b,status:'active'}]},{banners:[a,{...b,title:'x'.repeat(41)}]}]){
+    assert.ok((await f.send({op:'preview',action:{...action,...wrong}})).status>=400);
+  }
+  assert.equal(f.writes.length,0);
+});
+for(const mode of ['missing','running'])test('VK: сверка каждой записи пакета, '+mode,async t=>{
+  const f=await fixture(t),action=batch(f);
+  f.mode=mode;
+  const r=await f.apply(await f.preview(action),action);
+  assert.equal(r.data.state,'unknown');
+  assert.equal(f.writes.length,1);
+});
