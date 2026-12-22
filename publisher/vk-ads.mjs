@@ -22,6 +22,49 @@ const label=x=>typeof x==='string' && /^[a-z][a-z_]{0,40}$/.test(x);
 const knownScopes=['read_ads','read_payments','create_ads','read_clients','create_clients',
   'create_agency_payments','read_manager_clients','edit_manager_clients'];
 const tokenValue=value=>typeof value==='string'&&/^[!-~]{1,4096}$/.test(value);
+export const testPlanName='Томедия VK TEST';
+export const sameTestPlan=row=>row.name.normalize('NFKC').trim().replace(/\s+/gu,' ').toUpperCase().startsWith(testPlanName.toUpperCase());
+
+// Only this classification may leave the server. A partial page cannot prove absence.
+function testPlanPresence(page){
+  if(!Array.isArray(page.items)||page.items.length>pageSize||page.count!==page.items.length||
+    (page.offset!==undefined&&page.offset!==0)||page.items.some(row=>!id(row?.id)||
+      typeof row.name!=='string'||!row.name.trim()||!['active','blocked','deleted'].includes(row.status))||
+    new Set(page.items.map(row=>row.id)).size!==page.items.length)return {ok:false,reason:'incomplete'};
+  const matches=page.items.filter(sameTestPlan);
+  if(!matches.length)return {ok:true,status:'absent'};
+  if(matches.length!==1||matches[0].name!==testPlanName)return {ok:false,reason:'ambiguous'};
+  return {ok:true,status:matches[0].status};
+}
+
+// Public VK dictionaries only. No campaign names, target lists or client-supplied query.
+function tomskRegion(page){
+  if(!Array.isArray(page.items)||page.count!==page.items.length||page.offset>0)return {ok:false,reason:'incomplete'};
+  const found=page.items.filter(r=>/^(?:томск|tomsk)$/iu.test(r?.name));
+  if(found.length!==1||!id(found[0].id)||!id(found[0].parent_id))return {ok:false,reason:'ambiguous'};
+  const row=found[0];
+  return {ok:true,id:row.id,parent:row.parent_id,type:label(row.type)?row.type:null,
+    flags:['rb_active','geo_tree','geo_tree_extended'].filter(s=>Array.isArray(row.flags)&&row.flags.includes(s))};
+}
+
+function packageChoices(page){
+  expect(Array.isArray(page.items)&&page.items.every(p=>id(p?.id)&&label(p.status)));
+  const active=page.items.filter(p=>p.status==='active');
+  const eligible=active.filter(p=>Array.isArray(p.objective)&&p.objective.includes('traffic'));
+  const options=eligible.filter(p=>p.package_request==='allowed');
+  const candidates=options.slice(0,40).map(p=>({
+    id:p.id,format:id(p.banner_format_id)?p.banner_format_id:null,
+    paid:Number.isInteger(p.paid_event_type)?p.paid_event_type:null,
+    optimized:Number.isInteger(p.priced_event_type)?p.priced_event_type:null,
+    primary:Array.isArray(p.url_types?.primary)?p.url_types.primary.flat().filter(label).slice(0,12):[]
+  }));
+  const complete=page.count===page.items.length&&(page.offset===undefined||page.offset===0)&&
+    new Set(page.items.map(p=>p.id)).size===page.items.length&&
+    active.every(p=>Array.isArray(p.objective)&&p.objective.every(v=>typeof v==='string'))&&
+    eligible.every(p=>['allowed','requested','can_be_requested'].includes(p.package_request))&&
+    options.length===candidates.length;
+  return {ok:true,active:active.length,traffic:eligible.length,allowed:options.length,candidates,complete};
+}
 
 // Optional dedicated file in the staging publisher's private accounts mount.
 // Read on every check so removal/rotation takes effect without a restart.
@@ -186,11 +229,12 @@ export function createVkAuthorization({fetchImpl=fetch,now=Date.now,stateDir}={}
   return {grant,reset(){session=undefined;}};
 }
 
-export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,stateDir}={}){
+export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,stateDir,creationForAccount}={}){
   let pending;
   const authorization=createVkAuthorization({fetchImpl,now,stateDir});
   async function check(){
-    const result={version:1,checkedAt:new Date(now()).toISOString(),status:'unconfigured',authenticated:false};
+    const started=now();
+    const result={version:1,checkedAt:new Date(started).toISOString(),status:'unconfigured',authenticated:false};
     const credentials=stateDir?await serverCredentials(stateDir,env):env;
     const {VK_ADS_CLIENT_ID,VK_ADS_CLIENT_SECRET}=credentials;
     if(!VK_ADS_CLIENT_ID?.trim()||!VK_ADS_CLIENT_SECRET?.trim())return result;
@@ -201,6 +245,8 @@ export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,
     result.permissions={...auth.rights,canCreateAds:null};
     let stop=false;
     async function read(key,path,project){
+      // The client waits 48 s. Leave room for the final 6 s fetch and delivery.
+      if(now()-started>39000)stop=true;
       if(stop){result[key]={ok:false,reason:'skipped'};return;}
       try{
         const data=await request(fetchImpl,path,{token:auth.token});
@@ -232,6 +278,16 @@ export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,
     }else result.statistics={ok:false,reason:'missing_account_id'};
     const checks=['account','balance','campaigns','groups','ads','statistics'].map(k=>result[k].ok);
     result.status=checks.every(Boolean)?'ok':checks.some(Boolean)?'partial':'failed';
+    // Keep the six standard checks independent of this extra read. No user-supplied filter or name.
+    const creation=result.status==='ok'&&creationForAccount?.(result.account.id);
+    if(['rejected','unknown','pending'].includes(creation?.result)){
+      await read('testPlanPresence','v2/ad_plans.json?limit='+pageSize+
+        '&offset=0&fields=id,name,status&_status__in=active,blocked,deleted',testPlanPresence);
+      if(creation.result==='rejected'&&result.testPlanPresence.status==='absent'){
+        await read('tomskRegion','v2/regions.json?_q=Tomsk&fields=id,parent_id,name,type,flags',tomskRegion);
+        await read('trafficPackages','v2/packages.json?fields=id,status,objective,package_request,banner_format_id,paid_event_type,priced_event_type,url_types',packageChoices);
+      }
+    }
     return result;
   }
   // Concurrent checks share a single grant and the same bounded series of GETs.

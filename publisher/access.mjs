@@ -165,10 +165,11 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
       log(actor,'disable',name);
     });
   }
-  return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
+  const hasVkTestCreation=()=>Boolean(get("SELECT 1 FROM audit WHERE action='vk-create:start' LIMIT 1"));
+  return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,hasVkTestCreation,
     // One creation per staging database, even after losing the response or switching accounts.
     reserveVkTestCreation:(actor,accountId)=>atomic(()=>{
-      if(get("SELECT 1 FROM audit WHERE action='vk-create:start'"))return false;
+      if(hasVkTestCreation())return false;
       log(actor,'vk-create:start',accountId,'pending');
       return true;
     }),

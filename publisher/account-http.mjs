@@ -57,7 +57,8 @@ export function accountGate(store,origin,{stateDir=publisherStateDirectory,probe
       if(req.method==='GET'){
         try{
           const reader=readerSummary(stateDir,store);
-          return html('reader',{reader,readerRevision:readerRevision(reader,store),freshUntil:admin.freshUntil});
+          return html('reader',{reader,readerRevision:readerRevision(reader,store),freshUntil:admin.freshUntil,
+            creationReserved:store.hasVkTestCreation()});
         }
         catch{return reject(503,'Не удалось проверить доступ.');}
       }

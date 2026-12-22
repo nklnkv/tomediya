@@ -274,17 +274,39 @@ test('VK: явный отказ не приводит к смене режима
   const f=await fixture(t);
   f.created=()=>{
     f.plans.items.pop();f.plans.count--;
-    return Response.json({error:{message:'fixture-secret',fields:{objective:{code:'required'},'fixture-private-name':{}}}},{status:400});
+    return Response.json({error:{code:'validation_failed',message:'fixture-secret',
+      fields:{objective:{code:'required'},status:{code:'fixture-secret'},'fixture-private-name':{}}}},{status:400});
   };
   const result=await create(f);
   assert.equal(result.status,409);
-  assert.match(result.data.error,/objective/);
+  assert.equal(result.data.creationReserved,true);
+  const reason='HTTP 400, validation_failed, objective (required), status';
+  assert.ok(result.data.error.includes(reason));
+  assert.equal(f.store.history().find(row=>row.action==='vk-create:reason').result,reason);
   assert.equal(f.store.lastVkTestCreation(123).result,'rejected');
   checkPrivate(f,result);
   f.restart();
   assert.equal((await create(f)).status,409);
   assert.equal(adWrites(f).length,1);
 });
+
+for(const status of [401,403,422]){
+  test('VK: сохраняется только безопасный код отказа '+status,async t=>{
+    const f=await fixture(t);
+    f.created=()=>status===422?new Response('fixture-secret',{status}):
+      Response.json({error:{code:'fixture-secret',message:'fixture-private-name'}},{status});
+    const result=await create(f);
+    assert.equal(result.data.creationReserved,true);
+    assert.ok(result.data.error.includes('HTTP '+status));
+    assert.equal(f.store.history().find(row=>row.action==='vk-create:reason').result,'HTTP '+status);
+    assert.equal(f.store.lastVkTestCreation(123).result,'rejected');
+    assert.equal(f.store.hasVkTestCreation(),true);
+    checkPrivate(f,result);
+    f.restart();
+    assert.equal((await create(f)).data.creationReserved,true);
+    assert.equal(adWrites(f).length,1);
+  });
+}
 
 test('VK: проверка прав, групп и дублей с учётом регистра до резервирования',async t=>{
   const f=await fixture(t);

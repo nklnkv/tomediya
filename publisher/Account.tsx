@@ -11,7 +11,7 @@ type Member={name:string;active:number};
 type Setup={seed:string;qr:string;name:string};
 type Reader={id:string;expiresAt:number;fingerprint:string;renewable:boolean};
 type Screen={screen:'login'|'setup'|'team'|'reader';name?:string;members?:Member[];inviteUntil?:number;
-  canManageReader?:boolean;reader?:Reader|null;readerRevision?:string;freshUntil?:number};
+  canManageReader?:boolean;reader?:Reader|null;readerRevision?:string;freshUntil?:number;creationReserved?:boolean};
 const initial:Screen=JSON.parse(document.getElementById('account-data')!.textContent!);
 const invitation=location.hash.slice(1);
 const readerLink=/^[0-9a-f]{64}$/.test(invitation)?invitation:'';
@@ -21,6 +21,7 @@ const readerPage='/account/vk-reader';
 if(invitation)history.replaceState(null,'',location.pathname);
 
 const probeUnknown='Результат проверки неизвестен. Не повторяйте её. Проверьте наличие, название и статус кампании в VK Рекламе.';
+class CreationReserved extends Error {}
 async function post(action:string,data:Record<string,string>={}){
   const confirming=action==='vk-probe'&&(data.action==='confirm'||data.action==='create');
   const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data),
@@ -28,6 +29,8 @@ async function post(action:string,data:Record<string,string>={}){
   const result=await response.json().catch(()=>null);
   if(confirming){
     if(!result||response.status>=500)throw Error(probeUnknown);
+    if(data.action==='create'&&!response.ok&&result.creationReserved===true)
+      throw new CreationReserved(result.error||'Попытка создания уже зарегистрирована.');
     if(!response.ok)throw Error(typeof result.error==='string'&&result.error?result.error:'Панель отклонила запрос. Проверьте доступ и код подтверждения.');
   }
   if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
@@ -125,6 +128,7 @@ type ProbePreview={id:number;name:string;temporary:string;nonce:string};
 function VkProbe(){
   const [open,setOpen]=useState(false),[preview,setPreview]=useState<ProbePreview>();
   const [creating,setCreating]=useState(false),[created,setCreated]=useState<number>();
+  const [reserved,setReserved]=useState(initial.creationReserved===true);
   const [verified,setVerified]=useState<number>();
   const confirming=useRef(false);
   const action=useAction();
@@ -142,7 +146,13 @@ function VkProbe(){
     setPreview(undefined);
     void action.run(async()=>{
       if(creating){
-        const result=await post('vk-probe',{action:'create',code});
+        const result=await post('vk-probe',{action:'create',code}).catch(error=>{
+          if(error instanceof CreationReserved||error.message===probeUnknown){
+            setReserved(true);
+            setCreating(false);
+          }
+          throw error;
+        });
         if(result.created!==true||result.verified!==true||result.name!=='Томедия VK TEST'||
           !Number.isSafeInteger(result.id)||result.id<=0||result.id>4294967295)throw Error(probeUnknown);
         setCreated(result.id);
@@ -188,7 +198,8 @@ function VkProbe(){
           <TextInput id="probe-id" name="id" size="l" autoComplete="off"
             controlProps={{required:true,pattern:'[1-9][0-9]{0,9}',maxLength:10,inputMode:'numeric'}}/></div>
         <Button type="submit" view="outlined" size="l">Проверить без изменений</Button>
-        <Button type="button" view="flat-secondary" size="l" onClick={()=>{action.clear();setCreating(true);}}>Создать пустую кампанию</Button>
+        {reserved?<Text color="secondary">Попытка создания уже зарегистрирована. Повторная отправка заблокирована.</Text>:
+          <Button type="button" view="flat-secondary" size="l" onClick={()=>{action.clear();setCreating(true);}}>Создать пустую кампанию</Button>}
       </form>)}
     <Message error={action.error}/>
   </div>;

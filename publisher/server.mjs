@@ -47,7 +47,9 @@ const port=Number(process.env.PUBLISHER_PORT||3010);
 const access=panelOrigin.startsWith('https://')?openAccess():null;
 const gate=access&&accountGate(access,panelOrigin);
 const checkVkAds=panelOrigin==='https://panel.stage.tomediya.ru' && access
-  ?createVkAdsHandler({access,origin:panelOrigin,report:createVkAdsReport({stateDir:publisherStateDirectory})}):null;
+  ?createVkAdsHandler({access,origin:panelOrigin,report:createVkAdsReport({
+    stateDir:publisherStateDirectory,creationForAccount:access.lastVkTestCreation
+  })}):null;
 const origins=new Set(['http://127.0.0.1:'+port,'http://localhost:'+port]);
 let catalogWrites=Promise.resolve();
 function catalogWrite(action){

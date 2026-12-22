@@ -2,11 +2,10 @@
 // This module is never called by the report reader or by a scheduled task.
 import {createHash,randomBytes} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
-import {createVkAuthorization,serverCredentials} from './vk-ads.mjs';
+import {createVkAuthorization,serverCredentials,testPlanName as original,sameTestPlan as sameTest} from './vk-ads.mjs';
 import {readerOrigin} from './vk-reader.mjs';
 
 export const probePath='/account/vk-probe';
-const original='Томедия VK TEST';
 const base='https://ads.vk.ru/api/';
 const validId=n=>Number.isSafeInteger(n)&&n>0&&n<=0xffffffff;
 const digest=s=>createHash('sha256').update(s).digest('hex');
@@ -14,6 +13,23 @@ const reject=(status,error)=>({status,data:{error}});
 const hold=()=>reject(503,'Результат не подтверждён. Не повторяйте проверку. Сверьте название и статус вручную.');
 const ineligible=()=>reject(409,'Нужна отдельная остановленная кампания «Томедия VK TEST» без групп. Проверьте её ID и состояние в VK.');
 const expired=()=>reject(409,'Предпросмотр недействителен. Сначала проверьте кампанию без изменений.');
+const reserved=error=>({status:409,data:{error,creationReserved:true}});
+const alreadyTried=()=>reserved('Попытка создания уже зарегистрирована. Проверьте кабинет VK, не повторяйте запрос.');
+const knownCodes=new Set(['validation_failed','permission_required','access_denied','invalid_token','required',
+  'max_value','min_value','bad_value','bad_items','read_only_field','duplicate_value','required_value',
+  'required_one_of_value','unallowed_value','unallowed_field','pricelist_not_found']);
+function rejectionDetail(status,error){
+  // Never reflect or persist arbitrary messages, field names, values, identifiers or headers.
+  const detail=['HTTP '+status];
+  if(knownCodes.has(error?.code))detail.push(error.code);
+  for(const key of ['objective','ad_groups','name','status','budget_limit','budget_limit_day','autobidding_mode',
+    'date_start','date_end','max_price','priced_goal','pricelist_id','enable_offline_goals','enable_utm']){
+    if(!Object.hasOwn(error?.fields||{},key))continue;
+    const code=error.fields[key]?.code;
+    detail.push(knownCodes.has(code)?key+' ('+code+')':key);
+  }
+  return detail.join(', ');
+}
 const planFields=['id','name','status','updated','budget_limit','budget_limit_day','date_start','date_end'];
 const validLimit=x=>typeof x==='number'&&Number.isFinite(x)||typeof x==='string'&&/^-?\d+(\.\d+)?$/.test(x);
 const validDate=x=>x===null||typeof x==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(x);
@@ -70,9 +86,7 @@ function testPlan(fetchImpl,token){
       body:JSON.stringify({name:original,status:'blocked',ad_groups:[]}),redirect:'error',signal:AbortSignal.timeout(8000)});
     if([400,401,403,422].includes(r.status)){
       const error=(await r.json().catch(()=>null))?.error;
-      const fields=['objective','ad_groups','name','status','budget_limit','budget_limit_day','autobidding_mode']
-        .filter(field=>Object.hasOwn(error?.fields||{},field));
-      return {rejected:true,fields};
+      return {rejected:true,detail:rejectionDetail(r.status,error)};
     }
     if(r.status!==200)return {};
     const data=await r.json();
@@ -95,9 +109,8 @@ function testPlan(fetchImpl,token){
   return {snapshot,rename,account,campaigns,groupParents,create,verifyCreated};
 }
 
-const sameTest=row=>row.name.normalize('NFKC').trim().replace(/\s+/gu,' ').toUpperCase().startsWith(original.toUpperCase());
-
 async function createStopped({client,store,actor,key}){
+  if(store.hasVkTestCreation())return alreadyTried();
   const owner=await client.account();
   const before=await client.campaigns();
   if(before.length>=20)throw Error('incomplete');
@@ -105,15 +118,14 @@ async function createStopped({client,store,actor,key}){
   // Check that the entire group inventory is readable before attempting creation.
   await client.groupParents();
   if(store.readerAdmin(key)?.name!==actor)return reject(403,'Сеанс завершён.');
-  if(!store.reserveVkTestCreation(actor,owner))
-    return reject(409,'Попытка создания уже зарегистрирована. Проверьте кабинет VK, не повторяйте запрос.');
+  if(!store.reserveVkTestCreation(actor,owner))return alreadyTried();
   const finish=status=>store.log(actor,'vk-create:finish',owner,status);
   try{
     const reply=await client.create().catch(()=>({}));
     if(reply.rejected){
       finish('rejected');
-      const detail=reply.fields.length?' Проверьте поля '+reply.fields.join(', ')+'.':'';
-      return reject(409,'VK отклонил создание пустой остановленной кампании.'+detail+' Повторной отправки не будет.');
+      try{store.log(actor,'vk-create:reason',owner,reply.detail);}catch{/* Preserve the recorded rejection. */}
+      return reserved('VK отклонил создание пустой остановленной кампании. '+reply.detail+'. Повторной отправки не будет.');
     }
     const after=await client.campaigns();
     const matches=after.filter(sameTest);

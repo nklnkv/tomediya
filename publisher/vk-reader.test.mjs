@@ -262,3 +262,15 @@ test('VK: сессия владельца без второго фактора �
   assert.equal((await post({action:'preview',id:'99'},key,{},'/account/vk-probe',gate)).status,403);
   assert.equal(probe.mock.callCount(),0);
 });
+
+test('VK: старая попытка без подробностей блокирует кнопку и после перезагрузки',async t=>{
+  const {store,key,request}=await setup(t);
+  const page=async()=>JSON.parse((await request(route,{cookie:cookie(key)})).body
+    .match(/id="account-data">([^<]+)<\/script>/)[1]);
+  assert.equal((await page()).creationReserved,false);
+  assert.equal(store.reserveVkTestCreation('founder',123),true);
+  assert.equal((await page()).creationReserved,true);
+  store.log('founder','vk-create:finish',123,'rejected');
+  assert.equal((await page()).creationReserved,true);
+  assert.equal(store.reserveVkTestCreation('founder',123),false);
+});

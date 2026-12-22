@@ -138,6 +138,87 @@ test('VK: при сетевой ошибке или 429 нет повторов 
   }
 });
 
+const plansPath='/api/v2/ad_plans.json';
+const testPlan={id:70881234,name:'Томедия VK TEST',status:'blocked'};
+const otherPlan={id:42,name:'never-echo',status:'active'};
+
+async function checkPresence(page,{result='rejected',account=12,http=200,extra=true,changes={}}={}){
+  const lookups=[];
+  const {report,calls}=mock({
+    [plansPath]:u=>u.searchParams.has('_status__in')
+      ?Response.json(page,{status:http}):Response.json(records[plansPath]),
+    ...changes
+  },{creationForAccount:id=>{
+    lookups.push(id);
+    if(id===account)return {result};
+  }});
+  const data=await report();
+  assert.deepEqual(lookups,data.status==='ok'?[12]:[]);
+  assert.equal(data.permissions.writeTested,false);
+  assert.doesNotMatch(JSON.stringify(data),/never-echo|access-value|refresh-value|Томедия|VK TEST|70881234/i);
+  assert.deepEqual(calls.filter(({init})=>init.method!=='GET').map(({url})=>url.pathname),
+    ['/api/v2/oauth2/token.json']);
+  for(const {url,init} of calls.slice(1)){
+    assert.equal(url.origin,'https://ads.vk.ru');
+    assert.equal(init.method,'GET');
+    assert.equal(init.body,undefined);
+    assert.equal(init.redirect,'manual');
+  }
+  const reads=calls.filter(({url})=>url.pathname===plansPath);
+  assert.equal(reads.length,extra?2:1);
+  assert.equal(reads[0].url.searchParams.get('fields'),'id,status');
+  assert.equal(reads[0].url.searchParams.has('_status__in'),false);
+  if(extra){
+    assert.equal(data.status,'ok');
+    assert.deepEqual(Object.fromEntries(reads[1].url.searchParams),
+      {limit:'20',offset:'0',fields:'id,name,status',_status__in:'active,blocked,deleted'});
+  }else assert.equal(data.testPlanPresence,undefined);
+  return data.testPlanPresence;
+}
+
+test('VK: после отказа только полная выборка подтверждает отсутствие тестовой кампании',async()=>{
+  assert.deepEqual(await checkPresence({count:1,offset:0,items:[otherPlan]}),{ok:true,status:'absent'});
+  assert.deepEqual(await checkPresence({count:0,items:[]}),{ok:true,status:'absent'});
+});
+
+test('VK: проверка создания возвращает только статус единственного точного совпадения',async()=>{
+  for(const status of ['active','blocked','deleted']){
+    const items=[otherPlan,{...testPlan,status}];
+    assert.deepEqual(await checkPresence({count:2,items}),{ok:true,status});
+  }
+  for(const result of ['pending','unknown']){
+    assert.deepEqual(await checkPresence({count:1,items:[testPlan]},{result}),{ok:true,status:'blocked'});
+  }
+});
+
+test('VK: неполный или некорректный список не доказывает наличие или отсутствие теста',async()=>{
+  for(const page of [
+    {items:[otherPlan]},{count:2,items:[otherPlan]},{count:2,items:[testPlan]},
+    {count:1,offset:1,items:[otherPlan]},{count:2,items:[otherPlan,otherPlan]},
+    {count:21,items:Array.from({length:21},(_,i)=>({...otherPlan,id:i+1}))},
+    {count:0,items:null},{count:1,items:[null]},{count:1,items:[{...otherPlan,id:0}]},
+    {count:1,items:[{...otherPlan,name:' '}]},{count:1,items:[{...otherPlan,status:'draft'}]}
+  ])assert.deepEqual(await checkPresence(page),{ok:false,reason:'incomplete'});
+});
+
+test('VK: похожее имя или два совпадения требуют ручной сверки',async()=>{
+  for(const items of [
+    [{...testPlan,name:' томедия  vk test '}],[{...testPlan,name:'Томедия VK TEST 123'}],
+    [testPlan,{...testPlan,id:88}],[testPlan,{...testPlan,id:88,name:'Томедия VK TEST 2'}]
+  ])assert.deepEqual(await checkPresence({count:items.length,items}),{ok:false,reason:'ambiguous'});
+});
+
+test('VK: отказ 403 на дополнительном чтении не меняет шесть основных проверок',async()=>{
+  assert.deepEqual(await checkPresence({error:{message:'never-echo'}},{http:403}),
+    {ok:false,reason:'http',http:403});
+});
+
+test('VK: нет дополнительного чтения для другого кабинета, после успеха или при неполном отчёте',async()=>{
+  await checkPresence({},{extra:false,account:77});
+  await checkPresence({},{extra:false,result:'verified'});
+  await checkPresence({},{extra:false,changes:{'/api/v2/ad_groups.json':()=>new Response(null,{status:403})}});
+});
+
 test('VK: только приватный файл сервера, отзыв без перезапуска, ссылка запрещена',async t=>{
   const stateDir=await mkdtemp(join(tmpdir(),'vk-test-'));
   t.after(()=>rm(stateDir,{recursive:true,force:true}));
