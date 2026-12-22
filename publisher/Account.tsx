@@ -9,17 +9,24 @@ import logo from './admin-logo.svg';
 
 type Member={name:string;active:number};
 type Setup={seed:string;qr:string;name:string};
-type Screen={screen:'login'|'setup'|'team';name?:string;members?:Member[];inviteUntil?:number};
+type Reader={id:string;expiresAt:number;fingerprint:string;renewable:boolean};
+type Screen={screen:'login'|'setup'|'team'|'reader';name?:string;members?:Member[];inviteUntil?:number;
+  canManageReader?:boolean;reader?:Reader|null;readerRevision?:string;freshUntil?:number};
 const initial:Screen=JSON.parse(document.getElementById('account-data')!.textContent!);
 const invitation=location.hash.slice(1);
+const readerLink=/^[0-9a-f]{64}$/.test(invitation)?invitation:'';
+const readerLogin=initial.screen==='login'&&location.origin==='https://panel.stage.tomediya.ru'&&
+  new URLSearchParams(location.search).get('next')==='vk-reader';
+const readerPage='/account/vk-reader';
 if(invitation)history.replaceState(null,'',location.pathname);
 
 async function post(action:string,data:Record<string,string>={}){
   const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data)});
   const result=await response.json().catch(()=>null);
   if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
-  if(action==='invite'&&response.status===428)return {needsCode:true};
+  if((action==='invite'||action==='vk-reader')&&response.status===428)return {needsCode:true};
   if(!response.ok){
+    if(response.status===401&&initial.screen==='reader')location.replace('/account/login?next=vk-reader'+(readerLink?'#'+readerLink:''));
     if(response.status===401&&initial.screen==='team')location.replace('/account/login');
     throw Error(result.error||'Не удалось выполнить запрос.');
   }
@@ -88,6 +95,7 @@ function Login({setup}:{setup:boolean}){
   },[setup]);
   return <section className={'access-card auth-form'+(details?' enrollment':'')}>
     <Text as="h1" variant="header-2">{setup?'Настройка входа':'Вход в панель'}</Text>
+    {readerLogin&&<Text color="secondary">После входа вы сможете проверить доступ к отчёту VK Рекламы.</Text>}
     {loadError?<><Message error={loadError}/><Button href="/account/login">Ко входу</Button></>:setup&&!details?<Spin/>:
       <div className="auth-columns">
         {details&&<div className="auth-factor"><Text as="h2" variant="subheader-2">Добавьте аккаунт {details.name}</Text>
@@ -96,11 +104,62 @@ function Login({setup}:{setup:boolean}){
           <Button view="flat" onClick={()=>setManual(!manual)}>{manual?'Скрыть ключ':'Ввести ключ вручную'}</Button>
           {manual&&<><code>{details.seed}</code><Text color="secondary">TOTP · 6 цифр · 30 секунд</Text></>}</div>}
         <form className="auth-fields" onSubmit={e=>{e.preventDefault();const data=values(e.currentTarget);
-          void action.run(async()=>{await post(setup?'enroll':'login',details?{...data,invite:invitation,seed:details.seed}:data);location.replace('/');});}}>
+          void action.run(async()=>{
+            await post(setup?'enroll':'login',details?{...data,invite:invitation,seed:details.seed}:data);
+            location.replace(readerLogin?readerPage+(readerLink?'#'+readerLink:''):'/');
+          });}}>
           {setup?<Text as="h2" variant="subheader-2">Задайте пароль и подтвердите вход</Text>:<LoginField/>}
           <Credentials fresh={setup} login={details?.name}/><Message error={action.error}/>
           <Button type="submit" view="action" size="l" loading={action.busy}>{setup?'Активировать аккаунт':'Войти'}</Button>
         </form></div>}
+  </section>;
+}
+function ReaderAccess(){
+  const [reader,setReader]=useState(initial.reader);
+  const [requested,setRequested]=useState(readerLink);
+  const [needsCode,setNeedsCode]=useState(Date.now()>=(initial.freshUntil??0));
+  const [notice,setNotice]=useState('');
+  const action=useAction();
+  const fingerprint=requested.slice(0,12);
+  const replacing=Boolean(requested&&reader&&reader.fingerprint!==fingerprint);
+  const granting=Boolean(requested&&(!reader||replacing));
+  const canRenew=Boolean(reader?.renewable&&!granting);
+  const change=(operation:'grant'|'renew'|'revoke',fields:Record<string,string>={})=>action.run(async()=>{
+    const data=await post('vk-reader',{action:operation,revision:reader?.id??initial.readerRevision??'',...fields});
+    if(data.needsCode){setNeedsCode(true);return;}
+    setReader(data.reader);setRequested('');
+    setNotice(operation==='grant'?'Доступ открыт. Вернитесь в рекламный чат для проверки.':
+      operation==='renew'?'Срок продлён. Ключ остался прежним.':'Доступ отозван.');
+  });
+  return <section className="access-card auth-form">
+    <Text as="h1" variant="header-2">Отчёт VK Рекламы</Text>
+    <Text>Рекламный чат сможет читать баланс, кампании, группы, объявления и статистику. Менять рекламу или управлять панелью он не сможет.</Text>
+    {notice&&<div role="status"><Alert theme="success" message={notice}/></div>}
+    {reader?<div className="auth-fields">
+      <Text color="secondary">Доступ до {new Date(reader.expiresAt).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Tomsk'})} по Томску</Text>
+      <Text>Текущий отпечаток <code>{reader.fingerprint}</code></Text>
+    </div>:!granting&&<Text color="secondary">Нет активного доступа. Откройте ссылку из своего рекламного чата.</Text>}
+    {invitation&&!readerLink&&<Alert theme="danger" message="Ссылка неполная. Откройте её заново из рекламного чата."/>}
+    {granting&&<>
+      <Text as="h2" variant="header-2"><code>{fingerprint}</code></Text>
+      <Text>Сверьте эти 12 символов с отпечатком в своём рекламном чате. Подтверждайте только запрошенное вами подключение.</Text>
+      {replacing&&<Alert theme="warning" message="После замены прежний ключ сразу перестанет работать."/>}
+    </>}
+    {(granting||canRenew)&&!notice&&<form className="auth-fields" onSubmit={e=>{
+      e.preventDefault();
+      const data=values(e.currentTarget);
+      if(granting)data.hash=requested;
+      void change(granting?'grant':'renew',data);
+    }}>
+      {needsCode&&<CodeField confirm/>}
+      <Button type="submit" view={granting?'action':'outlined'} size="l" loading={action.busy}>
+        {granting?(replacing?'Заменить доступ на 90 дней':'Разрешить чтение на 90 дней'):'Продлить на 90 дней с текущей даты'}
+      </Button>
+    </form>}
+    {reader&&!granting&&<Button view="outlined-danger" size="l" disabled={action.busy}
+      onClick={()=>{if(window.confirm('Закрыть рекламному чату доступ к отчёту?'))void change('revoke');}}>Отозвать доступ</Button>}
+    <Message error={action.error}/>
+    <Button view="flat-secondary" href="/account">К настройкам команды</Button>
   </section>;
 }
 function Team(){
@@ -129,6 +188,7 @@ function Team(){
       </div>)}
     </div>
     {!dialog&&<Message error={action.error}/>}
+    {initial.canManageReader&&<div className="logout"><Button href={readerPage} view="outlined">Доступ к отчёту VK Рекламы</Button></div>}
     <Button className="logout" view="flat-secondary" loading={action.busy&&!dialog} onClick={()=>void action.run(async()=>{await post('logout');location.replace('/account/login');})}>Выйти из аккаунта</Button>
     <Dialog open={dialog!==null} onOpenChange={open=>{if(!open)close();}} aria-labelledby="team-dialog">
       <Dialog.Header id="team-dialog" caption={dialog==='disable'?'Отключить доступ?':link?'Приглашение готово':'Пригласить сотрудника'}/>
@@ -156,6 +216,6 @@ function Team(){
 function Account(){
   return <main className="account-shell"><header><img className="admin-logo" src={logo} alt="Томедия Admin"/>
     {initial.screen==='team'&&<Button href="/" view="outlined">К расписанию</Button>}</header>
-    {initial.screen==='team'?<Team/>:<Login setup={initial.screen==='setup'}/>}</main>;
+    {initial.screen==='reader'?<ReaderAccess/>:initial.screen==='team'?<Team/>:<Login setup={initial.screen==='setup'}/>}</main>;
 }
 createRoot(document.getElementById('root')!).render(<Provider theme="system" lang="ru"><Account/></Provider>);

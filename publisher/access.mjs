@@ -132,13 +132,28 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     const user=get('SELECT m.name, COALESCE(s.confirmed,s.created)+? AS inviteUntil, s.factor IS NOT NULL AS canConfirm FROM sessions s JOIN members m ON m.name=s.name WHERE s.hash=? AND m.active=1 AND s.seen>? AND s.created>?',inviteWindow,digest(key),Date.now()-idle,Date.now()-lifetime);
     return user;
   }
-  function confirmInvite(key,name,code){
+  // Only the original CLI enrollment can delegate access to financial reports.
+  // An invitation, a chosen login or seniority among remaining users cannot confer it.
+  function isBootstrapAdmin(name){
+    if(!name)return false;
+    const first=get("SELECT id,actor FROM audit WHERE action='enroll' AND result='ok' ORDER BY id LIMIT 1");
+    return first?.actor===name && Boolean(get(
+      "SELECT 1 FROM members m JOIN audit a ON a.target=m.name WHERE m.name=? AND m.active=1 AND a.actor='CLI' AND a.action='invite' AND a.result='ok' AND a.id<?",
+      name,first.id));
+  }
+  function readerAdmin(key){
+    const member=identity(key);
+    if(!member?.canConfirm||!isBootstrapAdmin(member.name))return;
+    const {created}=get('SELECT created FROM sessions WHERE hash=?',digest(key));
+    return {name:member.name,freshUntil:created+5*minute};
+  }
+  function confirmFactor(key,name,code,invite){
     limit('confirm:'+name,10);
     atomic(()=>{
       const session=get('SELECT s.factor,m.last_step FROM sessions s JOIN members m ON m.name=s.name WHERE s.hash=? AND m.name=? AND m.active=1 AND s.seen>? AND s.created>?',digest(key),name,Date.now()-idle,Date.now()-lifetime);
       if(!session?.factor)throw Error('Войдите в панель ещё раз.');
       consumeCode(name,unlock(sessionCipherKey(key),session.factor),code,session.last_step);
-      run('UPDATE sessions SET confirmed=? WHERE hash=?',Date.now(),digest(key));
+      if(invite)run('UPDATE sessions SET confirmed=? WHERE hash=?',Date.now(),digest(key));
       run('DELETE FROM attempts WHERE bucket=?','confirm:'+name);
     });
   }
@@ -150,7 +165,10 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
       log(actor,'disable',name);
     });
   }
-  return {invite,lookup,enroll,verify,session,identity,confirmInvite,disable,limit,log,
+  return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
+    lastReaderChange:()=>get("SELECT id FROM audit WHERE action IN ('vk-reader:grant','vk-reader:renew','vk-reader:revoke') AND result='ok' ORDER BY id DESC LIMIT 1")?.id,
+    confirmInvite:(key,name,code)=>confirmFactor(key,name,code,true),
+    confirmReader:(key,name,code)=>confirmFactor(key,name,code,false),
     touch:key=>run('UPDATE sessions SET seen=? WHERE hash=?',Date.now(),digest(key)),
     logout:key=>run('DELETE FROM sessions WHERE hash=?',digest(key)),
     members:()=>all('SELECT name,active FROM members ORDER BY name'),

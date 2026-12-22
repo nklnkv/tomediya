@@ -2,6 +2,8 @@ import {sendPanelAsset} from './panel-assets.mjs';
 import {revision} from './release-revision.mjs';
 import QRCode from 'qrcode';
 import {lifetime,newSeed} from './access.mjs';
+import {publisherStateDirectory} from '../card-data-paths.mjs';
+import {readerPath,readerOrigin,readerSummary,readerRevision,changeReader} from './vk-reader.mjs';
 
 const cookie='__Host-publisher';
 const publicAssets=new Map([
@@ -12,7 +14,7 @@ const publicAssets=new Map([
 ]);
 function page(screen,data){
   const payload=JSON.stringify({screen,...data}).replaceAll('<','\\u003c');
-  const title={team:'Команда',login:'Вход в панель',setup:'Настройка входа'}[screen];
+  const title={team:'Команда',login:'Вход в панель',setup:'Настройка входа',reader:'Доступ к отчёту VK'}[screen];
   return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+' · Томедия</title><link rel="stylesheet" href="/account/ui.css"><div id="root"></div><script type="application/json" id="account-data">'+payload+'</script><script defer src="/account/ui.js"></script><script defer src="/account/session.js"></script></html>';
 }
 async function fields(req){
@@ -28,7 +30,7 @@ const writes=new Set([
   'sync-ids','result','render-posters','drive-connect'
 ].map(path=>'/api/'+path));
 const reads=new Set(['calendar-status','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','poster-thumbnail','drive-status','comedian-profiles','comedians','preview'].map(p=>'/api/'+p));
-export function accountGate(store,origin){
+export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
   return async function gate(req,res,path){
     const key=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
     const who=store.identity(key);
@@ -40,6 +42,33 @@ export function accountGate(store,origin){
     const json=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
     const reject=(status,error)=>json(status,{error});
     const setSession=(value,seconds)=>res.setHeader('Set-Cookie',cookie+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+seconds);
+    if(path===readerPath){
+      res.setHeader('Referrer-Policy','no-referrer');
+      const {headers}=req;
+      if(origin!==readerOrigin||req.url!==readerPath||headers.authorization!==undefined||
+        ['cookie','origin','sec-fetch-site','content-type'].some(k=>req.headersDistinct?.[k]?.length>1)||
+        (headers.cookie||'').split(';').filter(v=>v.trim().startsWith(cookie+'=')).length>1)
+        return reject(403,'Доступ запрещён.');
+      if(!who)return req.method==='GET'?redirect('/account/login?next=vk-reader'):reject(401,'Войдите в панель.');
+      const admin=store.readerAdmin(key);
+      if(!admin)return reject(403,'Доступ может настроить только первый администратор панели.');
+      if(req.method==='GET'){
+        try{
+          const reader=readerSummary(stateDir,store);
+          return html('reader',{reader,readerRevision:readerRevision(reader,store),freshUntil:admin.freshUntil});
+        }
+        catch{return reject(503,'Не удалось проверить доступ.');}
+      }
+      if(req.method!=='POST'||headers.origin!==origin||
+        (headers['sec-fetch-site']!==undefined&&headers['sec-fetch-site']!=='same-origin'))
+        return reject(403,'Недопустимый источник запроса.');
+      let form;
+      try{form=await fields(req);}catch{return reject(400,'Проверьте форму.');}
+      try{
+        const {status,data}=changeReader({store,key,fields:form,dir:stateDir});
+        return json(status,data);
+      }catch{return reject(503,'Не удалось изменить доступ. Обновите страницу для проверки.');}
+    }
     if(path.startsWith('/account/')||path==='/account'){
       if(req.method==='GET'){
         if(path==='/account/status'){res.writeHead(who?204:401);res.end();return;}
@@ -53,7 +82,8 @@ export function accountGate(store,origin){
         }
         if(path==='/account/join'||path==='/account/setup')return html('setup');
         if(!who)return redirect('/account/login');
-        if(path==='/account')return html('team',{name:actor,members:store.members(),inviteUntil:who.inviteUntil});
+        if(path==='/account')return html('team',{name:actor,members:store.members(),inviteUntil:who.inviteUntil,
+          canManageReader:origin===readerOrigin&&!!store.readerAdmin(key)});
         return reject(404,'Страница не найдена.');
       }
       if(req.method!=='POST'||req.headers.origin!==origin)return reject(403,'Недопустимый источник запроса.');

@@ -1,36 +1,8 @@
-import {createHash,timingSafeEqual} from 'node:crypto';
-import {constants} from 'node:fs';
-import {open,realpath} from 'node:fs/promises';
-import {join,resolve} from 'node:path';
+import {identifyReader,readerOrigin as staging} from './vk-reader.mjs';
 import {publisherStateDirectory} from '../card-data-paths.mjs';
 
 const endpoint='/api/vk-ads/check';
-const staging='https://panel.stage.tomediya.ru';
 const sessionCookie='__Host-publisher=';
-const maxLifetime=24*60*60*1000;
-
-// Separate from VK credentials and from panel accounts. Removing the file revokes
-// the single scoped reader, including a report still waiting on an upstream call.
-async function reader(stateDir,token){
-  if(!/^[A-Za-z0-9_-]{43}$/.test(token) || Buffer.from(token,'base64url').toString('base64url')!==token)return;
-  let file;
-  try{
-    if(await realpath(stateDir)!==resolve(stateDir))return;
-    file=await open(join(stateDir,'vk-ads-reader.json'),constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK);
-    const stat=await file.stat();
-    if(!stat.isFile() || stat.nlink!==1 || stat.size>1024 ||
-      ![0,process.geteuid()].includes(stat.uid) || ![0o600,0o400].includes(stat.mode&0o7777))return;
-    const {id,hash,expiresAt}=JSON.parse(await file.readFile('utf8'));
-    const now=Date.now();
-    if(typeof id!=='string' || !/^[A-Za-z0-9_-]{1,64}$/.test(id) ||
-      typeof hash!=='string' || !/^[a-f0-9]{64}$/.test(hash) ||
-      !Number.isSafeInteger(expiresAt) || expiresAt<=now ||
-      expiresAt>Math.min(now,stat.mtimeMs)+maxLifetime)return;
-    if(timingSafeEqual(createHash('sha256').update(token).digest(),Buffer.from(hash,'hex')))return 'vk-reader:'+id;
-  }catch{
-    // Missing, unreadable and malformed grants all fail closed.
-  }finally{await file?.close();}
-}
 
 function sameOrigin(req,origin){
   const headers=req.headers;
@@ -74,7 +46,7 @@ export function createVkAdsHandler({access,origin,report,env=process.env,stateDi
       let authenticate;
       if(authorization!==undefined){
         if(cookie!==undefined || !authorization.startsWith('Bearer '))return deny();
-        authenticate=()=>reader(stateDir,authorization.slice(7));
+        authenticate=()=>identifyReader(stateDir,authorization.slice(7),access);
       }else{
         const keys=(cookie||'').split(';').map(s=>s.trim()).filter(s=>s.startsWith(sessionCookie));
         if(!keys.length)return deny(401);
