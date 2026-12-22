@@ -11,7 +11,7 @@ async function rejected(areas,catalog){
     assert.equal(init.method,'GET');
     if(u.pathname.endsWith('/user.json'))return Response.json({id:9,status:'active',account:{balance:0}});
     if(u.pathname.endsWith('/regions.json'))return Response.json(areas);
-    if(u.pathname.endsWith('/packages.json'))return Response.json(catalog);
+    if(u.pathname.endsWith('/packages.json'))return typeof catalog==='function'?catalog(u):Response.json(catalog);
     return Response.json({count:0,items:[]});
   };
   const report=createVkAdsReport({fetchImpl,creationForAccount:id=>id===9?{result:'rejected'}:undefined,
@@ -33,8 +33,9 @@ test('VK: после отказа видны только справочные �
     {count:4,items:[pkg,{...pkg,id:445,package_request:'requested'},{...pkg,id:446,status:'blocked'},
       {...pkg,id:447,objective:['appinstalls']}]});
   assert.deepEqual(result.tomskRegion,{ok:true,id:882,parent:456,type:'city',flags:['rb_active']});
-  assert.deepEqual(result.trafficPackages,{ok:true,active:3,traffic:2,allowed:1,complete:true,
-    candidates:[{id:444,format:123,paid:0,optimized:1,primary:['external']}]});
+  assert.deepEqual(result.trafficPackages,{ok:true,active:3,received:4,reported:4,unique:true,traffic:2,allowed:1,complete:true,
+    candidates:[{id:444,format:123,paid:0,optimized:1,primary:[['external']],access:'allowed',creationDisabled:null}],
+    siteConversions:{matched:0,counts:{allowed:0,requested:0,can_be_requested:0,unknown:0},formats:[],complete:true}});
 });
 
 test('VK: неполный или неоднозначный справочник не подтверждает настройки',async()=>{
@@ -48,4 +49,33 @@ test('VK: неполный или неоднозначный справочни�
   const ambiguous=await rejected({count:2,items:[area,{...area,id:111}]},{items:[{}]});
   assert.equal(ambiguous.tomskRegion.ok,false);
   assert.equal(ambiguous.trafficPackages.ok,false);
+});
+
+test('VK: разделяет трафик и продвижение сайта, сохраняет ограничения ссылок и запрет создания',async()=>{
+  const rules=[['external','site'],['external','landing']];
+  const site={...pkg,objective:['site_conversions'],url_types:{primary:rules},flags:['no_create_campaigns']};
+  const data=await rejected({count:1,items:[area]},{count:4,items:[site,{...site,id:445,flags:[],
+    objective:'site_conversions'},{...site,id:446,package_request:'requested'},
+    {...site,id:447,package_request:null,flags:['never-expose'],url_types:{primary:[['never-expose']]}}]});
+  const info=data.trafficPackages.siteConversions;
+  assert.equal(data.trafficPackages.traffic,0);
+  assert.equal(info.matched,4);
+  assert.deepEqual(info.counts,{allowed:2,requested:1,can_be_requested:0,unknown:1});
+  assert.equal(info.complete,false);
+  assert.deepEqual(info.formats.map(f=>f.creationDisabled),[true,false,true,false]);
+  assert.deepEqual(info.formats[0].primary,rules);
+  assert.equal(info.formats[3].primary,null);
+});
+
+test('VK: отказ на поле flags не превращается в разрешение создавать кампании',async()=>{
+  const queries=[];
+  const {trafficPackages}=await rejected({count:1,items:[area]},url=>{
+    queries.push(url.searchParams.get('fields'));
+    if(queries.length===1)return new Response('never-expose',{status:400});
+    return Response.json({items:[{...pkg,objective:['site_conversions']}]});
+  });
+  assert.equal(queries.length,2);
+  assert.equal(queries[0],queries[1]+',flags');
+  assert.equal(trafficPackages.siteConversions.formats[0].creationDisabled,null);
+  assert.equal(trafficPackages.siteConversions.complete,false);
 });

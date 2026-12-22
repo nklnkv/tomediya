@@ -22,7 +22,7 @@ function rejectionDetail(status,error){
   // Never reflect or persist arbitrary messages, field names, values, identifiers or headers.
   const detail=['HTTP '+status];
   if(knownCodes.has(error?.code))detail.push(error.code);
-  for(const key of ['objective','ad_groups','name','status','budget_limit','budget_limit_day','autobidding_mode',
+  for(const key of ['objective','ad_groups','campaigns','banners','package_id','name','status','budget_limit','budget_limit_day','autobidding_mode',
     'date_start','date_end','max_price','priced_goal','pricelist_id','enable_offline_goals','enable_utm']){
     if(!Object.hasOwn(error?.fields||{},key))continue;
     const code=error.fields[key]?.code;

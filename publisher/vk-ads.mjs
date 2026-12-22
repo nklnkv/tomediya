@@ -50,20 +50,35 @@ function tomskRegion(page){
 function packageChoices(page){
   expect(Array.isArray(page.items)&&page.items.every(p=>id(p?.id)&&label(p.status)));
   const active=page.items.filter(p=>p.status==='active');
-  const eligible=active.filter(p=>Array.isArray(p.objective)&&p.objective.includes('traffic'));
-  const options=eligible.filter(p=>p.package_request==='allowed');
-  const candidates=options.slice(0,40).map(p=>({
-    id:p.id,format:id(p.banner_format_id)?p.banner_format_id:null,
-    paid:Number.isInteger(p.paid_event_type)?p.paid_event_type:null,
-    optimized:Number.isInteger(p.priced_event_type)?p.priced_event_type:null,
-    primary:Array.isArray(p.url_types?.primary)?p.url_types.primary.flat().filter(label).slice(0,12):[]
-  }));
-  const complete=page.count===page.items.length&&(page.offset===undefined||page.offset===0)&&
-    new Set(page.items.map(p=>p.id)).size===page.items.length&&
-    active.every(p=>Array.isArray(p.objective)&&p.objective.every(v=>typeof v==='string'))&&
-    eligible.every(p=>['allowed','requested','can_be_requested'].includes(p.package_request))&&
-    options.length===candidates.length;
-  return {ok:true,active:active.length,traffic:eligible.length,allowed:options.length,candidates,complete};
+  const objectives=p=>Array.isArray(p.objective)?p.objective:label(p.objective)?[p.objective]:null;
+  const availability=p=>['allowed','requested','can_be_requested'].includes(p.package_request)
+    ?p.package_request:'unknown';
+  const count=Number.isSafeInteger(page.count)&&page.count>=0?page.count:null;
+  const unique=new Set(page.items.map(p=>p.id)).size===page.items.length;
+  const complete=count===page.items.length&&(page.offset===undefined||page.offset===0)&&unique&&
+    active.every(p=>objectives(p)?.every(v=>typeof v==='string'));
+  function describe(p){
+    // Nested arrays describe alternative sets of simultaneous constraints. Never flatten them.
+    const rules=p.url_types?.primary;
+    const valid=Array.isArray(rules)&&rules.length<=12&&rules.every(group=>Array.isArray(group)&&
+      group.length>0&&group.every(label))&&JSON.stringify(rules).length<=300;
+    return {id:p.id,format:id(p.banner_format_id)?p.banner_format_id:null,
+      paid:Number.isInteger(p.paid_event_type)?p.paid_event_type:null,
+      optimized:Number.isInteger(p.priced_event_type)?p.priced_event_type:null,
+      creationDisabled:Array.isArray(p.flags)&&p.flags.every(v=>typeof v==='string')
+        ?p.flags.includes('no_create_campaigns'):null,
+      access:availability(p),primary:valid?rules:null};
+  }
+  const traffic=active.filter(p=>objectives(p)?.includes('traffic'));
+  const allowed=traffic.filter(p=>availability(p)==='allowed');
+  const site=active.filter(p=>objectives(p)?.includes('site_conversions'));
+  const counts={allowed:0,requested:0,can_be_requested:0,unknown:0};
+  for(const p of site)counts[availability(p)]++;
+  return {ok:true,active:active.length,received:page.items.length,reported:count,unique,
+    traffic:traffic.length,allowed:allowed.length,candidates:allowed.slice(0,40).map(describe),
+    complete:complete&&traffic.every(p=>availability(p)!=='unknown')&&allowed.length<=40,
+    siteConversions:{matched:site.length,counts,complete:complete&&!counts.unknown&&site.length<=40,
+      formats:site.slice(0,40).map(describe)}};
 }
 
 // Optional dedicated file in the staging publisher's private accounts mount.
@@ -285,7 +300,10 @@ export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,
         '&offset=0&fields=id,name,status&_status__in=active,blocked,deleted',testPlanPresence);
       if(creation.result==='rejected'&&result.testPlanPresence.status==='absent'){
         await read('tomskRegion','v2/regions.json?_q=Tomsk&fields=id,parent_id,name,type,flags',tomskRegion);
-        await read('trafficPackages','v2/packages.json?fields=id,status,objective,package_request,banner_format_id,paid_event_type,priced_event_type,url_types',packageChoices);
+        const packages='v2/packages.json?fields=id,status,objective,package_request,banner_format_id,paid_event_type,priced_event_type,url_types';
+        await read('trafficPackages',packages+',flags',packageChoices);
+        // Some versions expose flags only with the default fields. Keep unknown distinct from false.
+        if(result.trafficPackages.http===400)await read('trafficPackages',packages,packageChoices);
       }
     }
     return result;
