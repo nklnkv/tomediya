@@ -4,7 +4,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
-import {optimization} from './vk-goals.mjs';
+import {optimization,confirmedPurchase,purchasePackage,purchaseGoal,purchaseState} from './vk-goals.mjs';
 import {audienceCatalog,readCreatives} from './vk-inventory.mjs';
 
 const base='https://ads.vk.ru/api/';
@@ -21,10 +21,11 @@ const allowedCodes=new Set(['validation_failed','permission_required','access_de
   'max_value','min_value','bad_value','bad_items','read_only_field','duplicate_value','required_value',
   'required_one_of_value','unallowed_value','unallowed_field','invalid_package','empty','not_found',
   'can_not_set','not_allowed','bad_request','invalid_request','unsupported','invalid_format','forbidden',
+  'not_allowed_for_package','inconsistent_priced_goal','invalid_goal','goal_not_found','wrong_package',
   'one_url_object_id','ad_group_one_url','url_not_checked','url_not_valid','bad_length','bad_size','bad_width','bad_height']);
 const fields=new Set(('name objective ad_groups campaigns banners status ad_plan_id ad_group_id campaign_id age_restrictions '+
   'package_id price max_price budget_limit budget_limit_day autobidding_mode targetings geo regions age age_list expand '+
-  'segments urls url primary content textblocks icon_256x256 image_600x600 image_1080x607 image_607x1080 '+
+  'priced_goal source_id segments urls url primary content textblocks icon_256x256 image_600x600 image_1080x607 image_607x1080 '+
   'title_40_vkads text_90 cta_sites_full date_start date_end delivery file flags').split(' '));
 function rejection(http,data){
   const issues=[];
@@ -42,7 +43,7 @@ function rejection(http,data){
 }
 const resources={plan:'ad_plans',group:'ad_groups',banner:'banners'};
 const projection={plan:'id,name,status',group:'id,ad_plan_id,name,status',banner:'id,ad_group_id,status'};
-const allowedOps=['create','group','url','image','copy','rename','pause','budget','audience','bid'];
+const allowedOps=['create','group','url','image','copy','rename','pause','budget','audience','bid','purchase'];
 function api(fetchImpl,token){
   const headers={Accept:'application/json',Authorization:'Bearer '+token};
   async function get(path){
@@ -139,7 +140,7 @@ function stopped(before,kind,id,owned){return ownedPath(before,kind,id,owned);}
 function actionShape(action){
   check(record(action)&&allowedOps.includes(action.op));
   if(action.op==='create'||action.op==='group'){
-    const {banner,banners,segments,...rest}=action;
+    const {banner,banners,segments,optimizePurchases,...rest}=action;
     check(rest.budget===undefined||rest.budget<=100000,'invalid_budget');
     if(banners!==undefined){
       check(banner===undefined&&Array.isArray(banners)&&banners.length>0&&banners.length<=30);
@@ -150,12 +151,22 @@ function actionShape(action){
     const request=draftRequest(rest,bodies[0]);
     const group=action.op==='create'?request.body[rest.schema??'campaigns'][0]:request.body;
     group.banners.push(...bodies.slice(1));
+    if(optimizePurchases!==undefined){
+      check(optimizePurchases===true&&items.length>0&&rest.budget>0);
+      group.package_id=purchasePackage;
+      group.priced_goal=purchaseGoal;
+    }
     if(segments!==undefined){
       check(Array.isArray(segments)&&segments.length>0&&segments.length<=20&&
         segments.every(goodId)&&new Set(segments).size===segments.length);
       group.targetings.segments=[...segments];
     }
     return request;
+  }
+  if(action.op==='purchase'){
+    exact(action,['op','group']);
+    check(goodId(action.group));
+    return {path:at('group',action.group),body:{package_id:purchasePackage,priced_goal:purchaseGoal}};
   }
   if(action.op==='pause'){
     exact(action,['op','kind','id']);
@@ -206,6 +217,15 @@ async function prepare(client,a,req,owned){
       if(field.endsWith('Id'))check(owned(field==='urlId'?'url':'image',id),'unverified_asset');
     }
     await catalog(client);
+    if(a.optimizePurchases)check(await confirmedPurchase(client),'purchase_unconfirmed');
+  }else if(a.op==='purchase'){
+    const group=stopped(before,'group',a.group,owned);
+    const ads=before.banner.filter(b=>b.ad_group_id===a.group&&b.status!=='deleted');
+    check(ads.length>0&&ads.every(b=>b.status==='blocked'&&owned('banner',b.id)),'banner_changed');
+    check(await confirmedPurchase(client),'purchase_unconfirmed');
+    current=await purchaseState(client,a.group);
+    check(current?.package===3232&&current.priced===1&&!current.goal?.name&&!current.goal?.source_id&&
+      current.settings.plan===group.ad_plan_id,'unexpected_optimization');
   }else if(a.op==='rename'){
     const kind=a.plan?'plan':'group';
     const obj=stopped(before,kind,a[kind],owned);
@@ -221,7 +241,7 @@ async function prepare(client,a,req,owned){
   }else if(['budget','bid','audience'].includes(a.op)){
     stopped(before,'group',a.group,owned);
     current=await groupInfo(client,a.group);
-    check(current.adult&&current.city&&current.package===3232,'check_targeting');
+    check(current.adult&&current.city&&[3232,purchasePackage].includes(current.package),'check_targeting');
     if(a.op==='audience'){
       // Reassert mandatory geography and age even if VK replaces the full targeting structure.
       const fixed=draftRequest({op:'group',groupName:'Томск',plan:current.plan}).body.targetings;
@@ -289,7 +309,14 @@ function verifyTree(before,after,action,reply){
   }
   return {objects,receipt:{plan,group,banners:ads.map(ad=>ad.id),status:'blocked'}};
 }
-async function verify(client,action,req,before,reply){
+async function verifyPurchase(client,id,plan,prior){
+  const state=await purchaseState(client,id);
+  check(state?.package===purchasePackage&&state.priced===30&&state.settings.plan===plan&&
+    isDeepStrictEqual(state.goal,purchaseGoal),'purchase_unconfirmed');
+  if(prior)check(isDeepStrictEqual(state.settings,prior.settings),'group_settings_changed');
+  return state;
+}
+async function verify(client,action,req,before,reply,prior){
   const op=action.op;
   if(op==='image'||op==='url'){
     const id=creativeId(op,reply);
@@ -299,7 +326,9 @@ async function verify(client,action,req,before,reply){
   if(op==='create'||op==='group'){
     const tree=verifyTree(before,after,action,reply);
     const info=await groupInfo(client,tree.receipt.group);
-    check(info.plan===tree.receipt.plan&&info.city&&info.adult&&info.package===3232,'unexpected_targeting');
+    check(info.plan===tree.receipt.plan&&info.city&&info.adult&&
+      info.package===(action.optimizePurchases?purchasePackage:3232),'unexpected_targeting');
+    if(action.optimizePurchases)tree.receipt.optimization=await verifyPurchase(client,tree.receipt.group,info.plan);
     if(action.budget!==undefined)check(Number(info.daily)===action.budget,'value_unconfirmed');
     if(action.segments!==undefined)check(isDeepStrictEqual(sortIds(info.segments),sortIds(action.segments)),'segments_changed');
     tree.receipt.settings=info;
@@ -312,9 +341,14 @@ async function verify(client,action,req,before,reply){
   const expected=structuredClone(before);
   Object.assign(find(expected,kind,id),op==='rename'?{name:action.name}:{status:'blocked'});
   check(isDeepStrictEqual(after,expected),'inventory_changed');
+  if(op==='purchase'){
+    const optimization=await verifyPurchase(client,id,obj.ad_plan_id,prior);
+    return {objects:[],receipt:{kind,id,status:obj.status,optimization}};
+  }
   if(op==='budget'||op==='bid'||op==='audience'){
     const info=await groupInfo(client,id);
-    check(info.adult&&info.city&&info.package===3232,'unexpected_targeting');
+    check(info.adult&&info.city&&info.package===prior.package,'unexpected_targeting');
+    if(info.package===purchasePackage)await verifyPurchase(client,id,info.plan);
     if(op==='audience')check(isDeepStrictEqual(sortIds(info.segments),sortIds(action.segments)),'segments_changed');
     else check(Number(op==='budget'?info.daily:info.ceiling)===action.rub,'value_unconfirmed');
   }else if(op==='copy'){
@@ -391,7 +425,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
         access.finishVkCommand(actor,account,requestId,'rejected',reply.rejected);
         return result(409,{state:'rejected',...reply.rejected});
       }
-      const {objects,receipt}=await verify(client,a,req,before,reply.data);
+      const {objects,receipt}=await verify(client,a,req,before,reply.data,current);
       access.finishVkCommand(actor,account,requestId,'verified',receipt,objects);
       return result(200,{state:'verified',...receipt});
     }catch(error){

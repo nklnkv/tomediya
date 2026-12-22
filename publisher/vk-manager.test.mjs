@@ -28,6 +28,11 @@ async function fixture(t){
   const plans=[{...observed,id:7,name:'Действующая кампания',status:'active',objective:'site_conversions'}];
   const groups=[],banners=[],writes=[],unexpected=[];
   const state={plans,groups,banners,writes,user,allowed:true,mode:'normal',pkg:structuredClone(pkg),city:{...city}};
+  const purchasePackage={...pkg,id:3229,paid_event_type:0,priced_event_type:30,banner_format_id:0};
+  const pixel={id:696768,counter_id:3813629,status:'active',system_status:'active',working:true};
+  const goal={condition:'jse',substr:'Purchase',goal_type:'purchase',id:8851454};
+  const catalog=[{counter_id:3813629,goal:'jse:Purchase'}];
+  Object.assign(state,{purchasePackage,pixel,goal,catalog});
   const seed=(operation,objects,id='f'.repeat(32),proof='6'.repeat(64),result='verified',receipt={})=>{
     assert.equal(access.reserveVkCommand(actor,user.id,id,operation,proof),'reserved');
     access.finishVkCommand(actor,user.id,id,result,receipt,objects);
@@ -43,7 +48,10 @@ async function fixture(t){
     if(init.method==='GET'){
       if(path==='/api/v3/user.json')return Response.json(user);
       if(path==='/api/v2/regions.json')return list([state.city]);
-      if(path==='/api/v2/packages.json')return list([state.pkg]);
+      if(path==='/api/v2/packages.json')return list([state.pkg,purchasePackage]);
+      if(path==='/api/v2/remarketing/counters.json')return list([pixel]);
+      if(path==='/api/v2/remarketing/counters/3813629/goals.json')return list([goal]);
+      if(path==='/api/v2/goals.json')return Response.json({topmailru:catalog});
       const m=path.match(/^\/api\/v2\/(ad_plans|ad_groups|campaigns|banners)(?:\/(\d+))?\.json$/);
       if(!m)return unknown();
       const rows={ad_plans:plans,ad_groups:groups,campaigns:groups,banners}[m[1]];
@@ -85,6 +93,8 @@ async function fixture(t){
     }
     if(path==='/api/v2/ad_groups/100.json'&&init.method==='POST'){
       Object.assign(groups.find(g=>g.id===100),body);
+      if(body.package_id===3229&&state.mode!=='clicks')groups[0].package_priced_event_type=30;
+      if(state.mode==='mismatch')groups[0].priced_goal.name='jse:Checkout';
       return new Response(null,{status:204});
     }
     return unknown();
@@ -300,6 +310,58 @@ for(const mode of ['missing','running'])test('VK: сверка каждой за
   const f=await fixture(t),action=batch(f);
   f.mode=mode;
   const r=await f.apply(await f.preview(action),action);
+  assert.equal(r.data.state,'unknown');
+  assert.equal(f.writes.length,1);
+});
+
+const selectPaid={op:'purchase',group:100};
+function clickGroup(f){
+  seedBanner(f);
+  Object.assign(f.groups[0],{package_priced_event_type:1,budget_limit_day:100,autobidding_mode:'max_goals',
+    enable_offline_goals:false,delivery:'not_delivering'});
+}
+test('VK: меняются только тип оптимизации и Purchase на выключенной управляемой группе',async t=>{
+  const f=await fixture(t);clickGroup(f);
+  const proof=await f.preview(selectPaid);
+  assert.equal(f.writes.length,0);
+  const r=await f.apply(proof,selectPaid);
+  assert.equal(r.data.state,'verified',JSON.stringify(r.data));
+  assert.equal(r.data.optimization.priced,30);
+  assert.deepEqual(f.writes,[{method:'POST',path:'/api/v2/ad_groups/100.json',
+    body:{package_id:3229,priced_goal:{source_id:3813629,name:'jse:Purchase'}}}]);
+  assert.equal(f.groups[0].status,'blocked');
+  assert.equal(f.groups[0].budget_limit_day,100);
+  await f.apply(proof,selectPaid);
+  assert.equal(f.writes.length,1);
+});
+test('VK: нельзя выбрать другой пиксель или событие через тело запроса',async t=>{
+  const f=await fixture(t);clickGroup(f);
+  for(const extra of [{goal:'jse:Checkout'},{status:'active'},{source_id:123},{package_id:3232}]){
+    assert.equal((await f.send({op:'preview',action:{...selectPaid,...extra}})).status,409);
+  }
+  assert.equal(f.writes.length,0);
+});
+for(const [what,mutate] of [
+  ['цель стала корзиной',f=>{f.goal.goal_type='basket';}],
+  ['другое событие',f=>{f.goal.substr='Checkout';}],
+  ['недоступный пакет',f=>{f.purchasePackage.flags=['no_create_campaigns'];}],
+  ['неактивный пиксель',f=>{f.pixel.working=false;}],
+  ['цель исчезла из каталога',f=>{f.catalog.length=0;}],
+  ['дубли в каталоге',f=>{f.catalog.push(f.catalog[0]);}],
+  ['неизвестный бюджет',f=>{f.groups[0].budget_limit_day=null;}],
+  ['изменение аудитории',f=>{f.groups[0].targetings.segments=[88];}],
+  ['ручной запуск',f=>{f.groups[0].status='active';}],
+  ['включили объявление',f=>{f.banners[0].status='active';}]
+])test('VK: покупка, запрет записи — '+what,async t=>{
+  const f=await fixture(t);clickGroup(f);
+  const proof=await f.preview(selectPaid);
+  mutate(f);
+  assert.equal((await f.apply(proof,selectPaid)).status,409);
+  assert.equal(f.writes.length,0);
+});
+for(const mode of ['mismatch','clicks'])test('VK: без повтора при расхождении после записи Purchase — '+mode,async t=>{
+  const f=await fixture(t);clickGroup(f);f.mode=mode;
+  const r=await f.apply(await f.preview(selectPaid),selectPaid);
   assert.equal(r.data.state,'unknown');
   assert.equal(f.writes.length,1);
 });

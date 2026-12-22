@@ -77,3 +77,39 @@ export async function optimization(client,owned){
   }
   return reports;
 }
+
+// A single, fixed provider goal. Do not accept client-supplied pixel IDs,
+// event names or package numbers, or count adding to the cart as a sale.
+export const purchasePackage=3229;
+export const purchaseGoal=Object.freeze({source_id:3813629,name:'jse:Purchase'});
+export async function confirmedPurchase(client){
+  const confirmed=await counters(client);
+  const hits=confirmed.filter(c=>c.id===696768&&c.counter_id===purchaseGoal.source_id&&
+    c.working===true&&c.status==='active'&&c.system_status==='active');
+  if(hits.length!==1||!Array.isArray(hits[0].goals))return false;
+  const matches=hits[0].goals.filter(g=>g.condition+':'+g.substr===purchaseGoal.name);
+  if(matches.length!==1||matches[0].type!=='purchase'||matches[0].id!==8851454)return false;
+  const goals=await catalogGoals(client);
+  if(goals.filter(g=>g.counter===purchaseGoal.source_id&&g.goal===purchaseGoal.name).length!==1)return false;
+  const active=(await packages(client)).filter(p=>p.id===purchasePackage);
+  const pkg=active[0];
+  return active.length===1&&pkg.allowed&&pkg.priced===30&&pkg.paid===0&&pkg.format===0&&
+    Array.isArray(pkg.flags)&&!pkg.flags.includes('no_create_campaigns')&&
+    pkg.primary?.some(r=>r.length===1&&r[0]==='external_new')===true;
+}
+
+export async function purchaseState(client,id){
+  const g=await client.get('v2/ad_groups/'+id+'.json?fields=id,status,ad_plan_id,package_id,package_priced_event_type,'+
+    'objective,autobidding_mode,delivery,priced_goal,budget_limit_day,max_price,age_restrictions,targetings,enable_offline_goals');
+  if(g.id!==id||g.status!=='blocked'||g.delivery!=='not_delivering'||g.objective!=='site_conversions'||
+    g.autobidding_mode!=='max_goals'||g.enable_offline_goals!==false||Number(g.budget_limit_day)<=0||
+    !Number.isFinite(Number(g.budget_limit_day)))return null;
+  const t=g.targetings;
+  const regions=t?.geo?.regions??t?.regions;
+  const ages=t?.age?.age_list;
+  if(regions?.length!==1||regions[0]!==5568||g.age_restrictions!=='18+'||
+    !Array.isArray(ages)||!ages.length||ages.some(a=>!Number.isInteger(a)||a<18||a>75)||t.age.expand===true)return null;
+  return {package:g.package_id,priced:g.package_priced_event_type,goal:goal(g.priced_goal),
+    settings:{plan:g.ad_plan_id,daily:Number(g.budget_limit_day),ceiling:Number(g.max_price??0),
+      segments:t.segments,ages:[...ages].sort((a,b)=>a-b)}};
+}
