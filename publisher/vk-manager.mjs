@@ -5,10 +5,6 @@ import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
 
-// Temporary approval of a single immutable inventory in the already pinned account.
-const frozen='031b279c42e9252cedd85211baa0cd40dc69b4e055c0b2832e22000cc408bd08';
-const validWindow=()=>Date.now()<Date.parse('2026-12-22T12:25:00Z');
-
 const base='https://ads.vk.ru/api/';
 const hash=s=>createHash('sha256').update(s).digest('hex');
 const goodId=id=>Number.isSafeInteger(id)&&id>0;
@@ -96,48 +92,7 @@ function api(fetchImpl,token){
     check([200,201,204].includes(response.status)&&!data?.error&&!data?.errors,'unknown_response');
     return {data};
   }
-  async function archiveGroup(id){
-    check(goodId(id));
-    const response=await fetchImpl(base+at('group',id),{method:'DELETE',headers,redirect:'error',signal:AbortSignal.timeout(10000)});
-    const data=await response.json().catch(()=>null);
-    if([400,401,403,404,405,422,429].includes(response.status)&&!data?.id)
-      return {rejected:rejection(response.status,data)};
-    check([200,204].includes(response.status)&&!data?.error&&!data?.errors&&
-      (data?.id===undefined||data.id===id),'unconfirmed_archive');
-    return {http:response.status};
-  }
-  return {get,list,write,archiveGroup};
-}
-
-function snapshot({plan,group,banner}){
-  return {
-    plan:plan.map(({id,status})=>({id,status})),
-    group:group.map(({id,ad_plan_id,status})=>({id,ad_plan_id,status})),
-    banner:banner.map(({id,ad_group_id,status})=>({id,ad_group_id,status}))
-  };
-}
-
-async function archiveGroupsOnce({client,before,authorize,progress}){
-  const expected=structuredClone(before);
-  for(const row of expected.group){
-    check(authorize(),'revoked');
-    const step={kind:'group',id:row.id};
-    progress.push(step);
-    const reply=await client.archiveGroup(row.id);
-    if(reply.rejected)return {rejected:reply.rejected,progress};
-    step.http=reply.http;
-    row.status='deleted';
-    // Wait for propagation. Only repeat reads of the full account.
-    for(const ms of [1250,2500,5000]){
-      await delay(ms);
-      const latest=await client.list();
-      if(isDeepStrictEqual(latest,expected)){step.outcome='deleted';break;}
-      if(!isDeepStrictEqual(latest,before))break;
-    }
-    check(step.outcome==='deleted','unconfirmed_archive');
-    before=structuredClone(expected);
-  }
-  return {progress,after:snapshot(expected)};
+  return {get,list,write};
 }
 
 async function catalog(client){
@@ -356,7 +311,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
   return async function execute({actor,requestId,input,stillAuthorized}){
     if(busy)return fail('busy');
     busy=true;
-    let reserved=false,account,copyEvidence,archiveEvidence;
+    let reserved=false,account,copyEvidence;
     try{
       check(stillAuthorized(),'revoked');
       const mode=input.op;
@@ -364,12 +319,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       exact(input,mode==='list'?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
         mode==='reconcile'?['op','proof','action','id']:['op','proof','action']);
       const a=input.action;
-      const once=a?.op==='archiveGroupsOnce'&&['preview','apply'].includes(mode);
-      if(once){
-        exact(a,['op','scope']);
-        check(validWindow()&&hash(JSON.stringify(a.scope))===frozen,'scope_denied');
-      }
-      const req=a!==undefined&&!once?await actionShape(a):undefined;
+      const req=a!==undefined?await actionShape(a):undefined;
       const creds=await serverCredentials(stateDir,env);
       check(creds.VK_ADS_CLIENT_ID&&creds.VK_ADS_CLIENT_SECRET,'configuration');
       const grant=await authorization.grant(creds);
@@ -405,25 +355,6 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       }
       check(grant.rights.createAdsDeclared!==false&&user.permissions?.can_create_ads===true&&
         grant.until-Date.now()>90000,'write_unavailable');
-      if(once){
-        const before=await client.list();
-        const proposed=snapshot(before);
-        const matches=hash(JSON.stringify(proposed))===frozen;
-        const proof=identity({a,account,before});
-        if(mode==='preview')return result(200,{operation:a.op,write:false,proposed,matches,proof:matches?proof:null});
-        check(matches&&input.proof===proof,'stale_preview');
-        const authorize=()=>validWindow()&&stillAuthorized()&&grant.until-Date.now()>15000;
-        check(authorize(),'revoked');
-        // The reservation is unique even if the original status is later restored.
-        const slot=access.reserveVkCommand(actor,account,requestId,a.op,identity({account,frozen}));
-        if(slot!=='reserved')return fail(slot);
-        reserved=true;
-        archiveEvidence={progress:[]};
-        const receipt=await archiveGroupsOnce({client,before,authorize,progress:archiveEvidence.progress});
-        const state=receipt.rejected?'rejected':'verified';
-        access.finishVkCommand(actor,account,requestId,state,receipt);
-        return result(receipt.rejected?409:200,{state,...receipt});
-      }
       const {before,current}=await prepare(client,a,req,owned);
       const proof=identity({account,a,before,current});
       if(mode==='preview')return result(200,{proof,operation:a.op,write:false,
@@ -444,7 +375,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       return result(200,{state:'verified',...receipt});
     }catch(error){
       if(reserved){
-        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed',...copyEvidence,...archiveEvidence};
+        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed',...copyEvidence};
         try{access.finishVkCommand(actor,account,requestId,'unknown',receipt);}catch{/* pending also prevents replay */}
         return result(503,{state:'unknown',...receipt});
       }
