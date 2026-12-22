@@ -18,6 +18,8 @@ import {calendarStatus,setCalendarFeed} from './calendar-ical.mjs';
 import {analyzeBatch,beginReview,commitReview} from './calendar-import.mjs';
 import {callback,connect,connected,panelOrigin} from './drive.mjs';
 import {posterFile,renderVariant} from './render-posters.mjs';
+import {createVkAdsReport} from './vk-ads.mjs';
+import {createVkAdsHandler} from './vk-ads-access.mjs';
 import {openPosterQueue} from './poster-queue.mjs';
 import {backupSchedule} from './schedule-backup.mjs';
 import {importantOrder,saveImportantOrder,displayParticipant,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
@@ -32,7 +34,7 @@ import {initializeComedians,listProfiles,saveProfile,listComedians,readComedian,
 import {beginPoster,pluginRequest} from './figma-jobs.mjs';
 import {readFile} from 'node:fs/promises';
 import {basename,extname,join} from 'node:path';
-import {posterPhotoDirectory} from '../card-data-paths.mjs';
+import {posterPhotoDirectory,publisherStateDirectory} from '../card-data-paths.mjs';
 import {preview,unpublishedSessions,groupKey,normalizeName,digest} from './model.mjs';
 import {savedCovers,attachCovers} from './session-covers.mjs';
 import {importEventDescription,importQticketsShows,bindingCandidates,bindingPlan,saveBinding} from './schedule-db.mjs';
@@ -44,6 +46,8 @@ import {loadSheet,current,readJSON,saveJSON,qticketsPosterData,posterData,imageD
 const port=Number(process.env.PUBLISHER_PORT||3010);
 const access=panelOrigin.startsWith('https://')?openAccess():null;
 const gate=access&&accountGate(access,panelOrigin);
+const checkVkAds=panelOrigin==='https://panel.stage.tomediya.ru' && access
+  ?createVkAdsHandler({access,origin:panelOrigin,report:createVkAdsReport({stateDir:publisherStateDirectory})}):null;
 const origins=new Set(['http://127.0.0.1:'+port,'http://localhost:'+port]);
 let catalogWrites=Promise.resolve();
 function catalogWrite(action){
@@ -91,6 +95,7 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");
   try{
     if((gate&&origin!==panelOrigin)||(!gate&&req.headers['x-forwarded-proto']==='https'))return json(403,{error:'Проверьте HTTPS-адрес панели.'});
+    if(checkVkAds&&path==='/api/vk-ads/check')return await checkVkAds(req,res);
     const member=gate?await gate(req,res,path):null;
     if(gate&&!member)return;
     if(req.method==='GET'&&path==='/figma-template-plugin.zip'){
