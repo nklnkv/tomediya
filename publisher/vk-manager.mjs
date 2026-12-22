@@ -4,6 +4,11 @@ import {setTimeout as delay} from 'node:timers/promises';
 import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
+import {archiveOnce,projection as snapshot} from './vk-archive-once.mjs';
+
+// Temporary approval of a single immutable inventory in the already pinned account.
+const frozen='18a6aaeae0269612f558eda9a46f2ecc46adf9e86997a05468ea5c93e306eded';
+const validWindow=()=>Date.now()<Date.parse('2026-12-22T12:20:00Z');
 
 const base='https://ads.vk.ru/api/';
 const hash=s=>createHash('sha256').update(s).digest('hex');
@@ -92,7 +97,19 @@ function api(fetchImpl,token){
     check([200,201,204].includes(response.status)&&!data?.error&&!data?.errors,'unknown_response');
     return {data};
   }
-  return {get,list,write};
+  async function archive(kind,id){
+    check(['plan','banner'].includes(kind)&&goodId(id));
+    const options=kind==='banner'?{method:'DELETE',headers}:
+      {method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify({status:'deleted'})};
+    const response=await fetchImpl(base+at(kind,id),{...options,redirect:'error',signal:AbortSignal.timeout(10000)});
+    const data=await response.json().catch(()=>null);
+    if([400,401,403,404,405,422,429].includes(response.status)&&!data?.id)
+      return {rejected:rejection(response.status,data)};
+    check([200,204].includes(response.status)&&!data?.error&&!data?.errors&&
+      (data?.id===undefined||data.id===id),'unconfirmed_archive');
+    return {http:response.status};
+  }
+  return {get,list,write,archive};
 }
 
 async function catalog(client){
@@ -311,7 +328,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
   return async function execute({actor,requestId,input,stillAuthorized}){
     if(busy)return fail('busy');
     busy=true;
-    let reserved=false,account,copyEvidence;
+    let reserved=false,account,copyEvidence,archiveEvidence;
     try{
       check(stillAuthorized(),'revoked');
       const mode=input.op;
@@ -319,7 +336,12 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       exact(input,mode==='list'?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
         mode==='reconcile'?['op','proof','action','id']:['op','proof','action']);
       const a=input.action;
-      const req=a!==undefined?await actionShape(a):undefined;
+      const once=a?.op==='archiveOnce'&&['preview','apply'].includes(mode);
+      if(once){
+        exact(a,['op','scope']);
+        check(validWindow()&&hash(JSON.stringify(a.scope))===frozen,'scope_denied');
+      }
+      const req=a!==undefined&&!once?await actionShape(a):undefined;
       const creds=await serverCredentials(stateDir,env);
       check(creds.VK_ADS_CLIENT_ID&&creds.VK_ADS_CLIENT_SECRET,'configuration');
       const grant=await authorization.grant(creds);
@@ -355,6 +377,25 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       }
       check(grant.rights.createAdsDeclared!==false&&user.permissions?.can_create_ads===true&&
         grant.until-Date.now()>90000,'write_unavailable');
+      if(once){
+        const before=await client.list();
+        const proposed=snapshot(before);
+        const matches=hash(JSON.stringify(proposed))===frozen;
+        const proof=identity({a,account,before});
+        if(mode==='preview')return result(200,{operation:a.op,write:false,proposed,matches,proof:matches?proof:null});
+        check(matches&&input.proof===proof,'stale_preview');
+        const authorize=()=>validWindow()&&stillAuthorized()&&grant.until-Date.now()>15000;
+        check(authorize(),'revoked');
+        // The reservation is unique even if names change or a user later restores an ad.
+        const slot=access.reserveVkCommand(actor,account,requestId,a.op,identity({account,frozen}));
+        if(slot!=='reserved')return fail(slot);
+        reserved=true;
+        archiveEvidence={progress:[]};
+        const receipt=await archiveOnce({client,before,authorize,progress:archiveEvidence.progress});
+        const state=receipt.rejected?'rejected':'verified';
+        access.finishVkCommand(actor,account,requestId,state,receipt);
+        return result(receipt.rejected?409:200,{state,...receipt});
+      }
       const {before,current}=await prepare(client,a,req,owned);
       const proof=identity({account,a,before,current});
       if(mode==='preview')return result(200,{proof,operation:a.op,write:false,
@@ -375,7 +416,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       return result(200,{state:'verified',...receipt});
     }catch(error){
       if(reserved){
-        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed',...copyEvidence};
+        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed',...copyEvidence,...archiveEvidence};
         try{access.finishVkCommand(actor,account,requestId,'unknown',receipt);}catch{/* pending also prevents replay */}
         return result(503,{state:'unknown',...receipt});
       }
