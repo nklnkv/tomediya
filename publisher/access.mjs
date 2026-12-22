@@ -176,6 +176,16 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
       String(account),kind,id)),
     vkResult:(account,id)=>get('SELECT at,operation,state,receipt FROM vk_commands WHERE account=? AND id=?',
       String(account),id),
+    vkUnknownGroup:(actor,account,id,proof)=>Boolean(get(
+      "SELECT 1 FROM vk_commands WHERE account=? AND actor=? AND id=? AND proof=? AND operation='group' AND state='unknown'",
+      String(account),actor,id,proof)),
+    verifyVkGroup:(actor,account,id,proof,receipt,objects)=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state='verified',receipt=? WHERE account=? AND actor=? AND id=? AND proof=? AND operation='group' AND state='unknown'",
+        JSON.stringify(receipt),String(account),actor,id,proof).changes)throw Error('wrong command');
+      for(const [kind,objectId] of objects)
+        run('INSERT INTO vk_managed VALUES(?,?,?,?)',String(account),kind,objectId,id);
+      log(actor,'vk-manage:reconcile',id,'verified');
+    }),
     vkUnknownCopy:(actor,account,id,proof)=>get(
       "SELECT receipt FROM vk_commands WHERE account=? AND actor=? AND id=? AND proof=? AND operation='copy' AND state='unknown'",
       String(account),actor,id,proof),

@@ -88,7 +88,7 @@ function api(fetchImpl,token){
   async function write({path,body}){
     const form=body instanceof FormData;
     // Exactly one request. A missing response is never interpreted as permission to try again.
-    const response=await fetchImpl(base+path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(form?22000:14000),
+    const response=await fetchImpl(base+path,{method:'POST',redirect:'error',signal:AbortSignal.timeout(form?22000:40000),
       headers:form?headers:{...headers,'Content-Type':'application/json'},body:form?body:JSON.stringify(body)});
     const data=await response.json().catch(()=>null);
     if([400,401,403,405,422].includes(response.status)&&!data?.id)
@@ -383,7 +383,10 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       if(mode==='optimization')return result(200,await optimization(client,owned));
       if(mode==='audiences')return result(200,await audienceCatalog(client));
       if(mode==='creatives')return result(200,await readCreatives(client,owned));
-      if(mode==='reconcile')return await reconcileCopy({input,req,client,access,actor,account,owned,stillAuthorized});
+      if(mode==='reconcile'){
+        const reconcile=a.op==='group'?reconcilePurchaseGroup:reconcileCopy;
+        return await reconcile({input,req,client,access,actor,account,owned,stillAuthorized});
+      }
       if(mode==='result'){
         check(typeof input.id==='string'&&/^[a-f0-9]{32}$/.test(input.id));
         const row=access.vkResult(account,input.id);
@@ -437,4 +440,44 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       return fail(error instanceof Blocked?error.message:error instanceof TypeError?'invalid_or_unavailable':'read_failed',409);
     }finally{busy=false;}
   };
+}
+
+// A lost response must never result in a second POST. Recognise only the exact
+// stopped subtree whose removal reproduces the original signed preview proof.
+async function reconcilePurchaseGroup({input,req,client,access,actor,account,owned,stillAuthorized}){
+  const {id,proof,action:a}=input;
+  check(a.optimizePurchases===true&&typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)&&
+    typeof proof==='string'&&/^[a-f0-9]{64}$/.test(proof));
+  check(access.vkUnknownGroup(actor,account,id,proof),'unknown_group_not_found');
+  const all=await client.list();
+  stopped(all,'plan',a.plan,owned);
+  const candidates=all.group.filter(g=>g.ad_plan_id===a.plan&&g.name===a.groupName);
+  check(candidates.length===1&&candidates[0].status==='blocked','group_not_unique');
+  const group=candidates[0].id;
+  const before={plan:all.plan,group:all.group.filter(x=>x.id!==group),banner:all.banner.filter(x=>x.ad_group_id!==group)};
+  check(identity({account,a,before,current:null})===proof,'reconciliation_mismatch');
+  const {objects,receipt}=verifyTree(before,all,a,{id:group});
+  check(objects.every(([kind,n])=>!owned(kind,n)),'already_managed');
+  const bodies=req.body.banners;
+  const rows=await readCreatives(client,(kind,n)=>kind==='banner'&&receipt.banners.includes(n));
+  const remain=rows.items.slice();
+  for(const b of bodies){
+    const matches=remain.filter(x=>x.group===group&&x.status==='blocked'&&x.title===b.textblocks.title_40_vkads.text&&
+      x.text===b.textblocks.text_90.text&&x.cta===b.textblocks.cta_sites_full.text&&x.url===b.urls.primary.id&&
+      x.icon===b.content.icon_256x256.id&&x.image===(b.content.image_600x600?.id??null)&&
+      x.landscape===(b.content.image_1080x607?.id??null)&&x.portrait===(b.content.image_607x1080?.id??null));
+    check(matches.length===1,'creative_mismatch');
+    remain.splice(remain.indexOf(matches[0]),1);
+  }
+  check(!remain.length,'creative_mismatch');
+  const state=await verifyPurchase(client,group,a.plan);
+  const s=state.settings;
+  check(s.daily===a.budget&&isDeepStrictEqual(sortIds(s.segments??[]),sortIds(a.segments??[]))&&
+    isDeepStrictEqual(s.ages,req.body.targetings.age.age_list),'group_settings_changed');
+  check(isDeepStrictEqual(await client.list(),all),'inventory_changed');
+  check(stillAuthorized(),'revoked');
+  const verified={...receipt,optimization:state,confirmation:'readback',
+    settings:{plan:a.plan,city:true,adult:true,package:state.package,daily:s.daily,segments:s.segments??[],ceiling:s.ceiling}};
+  access.verifyVkGroup(actor,account,id,proof,verified,objects);
+  return result(200,{state:'verified',...verified,write:false});
 }

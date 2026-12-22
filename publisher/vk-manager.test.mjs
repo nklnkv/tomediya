@@ -65,6 +65,12 @@ async function fixture(t){
     }
     const body=JSON.parse(init.body);
     writes.push({path,method:init.method,body});
+    if(path==='/api/v2/campaigns.json'&&init.method==='POST'&&state.mode==='lost_group'){
+      const {banners:children,...group}=body;
+      groups.push({...group,id:102,package_priced_event_type:30,delivery:'not_delivering',enable_offline_goals:false});
+      children.forEach((b,i)=>banners.push({...b,id:110+i,ad_group_id:102}));
+      throw Error('lost');
+    }
     if(path==='/api/v2/banners/101.json'&&init.method==='POST'){
       Object.assign(banners[0],body);
       state.throttle=true;
@@ -364,4 +370,40 @@ for(const mode of ['mismatch','clicks'])test('VK: без повтора при �
   const r=await f.apply(await f.preview(selectPaid),selectPaid);
   assert.equal(r.data.state,'unknown');
   assert.equal(f.writes.length,1);
+});
+test('VK: подтверждаем потерянный ответ группы Purchase без повторного POST, только при полном совпадении',async t=>{
+  const f=await fixture(t);
+  await f.apply(await f.preview(create));
+  const {name,...template}=batch(f);
+  const action={...template,op:'group',plan:99,groupName:'Покупки',optimizePurchases:true};
+  const proof=await f.preview(action),id=f.next();
+  f.mode='lost_group';
+  const attempt=await f.apply(proof,action,id);
+  assert.equal(attempt.data.state,'unknown');
+  assert.equal(f.writes.length,2);
+  f.restart();
+  const confirm={op:'reconcile',id,proof,action};
+  for(const delta of [{action:{...action,budget:200}},{id:f.next()},{proof:'e'.repeat(64)}]){
+    assert.equal((await f.send({...confirm,...delta})).status,409);
+  }
+  f.banners[0].urls.primary.id++;
+  assert.equal((await f.send(confirm)).data.error,'creative_mismatch');
+  f.banners[0].urls.primary.id--;
+  f.groups[1].status='active';
+  assert.equal((await f.send(confirm)).data.error,'group_not_unique');
+  f.groups[1].status='blocked';
+  f.groups[1].priced_goal.name='jse:Checkout';
+  assert.equal((await f.send(confirm)).data.error,'purchase_unconfirmed');
+  f.groups[1].priced_goal.name='jse:Purchase';
+  f.groups[1].targetings.segments=[23];
+  assert.equal((await f.send(confirm)).data.error,'group_settings_changed');
+  f.groups[1].targetings.segments=action.segments;
+  const r=await f.send(confirm);
+  assert.equal(r.data.state,'verified',JSON.stringify(r.data));
+  assert.equal(r.data.write,false);
+  assert.deepEqual(r.data.banners,[110,111]);
+  assert.equal((await f.send({op:'result',id})).data.state,'verified');
+  assert.equal((await f.send(confirm)).status,409);
+  assert.equal((await f.send({op:'list'})).data.managed.banner.length,2);
+  assert.equal(f.writes.length,2);
 });
