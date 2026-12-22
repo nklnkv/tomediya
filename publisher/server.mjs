@@ -51,7 +51,7 @@ const access=panelOrigin.startsWith('https://')?openAccess():null;
 const gate=access&&accountGate(access,panelOrigin);
 const checkVkAds=panelOrigin==='https://panel.stage.tomediya.ru' && access
   ?createVkAdsHandler({access,origin:panelOrigin,report:createVkAdsReport({
-    stateDir:publisherStateDirectory,creationForAccount:access.lastVkTestCreation
+    stateDir:publisherStateDirectory
   })}):null;
 const manageVkAds=checkVkAds&&createCommandHandler({access,stateDir:publisherStateDirectory,origin:panelOrigin,
   publicKey:commandVerifier,execute:createManager({access,stateDir:publisherStateDirectory,accountHash:accountBinding})});

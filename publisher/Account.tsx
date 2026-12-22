@@ -9,9 +9,9 @@ import logo from './admin-logo.svg';
 
 type Member={name:string;active:number};
 type Setup={seed:string;qr:string;name:string};
-type Reader={id:string;expiresAt:number;fingerprint:string;renewable:boolean};
+type Reader={id:string;expiresAt:number;fingerprint?:string;renewable:boolean};
 type Screen={screen:'login'|'setup'|'team'|'reader';name?:string;members?:Member[];inviteUntil?:number;
-  canManageReader?:boolean;reader?:Reader|null;readerRevision?:string;freshUntil?:number;creationReserved?:boolean};
+  canManageReader?:boolean;reader?:Reader|null;readerRevision?:string;freshUntil?:number};
 const initial:Screen=JSON.parse(document.getElementById('account-data')!.textContent!);
 const invitation=location.hash.slice(1);
 const readerLink=/^[0-9a-f]{64}$/.test(invitation)?invitation:'';
@@ -20,19 +20,9 @@ const readerLogin=initial.screen==='login'&&location.origin==='https://panel.sta
 const readerPage='/account/vk-reader';
 if(invitation)history.replaceState(null,'',location.pathname);
 
-const probeUnknown='Результат проверки неизвестен. Не повторяйте её. Проверьте наличие, название и статус кампании в VK Рекламе.';
-class CreationReserved extends Error {}
 async function post(action:string,data:Record<string,string>={}){
-  const confirming=action==='vk-probe'&&(data.action==='confirm'||data.action==='create');
-  const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data),
-    redirect:action==='vk-probe'?'error':'follow'}).catch(error=>{throw confirming?Error(probeUnknown):error;});
+  const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data)});
   const result=await response.json().catch(()=>null);
-  if(confirming){
-    if(!result||response.status>=500)throw Error(probeUnknown);
-    if(data.action==='create'&&!response.ok&&result.creationReserved===true)
-      throw new CreationReserved(result.error||'Попытка создания уже зарегистрирована.');
-    if(!response.ok)throw Error(typeof result.error==='string'&&result.error?result.error:'Панель отклонила запрос. Проверьте доступ и код подтверждения.');
-  }
   if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
   if((action==='invite'||action==='vk-reader')&&response.status===428)return {needsCode:true};
   if(!response.ok){
@@ -105,7 +95,7 @@ function Login({setup}:{setup:boolean}){
   },[setup]);
   return <section className={'access-card auth-form'+(details?' enrollment':'')}>
     <Text as="h1" variant="header-2">{setup?'Настройка входа':'Вход в панель'}</Text>
-    {readerLogin&&<Text color="secondary">После входа вы сможете проверить доступ к отчёту VK Рекламы.</Text>}
+    {readerLogin&&<Text color="secondary">Войдите, чтобы настроить доступ к VK Рекламе.</Text>}
     {loadError?<><Message error={loadError}/><Button href="/account/login">Ко входу</Button></>:setup&&!details?<Spin/>:
       <div className="auth-columns">
         {details&&<div className="auth-factor"><Text as="h2" variant="subheader-2">Добавьте аккаунт {details.name}</Text>
@@ -124,138 +114,78 @@ function Login({setup}:{setup:boolean}){
         </form></div>}
   </section>;
 }
-type ProbePreview={id:number;name:string;temporary:string;nonce:string};
-function VkProbe(){
-  const [open,setOpen]=useState(false),[preview,setPreview]=useState<ProbePreview>();
-  const [creating,setCreating]=useState(false),[created,setCreated]=useState<number>();
-  const [reserved,setReserved]=useState(initial.creationReserved===true);
-  const [verified,setVerified]=useState<number>();
-  const confirming=useRef(false);
-  const action=useAction();
-  function inspect(id:string){
-    void action.run(async()=>{
-      const result=await post('vk-probe',{action:'preview',id});
-      if(result.id!==Number(id)||result.name!=='Томедия VK TEST'||!result.temporary||!result.nonce)
-        throw Error('Панель не подтвердила тестовую кампанию.');
-      setPreview(result);
-    });
-  }
-  function confirm(code:string){
-    if((!preview&&!creating)||confirming.current||action.busy)return;
-    confirming.current=true;
-    setPreview(undefined);
-    void action.run(async()=>{
-      if(creating){
-        const result=await post('vk-probe',{action:'create',code}).catch(error=>{
-          if(error instanceof CreationReserved||error.message===probeUnknown){
-            setReserved(true);
-            setCreating(false);
-          }
-          throw error;
-        });
-        if(result.created!==true||result.verified!==true||result.name!=='Томедия VK TEST'||
-          !Number.isSafeInteger(result.id)||result.id<=0||result.id>4294967295)throw Error(probeUnknown);
-        setCreated(result.id);
-        setCreating(false);
-        return;
-      }
-      if(!preview)return;
-      const result=await post('vk-probe',{action:'confirm',nonce:preview.nonce,code});
-      if(result.verified!==true||result.id!==preview.id)throw Error(probeUnknown);
-      setVerified(preview.id);
-    }).finally(()=>{confirming.current=false;});
-  }
-  return <div id="vk-probe" className="auth-fields">
-    <Text color="secondary">Это отдельная ручная проверка на пустой кампании. Для работы рекламного чата она не нужна.</Text>
-    <Button view="outlined" aria-expanded={open} disabled={action.busy} onClick={()=>{
-      setOpen(!open);setPreview(undefined);setCreating(false);
-    }}>{open?'Свернуть проверку':'Проверка записи в VK'}</Button>
-    {open&&action.error!==probeUnknown&&(verified?<div role="status"><Alert theme="success"
-      message={`VK подтвердил переименование кампании №${verified} и возврат исходного названия. Кампания остановлена.`}/></div>:
-      action.busy?<Text role="status">{creating?'Создаём и проверяем кампанию…':confirming.current?'Проверяем переименование и возврат названия…':'Проверяем кампанию…'}</Text>:
-      (creating||preview)?<form key="confirm" className="auth-fields" onSubmit={e=>e.preventDefault()}>
-        {preview?<><Text as="h2" variant="subheader-2">Кампания №{preview.id} остановлена, групп нет</Text>
-          <Text>Панель изменит название «{preview.name}» на «{preview.temporary}», проверит его в VK и вернёт исходное. Команды запуска и изменения бюджета не отправляются.</Text>
-          <Alert theme="warning" message="При сбое временное название может сохраниться. Пока идёт проверка, не редактируйте кампанию."/>
-          <Text>Введите новый код из приложения в течение двух минут.</Text>
-        </>:<><Text as="h2" variant="subheader-2">Создать «Томедия VK TEST»</Text>
-          <Text>В кабинете VK появится пустая кампания со статусом «Остановлена» (blocked). Без групп, объявлений, показов и расходов.</Text>
-          <Alert theme="warning" message="Создать кампанию можно только один раз. Для переименования понадобится отдельное подтверждение."/>
-          <Text>Введите новый код из приложения.</Text>
-        </>}
-        <CodeField confirm id={creating?'create-code':'probe-code'}/>
-        <Button type="button" view="action" size="l" onClick={e=>{
-          const form=e.currentTarget.closest('form');
-          if(form?.reportValidity())confirm(values(form).code);
-        }}>{creating?'Создать остановленной':'Переименовать и вернуть'}</Button>
-        <Button type="button" view="flat-secondary" onClick={()=>{setPreview(undefined);setCreating(false);action.clear();}}>Отмена</Button>
-      </form>:created?<div className="auth-fields">
-        <div role="status"><Alert theme="success" message={`Кампания «Томедия VK TEST» создана. ID ${created}. Кампания остановлена, групп нет.`}/></div>
-        <Button view="outlined" size="l" onClick={()=>inspect(String(created))}>Предпросмотр переименования</Button>
-        <Text color="secondary">Переименование потребует нового кода из приложения.</Text>
-      </div>:<form key="inspect" className="auth-fields" onSubmit={e=>{e.preventDefault();inspect(values(e.currentTarget).id);}}>
-        <Text>Нужна отдельная кампания «Томедия VK TEST», остановленная с момента создания, без групп и объявлений. Права рекламного чата останутся прежними.</Text>
-        <div className="account-field"><label htmlFor="probe-id">ID тестовой кампании VK</label>
-          <TextInput id="probe-id" name="id" size="l" autoComplete="off"
-            controlProps={{required:true,pattern:'[1-9][0-9]{0,9}',maxLength:10,inputMode:'numeric'}}/></div>
-        <Button type="submit" view="outlined" size="l">Проверить без изменений</Button>
-        {reserved?<Text color="secondary">Попытка создания уже зарегистрирована. Повторная отправка заблокирована.</Text>:
-          <Button type="button" view="flat-secondary" size="l" onClick={()=>{action.clear();setCreating(true);}}>Создать пустую кампанию</Button>}
-      </form>)}
-    <Message error={action.error}/>
-  </div>;
-}
 function ReaderAccess(){
+  const embedded=initial.screen==='team';
   const [reader,setReader]=useState(initial.reader);
-  const [requested,setRequested]=useState(readerLink);
+  const [requested,setRequested]=useState(embedded?'':readerLink);
+  const [dialog,setDialog]=useState<'renew'|'revoke'|null>(null);
   const [needsCode,setNeedsCode]=useState(Date.now()>=(initial.freshUntil??0));
   const [notice,setNotice]=useState('');
   const action=useAction();
   const fingerprint=requested.slice(0,12);
   const replacing=Boolean(requested&&reader&&reader.fingerprint!==fingerprint);
   const granting=Boolean(requested&&(!reader||replacing));
-  const canRenew=Boolean(reader?.renewable&&!granting);
+  const revoking=dialog==='revoke';
+  function open(mode:'renew'|'revoke'){
+    action.clear();setNotice('');
+    setNeedsCode(Date.now()>=(initial.freshUntil??0));
+    setDialog(mode);
+  }
+  function close(){if(!action.busy){setDialog(null);action.clear();}}
   const change=(operation:'grant'|'renew'|'revoke',fields:Record<string,string>={})=>action.run(async()=>{
     const data=await post('vk-reader',{action:operation,revision:reader?.id??initial.readerRevision??'',...fields});
     if(data.needsCode){setNeedsCode(true);return;}
-    setReader(data.reader);setRequested('');
-    setNotice(operation==='grant'?'Доступ открыт. Вернитесь в рекламный чат для проверки.':
-      operation==='renew'?'Срок продлён. Ключ остался прежним.':'Доступ отозван.');
+    setReader(data.reader);setRequested('');setDialog(null);
+    setNotice(operation==='grant'?'Доступ открыт.':operation==='renew'?'Доступ продлён.':'Доступ отозван.');
   });
-  return <section className="access-card auth-form">
-    <Text as="h1" variant="header-2">Отчёт VK Рекламы</Text>
-    <Text>Сам по себе ключ позволяет только просматривать баланс, кампании, группы, объявления и статистику.</Text>
-    <Text>С отдельной подписью рекламный чат может создавать остановленные кампании и менять созданную им рекламу. Запуск рекламы недоступен.</Text>
-    {notice&&<div role="status"><Alert theme="success" message={notice}/></div>}
-    {reader?<div className="auth-fields">
-      <Text color="secondary">Доступ до {new Date(reader.expiresAt).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Tomsk'})} по Томску</Text>
-      <Text>Текущий отпечаток <code>{reader.fingerprint}</code></Text>
-    </div>:!granting&&<Text color="secondary">Нет активного доступа. Откройте ссылку из своего рекламного чата.</Text>}
-    {invitation&&!readerLink&&<Alert theme="danger" message="Ссылка неполная. Откройте её заново из рекламного чата."/>}
-    {granting&&<>
-      <Text as="h2" variant="header-2"><code>{fingerprint}</code></Text>
-      <Text>Сверьте эти 12 символов с отпечатком в своём рекламном чате. Подтверждайте только запрошенное вами подключение.</Text>
-      {replacing&&<Alert theme="warning" message="После замены прежний ключ сразу перестанет работать."/>}
-    </>}
-    {(granting||canRenew)&&!notice&&<form className="auth-fields" onSubmit={e=>{
-      e.preventDefault();
-      const data=values(e.currentTarget);
-      if(granting)data.hash=requested;
-      void change(granting?'grant':'renew',data);
+  const title=<div className="vk-heading">
+    <Text as={embedded?'h2':'h1'} variant={embedded?'subheader-2':'header-2'} id="vk-title">VK Реклама</Text>
+    <Label theme={reader?'success':'normal'}>{reader?'Подключено':'Не подключено'}</Label>
+  </div>;
+  return <section className={'access-card vk-card '+(embedded?'vk-inline':'auth-form')} aria-labelledby="vk-title">
+    <div className="vk-row">
+      <div className="vk-summary">
+        {title}
+        <Text>Управление рекламой через Codex</Text>
+        {reader&&<Text color="secondary">Доступ до <time dateTime={new Date(reader.expiresAt).toISOString()}>
+          {new Date(reader.expiresAt).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Tomsk'})}
+        </time> по Томску</Text>}
+      </div>
+      {reader&&!granting&&<div className="vk-actions">
+        {reader.renewable&&<Button view="outlined" size="l" onClick={()=>open('renew')}>Продлить доступ</Button>}
+        <Button view="flat-danger" size="l" onClick={()=>open('revoke')}>Отозвать доступ</Button>
+      </div>}
+    </div>
+    {!embedded&&invitation&&!readerLink?<Alert theme="danger" message="Ссылка неполная. Откройте её заново из рекламного чата."/>:
+      !reader&&!granting&&<Text color="secondary">Для подключения откройте ссылку из рекламного чата.</Text>}
+    {granting&&<form className="auth-fields" onSubmit={e=>{
+      e.preventDefault();void change('grant',{...values(e.currentTarget),hash:requested});
     }}>
-      {needsCode&&<CodeField confirm/>}
-      <Button type="submit" view={granting?'action':'outlined'} size="l" loading={action.busy}>
-        {granting?(replacing?'Заменить доступ на 90 дней':'Разрешить чтение на 90 дней'):'Продлить на 90 дней с текущей даты'}
-      </Button>
+      <Text>Сверьте отпечаток с сообщением в рекламном чате.</Text>
+      <Text as="code" variant="subheader-2">{fingerprint}</Text>
+      <Text>Чат сможет читать статистику, создавать остановленные кампании и менять созданную им рекламу. Запуск недоступен.</Text>
+      {replacing&&<Alert theme="warning" message="Предыдущий доступ закроется сразу после замены."/>}
+      {needsCode&&<CodeField confirm id="vk-grant-code"/>}
+      <Button type="submit" view="action" size="l" loading={action.busy}>{replacing?'Заменить доступ':'Подключить на 90 дней'}</Button>
     </form>}
-    {reader&&!granting&&<>
-      <Text color="secondary">После отзыва доступа чат не сможет читать отчёт и отправлять команды управления рекламой.</Text>
-      <Button view="outlined-danger" size="l" disabled={action.busy}
-        onClick={()=>{if(window.confirm('Закрыть рекламному чату доступ к отчёту и командам управления рекламой?'))void change('revoke');}}>Отозвать доступ</Button>
-    </>}
-    <Message error={action.error}/>
-    {!invitation&&<VkProbe/>}
-    <Button view="flat-secondary" href="/account">К настройкам команды</Button>
+    {notice&&<Text role="status" color="secondary">{notice}</Text>}
+    {!dialog&&<Message error={action.error}/>}
+    {!embedded&&<Button view="flat-secondary" href="/account">К настройкам команды</Button>}
+    <Dialog className="vk-dialog" maxWidth="s" open={dialog!==null} onOpenChange={visible=>{if(!visible)close();}} aria-labelledby="vk-dialog">
+      <Dialog.Header id="vk-dialog" caption={revoking?'Отозвать доступ к VK Рекламе?':'Продлить доступ к VK Рекламе?'}/>
+      <Dialog.Body>
+        {revoking?<Text>Codex потеряет доступ к отчётам и управлению. Уже запущенная реклама продолжит работать.</Text>:
+          <form id="vk-renew" className="auth-fields" onSubmit={e=>{e.preventDefault();void change('renew',values(e.currentTarget));}}>
+            <Text>Новый срок составит 90 дней с момента подтверждения.</Text>
+            {needsCode&&<CodeField confirm id="vk-renew-code"/>}
+          </form>}
+        <Message error={action.error}/>
+      </Dialog.Body>
+      <Dialog.Footer textButtonCancel="Отмена" onClickButtonCancel={close}
+        textButtonApply={revoking?'Отозвать':'Продлить на 90 дней'} loading={action.busy}
+        propsButtonApply={revoking?{view:'outlined-danger'}:{type:'submit',form:'vk-renew'}}
+        onClickButtonApply={revoking?()=>void change('revoke'):undefined}/>
+    </Dialog>
   </section>;
 }
 function Team(){
@@ -284,7 +214,8 @@ function Team(){
       </div>)}
     </div>
     {!dialog&&<Message error={action.error}/>}
-    {initial.canManageReader&&<div className="logout"><Button href={readerPage} view="outlined">Доступ к отчёту VK Рекламы</Button></div>}
+    {initial.canManageReader&&(initial.reader===undefined?
+      <div className="logout"><Button href={readerPage} view="outlined">Проверить доступ к VK Рекламе</Button></div>:<ReaderAccess/>)}
     <Button className="logout" view="flat-secondary" loading={action.busy&&!dialog} onClick={()=>void action.run(async()=>{await post('logout');location.replace('/account/login');})}>Выйти из аккаунта</Button>
     <Dialog open={dialog!==null} onOpenChange={open=>{if(!open)close();}} aria-labelledby="team-dialog">
       <Dialog.Header id="team-dialog" caption={dialog==='disable'?'Отключить доступ?':link?'Приглашение готово':'Пригласить сотрудника'}/>

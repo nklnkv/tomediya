@@ -22,65 +22,6 @@ const label=x=>typeof x==='string' && /^[a-z][a-z_]{0,40}$/.test(x);
 const knownScopes=['read_ads','read_payments','create_ads','read_clients','create_clients',
   'create_agency_payments','read_manager_clients','edit_manager_clients'];
 const tokenValue=value=>typeof value==='string'&&/^[!-~]{1,4096}$/.test(value);
-export const testPlanName='Томедия VK TEST';
-export const sameTestPlan=row=>row.name.normalize('NFKC').trim().replace(/\s+/gu,' ').toUpperCase().startsWith(testPlanName.toUpperCase());
-
-// Only this classification may leave the server. A partial page cannot prove absence.
-function testPlanPresence(page){
-  if(!Array.isArray(page.items)||page.items.length>pageSize||page.count!==page.items.length||
-    (page.offset!==undefined&&page.offset!==0)||page.items.some(row=>!id(row?.id)||
-      typeof row.name!=='string'||!row.name.trim()||!['active','blocked','deleted'].includes(row.status))||
-    new Set(page.items.map(row=>row.id)).size!==page.items.length)return {ok:false,reason:'incomplete'};
-  const matches=page.items.filter(sameTestPlan);
-  if(!matches.length)return {ok:true,status:'absent'};
-  if(matches.length!==1||matches[0].name!==testPlanName)return {ok:false,reason:'ambiguous'};
-  return {ok:true,status:matches[0].status};
-}
-
-// Public VK dictionaries only. No campaign names, target lists or client-supplied query.
-function tomskRegion(page){
-  if(!Array.isArray(page.items)||page.count!==page.items.length||page.offset>0)return {ok:false,reason:'incomplete'};
-  const found=page.items.filter(r=>/^(?:томск|tomsk)$/iu.test(r?.name));
-  if(found.length!==1||!id(found[0].id)||!id(found[0].parent_id))return {ok:false,reason:'ambiguous'};
-  const row=found[0];
-  return {ok:true,id:row.id,parent:row.parent_id,type:label(row.type)?row.type:null,
-    flags:['rb_active','geo_tree','geo_tree_extended'].filter(s=>Array.isArray(row.flags)&&row.flags.includes(s))};
-}
-
-function packageChoices(page){
-  expect(Array.isArray(page.items)&&page.items.every(p=>id(p?.id)&&label(p.status)));
-  const active=page.items.filter(p=>p.status==='active');
-  const objectives=p=>Array.isArray(p.objective)?p.objective:label(p.objective)?[p.objective]:null;
-  const availability=p=>['allowed','requested','can_be_requested'].includes(p.package_request)
-    ?p.package_request:'unknown';
-  const count=Number.isSafeInteger(page.count)&&page.count>=0?page.count:null;
-  const unique=new Set(page.items.map(p=>p.id)).size===page.items.length;
-  const complete=count===page.items.length&&(page.offset===undefined||page.offset===0)&&unique&&
-    active.every(p=>objectives(p)?.every(v=>typeof v==='string'));
-  function describe(p){
-    // Nested arrays describe alternative sets of simultaneous constraints. Never flatten them.
-    const rules=p.url_types?.primary;
-    const valid=Array.isArray(rules)&&rules.length<=12&&rules.every(group=>Array.isArray(group)&&
-      group.length>0&&group.every(label))&&JSON.stringify(rules).length<=300;
-    return {id:p.id,format:id(p.banner_format_id)?p.banner_format_id:null,
-      paid:Number.isInteger(p.paid_event_type)?p.paid_event_type:null,
-      optimized:Number.isInteger(p.priced_event_type)?p.priced_event_type:null,
-      creationDisabled:Array.isArray(p.flags)&&p.flags.every(v=>typeof v==='string')
-        ?p.flags.includes('no_create_campaigns'):null,
-      access:availability(p),primary:valid?rules:null};
-  }
-  const traffic=active.filter(p=>objectives(p)?.includes('traffic'));
-  const allowed=traffic.filter(p=>availability(p)==='allowed');
-  const site=active.filter(p=>objectives(p)?.includes('site_conversions'));
-  const counts={allowed:0,requested:0,can_be_requested:0,unknown:0};
-  for(const p of site)counts[availability(p)]++;
-  return {ok:true,active:active.length,received:page.items.length,reported:count,unique,
-    traffic:traffic.length,allowed:allowed.length,candidates:allowed.slice(0,40).map(describe),
-    complete:complete&&traffic.every(p=>availability(p)!=='unknown')&&allowed.length<=40,
-    siteConversions:{matched:site.length,counts,complete:complete&&!counts.unknown&&site.length<=40,
-      formats:site.slice(0,40).map(describe)}};
-}
-
 // Optional dedicated file in the staging publisher's private accounts mount.
 // Read on every check so removal/rotation takes effect without a restart.
 export async function serverCredentials(stateDir,env=process.env){
@@ -244,7 +185,7 @@ export function createVkAuthorization({fetchImpl=fetch,now=Date.now,stateDir}={}
   return {grant,reset(){session=undefined;}};
 }
 
-export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,stateDir,creationForAccount}={}){
+export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,stateDir}={}){
   let pending;
   const authorization=createVkAuthorization({fetchImpl,now,stateDir});
   async function check(){
@@ -293,19 +234,6 @@ export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,
     }else result.statistics={ok:false,reason:'missing_account_id'};
     const checks=['account','balance','campaigns','groups','ads','statistics'].map(k=>result[k].ok);
     result.status=checks.every(Boolean)?'ok':checks.some(Boolean)?'partial':'failed';
-    // Keep the six standard checks independent of this extra read. No user-supplied filter or name.
-    const creation=result.status==='ok'&&creationForAccount?.(result.account.id);
-    if(['rejected','unknown','pending'].includes(creation?.result)){
-      await read('testPlanPresence','v2/ad_plans.json?limit='+pageSize+
-        '&offset=0&fields=id,name,status&_status__in=active,blocked,deleted',testPlanPresence);
-      if(creation.result==='rejected'&&result.testPlanPresence.status==='absent'){
-        await read('tomskRegion','v2/regions.json?_q=Tomsk&fields=id,parent_id,name,type,flags',tomskRegion);
-        const packages='v2/packages.json?fields=id,status,objective,package_request,banner_format_id,paid_event_type,priced_event_type,url_types';
-        await read('trafficPackages',packages+',flags',packageChoices);
-        // Some versions expose flags only with the default fields. Keep unknown distinct from false.
-        if(result.trafficPackages.http===400)await read('trafficPackages',packages,packageChoices);
-      }
-    }
     return result;
   }
   // Concurrent checks share a single grant and the same bounded series of GETs.

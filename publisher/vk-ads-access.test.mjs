@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openAccess,newSeed,otp} from './access.mjs';
 import {accountGate} from './account-http.mjs';
+import {createVkAdsReport} from './vk-ads.mjs';
 import {createVkAdsHandler} from './vk-ads-access.mjs';
 
 const origin='https://panel.stage.tomediya.ru';
@@ -133,37 +134,31 @@ test('VK: статусы отчёта, ограничение частоты и 
   assert.equal(report.mock.callCount(),6);
 });
 
-test('VK: отчёт показывает только итог пробы владельца для текущего кабинета, без расширения прав',async t=>{
+test('VK: старые записи о пробной кампании не добавляют запросов и полей к шести проверкам',async t=>{
   const {get,save,auth,access,report}=await setup(t);
   await save();
-  const data={status:'ok',account:{id:123,ok:true},permissions:{writeTested:false}};
-  report.mock.mockImplementation(async()=>data);
-  access.reserveVkProbe('founder','1234/1','private-name');
-  assert.equal((await get(auth)).data.ownerRenameProbe,undefined);
-  access.reserveVkProbe('founder','123/8','private-name');
-  assert.equal((await get(auth)).data.ownerRenameProbe.status,'pending');
-  access.log('founder','vk-probe:finish','123/8','verified');
-  const r=await get(auth);
-  assert.equal(r.data.ownerRenameProbe.status,'verified');
-  assert.equal(r.data.permissions.writeTested,false);
-  assert.doesNotMatch(JSON.stringify(r.data),/founder|private-name/);
-  assert.equal(data.ownerRenameProbe,undefined);
-});
-
-test('VK: рекламный чат видит только результат создания в своём кабинете и не может его вызвать',async t=>{
-  const {get,save,auth,access,report}=await setup(t);
-  await save();
-  const data={status:'ok',account:{id:123,ok:true},permissions:{writeTested:false}};
-  report.mock.mockImplementation(async()=>data);
-  access.reserveVkTestCreation('owner',123);
-  assert.equal((await get(auth)).data.ownerCreationProbe.status,'pending');
-  assert.equal(access.reserveVkTestCreation('owner',124),false);
-  access.log('owner','vk-create:finish',123,'verified');
-  const r=await get(auth);
-  assert.equal(r.data.ownerCreationProbe.status,'verified');
-  assert.equal(r.data.permissions.writeTested,false);
-  assert.equal(r.data.ownerRenameProbe,undefined);
-  data.account.id=124;
-  assert.equal((await get(auth)).data.ownerCreationProbe,undefined);
-  assert.equal((await get(auth,{method:'POST',url:'/account/vk-probe'},accountGate(access,origin))).status,403);
+  access.log('owner','vk-create:start',123,'pending');
+  access.log('owner','vk-create:finish',123,'rejected');
+  access.log('owner','vk-probe:start','123/8','private-name');
+  access.log('owner','vk-probe:finish','123/8','verified');
+  const calls=[];
+  const fetchImpl=async(url,{method})=>{
+    const {pathname}=new URL(url);
+    calls.push(method+' '+pathname);
+    if(pathname==='/api/v2/oauth2/token.json')return Response.json({access_token:'fixture',expires_in:3600});
+    if(pathname==='/api/v3/user.json')return Response.json({id:123,status:'active',account:{balance:0}});
+    return Response.json({items:[],count:0});
+  };
+  report.mock.mockImplementation(createVkAdsReport({fetchImpl,
+    env:{VK_ADS_CLIENT_ID:'fixture',VK_ADS_CLIENT_SECRET:'fixture'}}));
+  const {status,data}=await get(auth);
+  assert.equal(status,200);
+  assert.equal(data.status,'ok');
+  assert.equal(data.permissions.writeTested,false);
+  assert.deepEqual(Object.keys(data).sort(),['account','ads','authenticated','balance','campaigns',
+    'checkedAt','groups','permissions','statistics','status','version']);
+  assert.deepEqual(calls,['POST /api/v2/oauth2/token.json','GET /api/v3/user.json','GET /api/v3/user.json',
+    'GET /api/v2/ad_plans.json','GET /api/v2/ad_groups.json','GET /api/v2/banners.json',
+    'GET /api/v2/statistics/users/day.json']);
+  assert.ok(access.history().some(e=>e.action==='vk-create:finish'&&e.result==='rejected'));
 });

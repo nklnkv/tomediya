@@ -222,55 +222,52 @@ test('VK: старый ключ сохраняет свой исходный ч�
   assert.equal((await read()).status,403);
 });
 
-test('VK: пробу записи вызывает только первый администратор отдельным POST на стейдже',async t=>{
-  const {store,stateDir,key,token,enroll,post,request,read}=await setup(t);
-  const path='/account/vk-probe',data={action:'preview',id:'99'};
-  const probe=t.mock.fn(async()=>({status:200,data:{id:99}}));
-  const gate=accountGate(store,origin,{stateDir,probe});
+const accountData=res=>JSON.parse(res.body.match(/id="account-data">([^<]+)<\/script>/)[1]);
+
+test('VK: раздел команды показывает состояние подключения только владельцу на стейдже',async t=>{
+  const {store,stateDir,file,key,token,enroll,post,request}=await setup(t);
   const invited=await enroll('admin','founder');
-  assert.equal((await post(grant(token))).status,200);
-  assert.equal((await read()).status,200);
-  for(const [session,headers] of [
-    [null,{}],[invited.key,{}],[null,bearer(token)],[key,bearer(token)],
-    [key,{origin:undefined}],[key,{origin:'https://stage.tomediya.ru'}],
-    [key,{'sec-fetch-site':'cross-site'}],[key,{cookie:cookie(key)+'; '+cookie(invited.key)}]
-  ]){
-    assert.ok([401,403].includes((await post(data,session,headers,path,gate)).status));
+  const team=async(session,handler)=>accountData(await request('/account',{cookie:cookie(session)},undefined,handler));
+  const initial=await team(key);
+  assert.equal(initial.canManageReader,true);
+  assert.equal(initial.reader,null);
+  assert.equal(initial.freshUntil,store.readerAdmin(key).freshUntil);
+  const {id,expiresAt,renewable,fingerprint}=(await post(grant(token))).json.reader;
+  const owner=await team(key);
+  assert.deepEqual(owner.reader,{id,expiresAt,renewable});
+  assert.ok(!JSON.stringify(owner).includes(fingerprint));
+  const production=accountGate(store,'https://panel.tomediya.ru',{stateDir});
+  for(const other of [await team(invited.key),await team(key,production)]){
+    assert.equal(other.canManageReader,false);
+    assert.ok(!Object.hasOwn(other,'reader'));
+    assert.ok(!Object.hasOwn(other,'freshUntil'));
   }
-  assert.equal((await post(data,key,{},path+'?id=99',gate)).status,403);
-  assert.ok([403,404,405].includes((await request(path,{origin,cookie:cookie(key)},undefined,gate)).status));
-  const prod='https://panel.tomediya.ru';
-  const prodGate=accountGate(store,prod,{stateDir,probe});
-  assert.ok([403,404].includes((await post(data,key,{origin:prod},path,prodGate)).status));
-  assert.equal(probe.mock.callCount(),0);
+  await writeFile(file,'invalid-json');
+  const unavailable=await team(key);
+  assert.equal(unavailable.canManageReader,true);
+  assert.ok(!Object.hasOwn(unavailable,'reader'));
+});
 
-  const result=await post(data,key,{},path,gate);
+test('VK: старый маршрут проверки записи закрыт, подключение, код и история сохранены',async t=>{
+  const {store,file,key,seed,code,token,post,request,setTime}=await setup(t,{age:10*minute});
+  const result=await post(grant(token));
   assert.equal(result.status,200);
-  assert.deepEqual(result.json,{id:99});
-  assert.equal(probe.mock.callCount(),1);
-  const [args]=probe.mock.calls[0].arguments;
-  assert.equal(args.store,store);
-  assert.equal(args.key,key);
-  assert.equal(args.dir,stateDir);
-  assert.deepEqual([...args.fields],Object.entries(data));
-});
-
-test('VK: сессия владельца без второго фактора не допускается к пробе записи',async t=>{
-  const {store,stateDir,key,post}=await setup(t,{legacy:true});
-  const probe=t.mock.fn(async()=>({status:200,data:{id:99}}));
-  const gate=accountGate(store,origin,{stateDir,probe});
-  assert.equal((await post({action:'preview',id:'99'},key,{},'/account/vk-probe',gate)).status,403);
-  assert.equal(probe.mock.callCount(),0);
-});
-
-test('VK: старая попытка без подробностей блокирует кнопку и после перезагрузки',async t=>{
-  const {store,key,request}=await setup(t);
-  const page=async()=>JSON.parse((await request(route,{cookie:cookie(key)})).body
-    .match(/id="account-data">([^<]+)<\/script>/)[1]);
-  assert.equal((await page()).creationReserved,false);
-  assert.equal(store.reserveVkTestCreation('founder',123),true);
-  assert.equal((await page()).creationReserved,true);
+  store.log('founder','vk-create:start',123,'pending');
   store.log('founder','vk-create:finish',123,'rejected');
-  assert.equal((await page()).creationReserved,true);
-  assert.equal(store.reserveVkTestCreation('founder',123),false);
+  const history=store.history(),saved=await readFile(file,'utf8');
+  const owner={cookie:cookie(key)};
+  const page=await request(route,owner);
+  assert.match(page.body,/<title>VK Реклама · Томедия<\/title>/);
+  assert.deepEqual(Object.keys(accountData(page)).sort(),['freshUntil','reader','readerRevision','screen']);
+  setTime(Date.now()+5*minute);
+  const fresh=code(seed);
+  const path='/account/vk-probe';
+  assert.equal((await request(path,owner)).status,404);
+  for(const data of [{action:'preview',id:'99'},{action:'confirm',nonce:'old',code:fresh},
+    {action:'create',code:fresh}]){
+    assert.equal((await post(data,key,{},path)).status,404);
+  }
+  assert.deepEqual(store.history(),history);
+  assert.equal(await readFile(file,'utf8'),saved);
+  assert.equal((await post({action:'renew',revision:result.json.reader.id,code:fresh})).status,200);
 });

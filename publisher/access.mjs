@@ -171,8 +171,7 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
       log(actor,'disable',name);
     });
   }
-  const hasVkTestCreation=()=>Boolean(get("SELECT 1 FROM audit WHERE action='vk-create:start' LIMIT 1"));
-  return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,hasVkTestCreation,
+  return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
     vkOwned:(account,kind,id)=>Boolean(get('SELECT 1 FROM vk_managed WHERE account=? AND kind=? AND object_id=?',
       String(account),kind,id)),
     vkResult:(account,id)=>get('SELECT at,operation,state,receipt FROM vk_commands WHERE account=? AND id=?',
@@ -199,22 +198,6 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
         run('INSERT OR IGNORE INTO vk_managed VALUES(?,?,?,?)',String(account),kind,objectId,id);
       log(actor,'vk-manage:finish',id,state);
     }),
-    // One creation per staging database, even after losing the response or switching accounts.
-    reserveVkTestCreation:(actor,accountId)=>atomic(()=>{
-      if(hasVkTestCreation())return false;
-      log(actor,'vk-create:start',accountId,'pending');
-      return true;
-    }),
-    lastVkTestCreation:accountId=>get(
-      "SELECT at,result FROM audit WHERE action IN ('vk-create:start','vk-create:finish') AND target=? ORDER BY id DESC LIMIT 1",String(accountId)),
-    // Reserve before either POST. An interrupted or uncertain attempt also blocks replay.
-    reserveVkProbe:(actor,target,names)=>atomic(()=>{
-      if(get("SELECT 1 FROM audit WHERE action='vk-probe:start' AND target=?",target))return false;
-      log(actor,'vk-probe:start',target,names);
-      return true;
-    }),
-    lastVkProbe:accountId=>get(
-      "SELECT at,CASE WHEN action='vk-probe:start' THEN 'pending' ELSE result END AS result FROM audit WHERE action IN ('vk-probe:start','vk-probe:finish') AND target LIKE ? ORDER BY id DESC LIMIT 1",accountId+'/%'),
     lastReaderChange:()=>get("SELECT id FROM audit WHERE action IN ('vk-reader:grant','vk-reader:renew','vk-reader:revoke') AND result='ok' ORDER BY id DESC LIMIT 1")?.id,
     confirmInvite:(key,name,code)=>confirmFactor(key,name,code,true),
     confirmReader:(key,name,code)=>confirmFactor(key,name,code,false),
