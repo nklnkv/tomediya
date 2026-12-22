@@ -35,3 +35,18 @@ test('VK: уточняем источник и исключения состав
   assert.equal(segment.relations[0].type,'negative');
   assert.doesNotMatch(JSON.stringify(data),/private/);
 });
+test('VK: счётчики читаем без параметров, для групп различаем остановку и цель',async()=>{
+  const data=await audienceCatalog({get:async path=>{
+    if(path.includes('counters'))assert.equal(path,'v2/remarketing/counters.json');
+    return {count:0,items:[]};
+  }});
+  assert.equal(data.counters.complete,true);
+  const api={list:async()=>({banner:[],group:[{id:7,status:'blocked'}]}),get:async()=>({items:[
+    {id:7,status:'blocked',delivery:'not_delivering',autobidding_mode:'max_goals',issues:[{code:'STOPPED'}]}]})};
+  const {delivery}=await readCreatives(api,()=>true);
+  assert.equal(delivery[0].goal,null);
+  assert.equal(delivery[0].delivery,'not_delivering');
+  assert.deepEqual(delivery[0].issues,['STOPPED']);
+  api.get=async()=>{throw Error('unavailable');};
+  assert.deepEqual(await readCreatives(api,()=>true),{items:[],delivery:null});
+});

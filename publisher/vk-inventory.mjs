@@ -19,9 +19,9 @@ export async function audienceCatalog(client){
   for(const [key,path,fields] of [
     ['lists','v3/remarketing/users_lists','id,name,type,status,matched_ids_count'],
     ['segments','v2/remarketing/segments','id,name,pass_condition,relations,relations_count'],
-    ['counters','v2/remarketing/counters','id,name,status,working']
+    ['counters','v2/remarketing/counters','']
   ]){
-    const base=path+'.json?limit=100&offset=0';
+    const base=path+'.json'+(fields?'?limit=100&offset=0':'');
     try{
       const data=await client.get(base+(fields?'&fields='+fields:'')).catch(e=>{
         if(!fields||!e.message?.endsWith('_400'))throw e;
@@ -63,5 +63,20 @@ export async function readCreatives(client,owned){
         title:blocks?.title_40_vkads?.text,text:blocks?.text_90?.text,cta:blocks?.cta_sites_full?.text});
     }
   }
-  return {items};
+  // Delivery and goal diagnostics must not hide a successful creative read.
+  const groups=(list.group??[]).filter(r=>r.status==='blocked'&&owned('group',r.id)).map(g=>g.id);
+  if(!groups.length||groups.length>20)return {items};
+  try{
+    const data=await client.get('v2/ad_groups.json?limit=20&_id__in='+groups.join(',')+
+      '&fields=id,status,delivery,objective,priced_goal,autobidding_mode,issues');
+    if(data.items?.length!==groups.length)throw Error('partial');
+    const delivery=groups.map(id=>{
+      const g=data.items.find(row=>row.id===id);
+      if(!g||g.status!=='blocked')throw Error('changed');
+      return {id,delivery:allowedType(g.delivery),objective:allowedType(g.objective),
+        strategy:allowedType(g.autobidding_mode),goal:g.priced_goal?.name?label(g.priced_goal.name):null,
+        issues:Array.isArray(g.issues)?g.issues.map(i=>allowedType(i.code??i)).filter(Boolean):[]};
+    });
+    return {items,delivery};
+  }catch{return {items,delivery:null};}
 }
