@@ -9,19 +9,19 @@ function relation(r){
 }
 function metadata(r){
   return {id:id(r.id),name:label(r.name),status:allowedType(r.status),type:allowedType(r.type),
-    matched:id(r.matched_ids_count)??(r.matched_ids_count===0?0:null),condition:id(r.pass_condition),
+    matched:id(r.matched_ids_count)??(r.matched_ids_count===0?0:null),condition:id(r.pass_condition)??(r.pass_condition===0?0:null),
+    working:typeof r.working==='boolean'?r.working:null,
     count:r.relations_count??null,relations:Array.isArray(r.relations)?r.relations.map(relation):null,
     source:id(r.source_id)??id(r.users_list_id),domain:label(r.domain)};
 }
 export async function audienceCatalog(client){
   const reports={};
   for(const [key,path,fields] of [
-    ['segments','segments','id,name,pass_condition,relations,relations_count'],
-    ['lists','users_lists','id,name,type,status,matched_ids_count'],
-    ['similar','lookalike_audiences',''],
-    ['counters','counters','id,domain,status']
+    ['lists','v3/remarketing/users_lists','id,name,type,status,matched_ids_count'],
+    ['segments','v2/remarketing/segments','id,name,pass_condition,relations,relations_count'],
+    ['counters','v2/remarketing/counters','id,name,status,working']
   ]){
-    const base='v2/remarketing/'+path+'.json?limit=100&offset=0';
+    const base=path+'.json?limit=100&offset=0';
     try{
       const data=await client.get(base+(fields?'&fields='+fields:'')).catch(e=>{
         if(!fields||!e.message?.endsWith('_400'))throw e;
@@ -32,6 +32,14 @@ export async function audienceCatalog(client){
     }catch(error){
       reports[key]={complete:false,error:error.message?.match(/_(\d{3})$/)?.[1]??'unavailable'};
     }
+  }
+  // The segments list can omit the parameters that connect a relation to a user list.
+  for(const s of (reports.segments.items??[]).slice(0,8)){
+    if(!s.id||!s.relations?.some(r=>r.kind!=='segment'&&!r.source))continue;
+    try{
+      const page=await client.get('v2/remarketing/segments/'+s.id+'/relations.json?fields=id,object_id,object_type,params');
+      if(Array.isArray(page.items)&&page.items.length===s.count)s.relations=page.items.map(relation);
+    }catch{s.incomplete=true;}
   }
   return reports;
 }
