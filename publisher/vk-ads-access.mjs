@@ -63,9 +63,14 @@ export function createVkAdsHandler({access,origin,report,env=process.env,stateDi
       actor=authorized;
       try{access.limit('vk-ads:read:'+actor,6);}catch{log('limited');return limited();}
       log('started');
-      const data=await report();
+      const data={...await report()};
       if(await authenticate()!==actor)return deny();
       if(!['ok','partial','unconfigured','failed'].includes(data?.status))throw Error();
+      // Owner-authorized evidence is distinct from the bearer’s read-only rights.
+      const probe=data.account?.ok&&Number.isSafeInteger(data.account.id)&&access.lastVkProbe(data.account.id);
+      if(probe&&['pending','unknown','restored_unconfirmed','verified'].includes(probe.result)){
+        data.ownerRenameProbe={at:probe.at,status:probe.result};
+      }
       log(data.status);
       send(['ok','partial'].includes(data.status)?200:503,data);
     }catch{

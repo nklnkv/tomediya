@@ -3,6 +3,7 @@ import {revision} from './release-revision.mjs';
 import QRCode from 'qrcode';
 import {lifetime,newSeed} from './access.mjs';
 import {publisherStateDirectory} from '../card-data-paths.mjs';
+import {createVkProbe,probePath} from './vk-probe.mjs';
 import {readerPath,readerOrigin,readerSummary,readerRevision,changeReader} from './vk-reader.mjs';
 
 const cookie='__Host-publisher';
@@ -30,7 +31,7 @@ const writes=new Set([
   'sync-ids','result','render-posters','drive-connect'
 ].map(path=>'/api/'+path));
 const reads=new Set(['calendar-status','important-order','schedule-record','templates','poster-jobs','web-template','template-preview','live-poster','poster-thumbnail','drive-status','comedian-profiles','comedians','preview'].map(p=>'/api/'+p));
-export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
+export function accountGate(store,origin,{stateDir=publisherStateDirectory,probe=createVkProbe({origin})}={}){
   return async function gate(req,res,path){
     const key=(req.headers.cookie||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(cookie+'='))?.slice(cookie.length+1);
     const who=store.identity(key);
@@ -42,13 +43,14 @@ export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
     const json=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
     const reject=(status,error)=>json(status,{error});
     const setSession=(value,seconds)=>res.setHeader('Set-Cookie',cookie+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+seconds);
-    if(path===readerPath){
+    if(path===readerPath||path===probePath){
       res.setHeader('Referrer-Policy','no-referrer');
       const {headers}=req;
-      if(origin!==readerOrigin||req.url!==readerPath||headers.authorization!==undefined||
+      if(origin!==readerOrigin||req.url!==path||headers.authorization!==undefined||
         ['cookie','origin','sec-fetch-site','content-type'].some(k=>req.headersDistinct?.[k]?.length>1)||
         (headers.cookie||'').split(';').filter(v=>v.trim().startsWith(cookie+'=')).length>1)
         return reject(403,'Доступ запрещён.');
+      if(path===probePath&&req.method!=='POST')return reject(405,'Требуется POST.');
       if(!who)return req.method==='GET'?redirect('/account/login?next=vk-reader'):reject(401,'Войдите в панель.');
       const admin=store.readerAdmin(key);
       if(!admin)return reject(403,'Доступ может настроить только первый администратор панели.');
@@ -65,9 +67,10 @@ export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
       let form;
       try{form=await fields(req);}catch{return reject(400,'Проверьте форму.');}
       try{
-        const {status,data}=changeReader({store,key,fields:form,dir:stateDir});
+        const args={store,key,fields:form,dir:stateDir};
+        const {status,data}=path===probePath?await probe(args):changeReader(args);
         return json(status,data);
-      }catch{return reject(503,'Не удалось изменить доступ. Обновите страницу для проверки.');}
+      }catch{return reject(503,path===probePath?'Результат неизвестен. Проверьте VK вручную, не повторяйте запрос.':'Не удалось изменить доступ. Обновите страницу для проверки.');}
     }
     if(path.startsWith('/account/')||path==='/account'){
       if(req.method==='GET'){

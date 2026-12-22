@@ -20,9 +20,13 @@ const readerLogin=initial.screen==='login'&&location.origin==='https://panel.sta
 const readerPage='/account/vk-reader';
 if(invitation)history.replaceState(null,'',location.pathname);
 
+const probeUnknown='Результат проверки неизвестен. Не повторяйте её. Проверьте название и статус кампании в VK Рекламе.';
 async function post(action:string,data:Record<string,string>={}){
-  const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data)});
+  const confirming=action==='vk-probe'&&data.action==='confirm';
+  const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data),
+    redirect:action==='vk-probe'?'error':'follow'}).catch(error=>{throw confirming?Error(probeUnknown):error;});
   const result=await response.json().catch(()=>null);
+  if(confirming&&(!result||response.status>=500))throw Error(probeUnknown);
   if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
   if((action==='invite'||action==='vk-reader')&&response.status===428)return {needsCode:true};
   if(!response.ok){
@@ -80,9 +84,9 @@ function Credentials({fresh=false,login=''}:{fresh?:boolean;login?:string}){
     <CodeField/> 
   </>;
 }
-function CodeField({confirm=false}:{confirm?:boolean}){
-  return <div className="account-field"><label htmlFor="code">{confirm?'Ваш код из аутентификатора':'Код из аутентификатора'}</label>
-      <TextInput id="code" name="code" size="l" placeholder="6 цифр" autoComplete="one-time-code"
+function CodeField({confirm=false,id='code'}:{confirm?:boolean;id?:string}){
+  return <div className="account-field"><label htmlFor={id}>{confirm?'Ваш код из аутентификатора':'Код из аутентификатора'}</label>
+      <TextInput id={id} name="code" size="l" placeholder="6 цифр" autoComplete="one-time-code"
         controlProps={{required:true,pattern:'[0-9]{6}',maxLength:6,inputMode:'numeric'}}/></div>;
 }
 function Login({setup}:{setup:boolean}){
@@ -113,6 +117,58 @@ function Login({setup}:{setup:boolean}){
           <Button type="submit" view="action" size="l" loading={action.busy}>{setup?'Активировать аккаунт':'Войти'}</Button>
         </form></div>}
   </section>;
+}
+type ProbePreview={id:number;name:string;temporary:string;nonce:string};
+function VkProbe(){
+  const [open,setOpen]=useState(false),[preview,setPreview]=useState<ProbePreview>();
+  const [verified,setVerified]=useState<number>();
+  const confirming=useRef(false);
+  const action=useAction();
+  function inspect(id:string){
+    void action.run(async()=>{
+      const result=await post('vk-probe',{action:'preview',id});
+      if(result.id!==Number(id)||result.name!=='Томедия VK TEST'||!result.temporary||!result.nonce)
+        throw Error('Панель не подтвердила тестовую кампанию.');
+      setPreview(result);
+    });
+  }
+  function confirm(code:string){
+    if(!preview||confirming.current||action.busy)return;
+    confirming.current=true;
+    setPreview(undefined);
+    void action.run(async()=>{
+      const result=await post('vk-probe',{action:'confirm',nonce:preview.nonce,code});
+      if(result.verified!==true||result.id!==preview.id)throw Error(probeUnknown);
+      setVerified(preview.id);
+    }).finally(()=>{confirming.current=false;});
+  }
+  return <div className="auth-fields">
+    <Button view="outlined" aria-expanded={open} disabled={action.busy} onClick={()=>{
+      setOpen(!open);setPreview(undefined);
+    }}>{open?'Свернуть проверку':'Проверка записи в VK'}</Button>
+    {open&&action.error!==probeUnknown&&(verified?<div role="status"><Alert theme="success"
+      message={`VK подтвердил переименование кампании №${verified} и возврат исходного названия. Кампания остановлена.`}/></div>:
+      action.busy?<Text role="status">{confirming.current?'Проверяем переименование и возврат названия…':'Проверяем кампанию…'}</Text>:
+      preview?<form className="auth-fields" onSubmit={e=>e.preventDefault()}>
+        <Text as="h2" variant="subheader-2">Кампания №{preview.id} остановлена, групп нет</Text>
+        <Text>Панель изменит название «{preview.name}» на «{preview.temporary}», проверит его в VK и вернёт исходное. Команды запуска и изменения бюджета не отправляются.</Text>
+        <Alert theme="warning" message="При сбое временное название может сохраниться. Пока идёт проверка, не редактируйте кампанию."/>
+        <Text>Введите новый код из приложения в течение двух минут.</Text>
+        <CodeField confirm id="probe-code"/>
+        <Button type="button" view="action" size="l" onClick={e=>{
+          const form=e.currentTarget.closest('form');
+          if(form?.reportValidity())confirm(values(form).code);
+        }}>Переименовать и вернуть</Button>
+        <Button type="button" view="flat-secondary" onClick={()=>setPreview(undefined)}>Отмена</Button>
+      </form>:<form className="auth-fields" onSubmit={e=>{e.preventDefault();inspect(values(e.currentTarget).id);}}>
+        <Text>Нужна отдельная кампания «Томедия VK TEST», остановленная с момента создания, без групп и объявлений. Права рекламного чата останутся прежними.</Text>
+        <div className="account-field"><label htmlFor="probe-id">ID тестовой кампании VK</label>
+          <TextInput id="probe-id" name="id" size="l" autoComplete="off"
+            controlProps={{required:true,pattern:'[1-9][0-9]{0,9}',maxLength:10,inputMode:'numeric'}}/></div>
+        <Button type="submit" view="outlined" size="l">Проверить без изменений</Button>
+      </form>)}
+    <Message error={action.error}/>
+  </div>;
 }
 function ReaderAccess(){
   const [reader,setReader]=useState(initial.reader);
@@ -159,6 +215,7 @@ function ReaderAccess(){
     {reader&&!granting&&<Button view="outlined-danger" size="l" disabled={action.busy}
       onClick={()=>{if(window.confirm('Закрыть рекламному чату доступ к отчёту?'))void change('revoke');}}>Отозвать доступ</Button>}
     <Message error={action.error}/>
+    {!invitation&&<VkProbe/>}
     <Button view="flat-secondary" href="/account">К настройкам команды</Button>
   </section>;
 }

@@ -166,6 +166,14 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     });
   }
   return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
+    // Reserve before either POST. An interrupted or uncertain attempt also blocks replay.
+    reserveVkProbe:(actor,target,names)=>atomic(()=>{
+      if(get("SELECT 1 FROM audit WHERE action='vk-probe:start' AND target=?",target))return false;
+      log(actor,'vk-probe:start',target,names);
+      return true;
+    }),
+    lastVkProbe:accountId=>get(
+      "SELECT at,CASE WHEN action='vk-probe:start' THEN 'pending' ELSE result END AS result FROM audit WHERE action IN ('vk-probe:start','vk-probe:finish') AND target LIKE ? ORDER BY id DESC LIMIT 1",accountId+'/%'),
     lastReaderChange:()=>get("SELECT id FROM audit WHERE action IN ('vk-reader:grant','vk-reader:renew','vk-reader:revoke') AND result='ok' ORDER BY id DESC LIMIT 1")?.id,
     confirmInvite:(key,name,code)=>confirmFactor(key,name,code,true),
     confirmReader:(key,name,code)=>confirmFactor(key,name,code,false),

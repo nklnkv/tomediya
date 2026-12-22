@@ -221,3 +221,44 @@ test('VK: старый ключ сохраняет свой исходный ч�
   setTime(legacy.expiresAt);
   assert.equal((await read()).status,403);
 });
+
+test('VK: пробу записи вызывает только первый администратор отдельным POST на стейдже',async t=>{
+  const {store,stateDir,key,token,enroll,post,request,read}=await setup(t);
+  const path='/account/vk-probe',data={action:'preview',id:'99'};
+  const probe=t.mock.fn(async()=>({status:200,data:{id:99}}));
+  const gate=accountGate(store,origin,{stateDir,probe});
+  const invited=await enroll('admin','founder');
+  assert.equal((await post(grant(token))).status,200);
+  assert.equal((await read()).status,200);
+  for(const [session,headers] of [
+    [null,{}],[invited.key,{}],[null,bearer(token)],[key,bearer(token)],
+    [key,{origin:undefined}],[key,{origin:'https://stage.tomediya.ru'}],
+    [key,{'sec-fetch-site':'cross-site'}],[key,{cookie:cookie(key)+'; '+cookie(invited.key)}]
+  ]){
+    assert.ok([401,403].includes((await post(data,session,headers,path,gate)).status));
+  }
+  assert.equal((await post(data,key,{},path+'?id=99',gate)).status,403);
+  assert.ok([403,404,405].includes((await request(path,{origin,cookie:cookie(key)},undefined,gate)).status));
+  const prod='https://panel.tomediya.ru';
+  const prodGate=accountGate(store,prod,{stateDir,probe});
+  assert.ok([403,404].includes((await post(data,key,{origin:prod},path,prodGate)).status));
+  assert.equal(probe.mock.callCount(),0);
+
+  const result=await post(data,key,{},path,gate);
+  assert.equal(result.status,200);
+  assert.deepEqual(result.json,{id:99});
+  assert.equal(probe.mock.callCount(),1);
+  const [args]=probe.mock.calls[0].arguments;
+  assert.equal(args.store,store);
+  assert.equal(args.key,key);
+  assert.equal(args.dir,stateDir);
+  assert.deepEqual([...args.fields],Object.entries(data));
+});
+
+test('VK: сессия владельца без второго фактора не допускается к пробе записи',async t=>{
+  const {store,stateDir,key,post}=await setup(t,{legacy:true});
+  const probe=t.mock.fn(async()=>({status:200,data:{id:99}}));
+  const gate=accountGate(store,origin,{stateDir,probe});
+  assert.equal((await post({action:'preview',id:'99'},key,{},'/account/vk-probe',gate)).status,403);
+  assert.equal(probe.mock.callCount(),0);
+});

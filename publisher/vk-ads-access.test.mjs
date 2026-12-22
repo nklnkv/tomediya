@@ -132,3 +132,20 @@ test('VK: статусы отчёта, ограничение частоты и 
   assert.equal((await get(auth)).status,429);
   assert.equal(report.mock.callCount(),6);
 });
+
+test('VK: отчёт показывает только итог пробы владельца для текущего кабинета, без расширения прав',async t=>{
+  const {get,save,auth,access,report}=await setup(t);
+  await save();
+  const data={status:'ok',account:{id:123,ok:true},permissions:{writeTested:false}};
+  report.mock.mockImplementation(async()=>data);
+  access.reserveVkProbe('founder','1234/1','private-name');
+  assert.equal((await get(auth)).data.ownerRenameProbe,undefined);
+  access.reserveVkProbe('founder','123/8','private-name');
+  assert.equal((await get(auth)).data.ownerRenameProbe.status,'pending');
+  access.log('founder','vk-probe:finish','123/8','verified');
+  const r=await get(auth);
+  assert.equal(r.data.ownerRenameProbe.status,'verified');
+  assert.equal(r.data.permissions.writeTested,false);
+  assert.doesNotMatch(JSON.stringify(r.data),/founder|private-name/);
+  assert.equal(data.ownerRenameProbe,undefined);
+});

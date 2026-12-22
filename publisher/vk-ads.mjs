@@ -154,10 +154,16 @@ function statistics(data,accountId,from,to){
   return {ok:true,from,to,rows};
 }
 
-export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,stateDir}={}){
-  let session,pending,nextAttempt=0;
+// Server-side only. Each caller has its own cooldown and shares the same on-disk grant.
+export function createVkAuthorization({fetchImpl=fetch,now=Date.now,stateDir}={}){
+  let session,nextAttempt=0;
   let previous;
   async function grant(credentials){
+    if(previous?.VK_ADS_CLIENT_ID!==credentials.VK_ADS_CLIENT_ID||previous?.VK_ADS_CLIENT_SECRET!==credentials.VK_ADS_CLIENT_SECRET){
+      previous={VK_ADS_CLIENT_ID:credentials.VK_ADS_CLIENT_ID,VK_ADS_CLIENT_SECRET:credentials.VK_ADS_CLIENT_SECRET};
+      session=undefined;
+      nextAttempt=0;
+    }
     if(stateDir)return sharedGrant(stateDir,credentials,now,refresh=>issue(credentials,refresh));
     if(session&&session.until>now())return session;
     session=await issue(credentials,session?.refresh);
@@ -177,18 +183,19 @@ export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,
     return {token:data.access_token,refresh:tokenValue(data.refresh_token)?data.refresh_token:refresh,
       until:now()+Math.max(0,ttl-60)*1000,rights:permissions(data.scope)};
   }
+  return {grant,reset(){session=undefined;}};
+}
+
+export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,stateDir}={}){
+  let pending;
+  const authorization=createVkAuthorization({fetchImpl,now,stateDir});
   async function check(){
     const result={version:1,checkedAt:new Date(now()).toISOString(),status:'unconfigured',authenticated:false};
     const credentials=stateDir?await serverCredentials(stateDir,env):env;
     const {VK_ADS_CLIENT_ID,VK_ADS_CLIENT_SECRET}=credentials;
-    if(previous?.VK_ADS_CLIENT_ID!==VK_ADS_CLIENT_ID||previous?.VK_ADS_CLIENT_SECRET!==VK_ADS_CLIENT_SECRET){
-      previous={VK_ADS_CLIENT_ID,VK_ADS_CLIENT_SECRET};
-      session=undefined;
-      nextAttempt=0;
-    }
     if(!VK_ADS_CLIENT_ID?.trim()||!VK_ADS_CLIENT_SECRET?.trim())return result;
     let auth;
-    try{auth=await grant(credentials);}
+    try{auth=await authorization.grant(credentials);}
     catch(error){return {...result,status:'failed',oauth:failure(error)};}
     result.authenticated=true;
     result.permissions={...auth.rights,canCreateAds:null};
@@ -200,7 +207,7 @@ export function createVkAdsReport({env=process.env,fetchImpl=fetch,now=Date.now,
         result[key]=project(data);
       }catch(error){
         result[key]=failure(error);
-        if(error.http===401)session=undefined;
+        if(error.http===401)authorization.reset();
         if(error.http===401||error.http===429||!(error instanceof CheckError))stop=true;
       }
     }
