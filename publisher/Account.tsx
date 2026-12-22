@@ -166,6 +166,7 @@ function VkProbe(){
     }).finally(()=>{confirming.current=false;});
   }
   return <div id="vk-probe" className="auth-fields">
+    <Text color="secondary">Это отдельная ручная проверка на пустой кампании. Для работы рекламного чата она не нужна.</Text>
     <Button view="outlined" aria-expanded={open} disabled={action.busy} onClick={()=>{
       setOpen(!open);setPreview(undefined);setCreating(false);
     }}>{open?'Свернуть проверку':'Проверка записи в VK'}</Button>
@@ -223,7 +224,8 @@ function ReaderAccess(){
   });
   return <section className="access-card auth-form">
     <Text as="h1" variant="header-2">Отчёт VK Рекламы</Text>
-    <Text>Рекламный чат сможет читать баланс, кампании, группы, объявления и статистику. Менять рекламу или управлять панелью он не сможет.</Text>
+    <Text>Сам по себе ключ позволяет только просматривать баланс, кампании, группы, объявления и статистику.</Text>
+    <Text>С отдельной подписью рекламный чат может создавать остановленные кампании и менять созданную им рекламу. Запуск рекламы недоступен.</Text>
     {notice&&<div role="status"><Alert theme="success" message={notice}/></div>}
     {reader?<div className="auth-fields">
       <Text color="secondary">Доступ до {new Date(reader.expiresAt).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Tomsk'})} по Томску</Text>
@@ -246,8 +248,11 @@ function ReaderAccess(){
         {granting?(replacing?'Заменить доступ на 90 дней':'Разрешить чтение на 90 дней'):'Продлить на 90 дней с текущей даты'}
       </Button>
     </form>}
-    {reader&&!granting&&<Button view="outlined-danger" size="l" disabled={action.busy}
-      onClick={()=>{if(window.confirm('Закрыть рекламному чату доступ к отчёту?'))void change('revoke');}}>Отозвать доступ</Button>}
+    {reader&&!granting&&<>
+      <Text color="secondary">После отзыва доступа чат не сможет читать отчёт и отправлять команды управления рекламой.</Text>
+      <Button view="outlined-danger" size="l" disabled={action.busy}
+        onClick={()=>{if(window.confirm('Закрыть рекламному чату доступ к отчёту и командам управления рекламой?'))void change('revoke');}}>Отозвать доступ</Button>
+    </>}
     <Message error={action.error}/>
     {!invitation&&<VkProbe/>}
     <Button view="flat-secondary" href="/account">К настройкам команды</Button>

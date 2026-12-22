@@ -27,7 +27,12 @@ async function fixture(t){
   const user={id:123,status:'active',permissions:{can_create_ads:true},currency:'RUB'};
   const plans=[{...observed,id:7,name:'Действующая кампания',status:'active',objective:'site_conversions'}];
   const groups=[],banners=[],writes=[],unexpected=[];
-  const state={plans,groups,writes,user,allowed:true,mode:'normal',pkg:structuredClone(pkg),city:{...city}};
+  const state={plans,groups,banners,writes,user,allowed:true,mode:'normal',pkg:structuredClone(pkg),city:{...city}};
+  const seed=(operation,objects,id='f'.repeat(32),proof='6'.repeat(64),result='verified',receipt={})=>{
+    assert.equal(access.reserveVkCommand(actor,user.id,id,operation,proof),'reserved');
+    access.finishVkCommand(actor,user.id,id,result,receipt,objects);
+  };
+  state.seed=seed;
   async function fetchImpl(value,init){
     const url=new URL(value);
     const path=url.pathname;
@@ -43,6 +48,7 @@ async function fixture(t){
       if(!m)return unknown();
       const rows={ad_plans:plans,ad_groups:groups,campaigns:groups,banners}[m[1]];
       if(!m[2]){
+        if(m[1]==='banners'&&state.throttle)return new Response(null,{status:429,headers:{'retry-after':'60'}});
         if(state.mode==='partial'&&m[1]==='ad_plans')return Response.json({offset:0,count:21,items:rows});
         return list(rows);
       }
@@ -51,6 +57,11 @@ async function fixture(t){
     }
     const body=JSON.parse(init.body);
     writes.push({path,method:init.method,body});
+    if(path==='/api/v2/banners/101.json'&&init.method==='POST'){
+      Object.assign(banners[0],body);
+      state.throttle=true;
+      return new Response(null,{status:204});
+    }
     if(path==='/api/v2/ad_plans.json'&&init.method==='POST'){
       if(state.mode==='rejected')return Response.json({error:{code:'validation_failed',
         message:'fixture-private',fields:{campaigns:{code:'required'},'fixture-secret':{}}}},{status:400});
@@ -93,6 +104,52 @@ async function fixture(t){
   const apply=(proof,action=create,id)=>send({op:'apply',proof,action},id);
   return Object.assign(state,{next,send,preview,apply,restart});
 }
+
+const copy={op:'copy',banner:101,title:'Куда с друзьями?',text:'Стендап в Томске. 18+'};
+function seedBanner(f){
+  f.plans.push({id:99,name:'Клуб',status:'blocked'});
+  f.groups.push({...draftRequest(create).body.campaigns[0],id:100,ad_plan_id:99});
+  f.banners.push({id:101,ad_group_id:100,status:'blocked',moderation_status:'pending',textblocks:{}});
+  f.seed('create',[['plan',99],['group',100],['banner',101]]);
+}
+test('VK: после 429 сверяем сохранённый текст без второго POST, ошибочные подтверждения не снимают блокировку',async t=>{
+  const f=await fixture(t);
+  seedBanner(f);
+  const proof=await f.preview(copy),id=f.next();
+  const response=await f.apply(proof,copy,id);
+  assert.equal(response.data.reason,'read_banners_429');
+  f.throttle=false;
+  f.restart();
+  const check={op:'reconcile',proof,action:copy,id};
+  for(const wrong of [{proof:'c'.repeat(64)},{action:{...copy,title:'Другой заголовок'}},{id:f.next()}])
+    assert.ok((await f.send({...check,...wrong})).status>=400);
+  const banner=f.banners[0];
+  banner.textblocks.text_90.text='Изменено вручную';
+  assert.equal((await f.send(check)).data.error,'text_unconfirmed');
+  assert.equal((await f.apply(await f.preview(rename),rename)).data.error,'hold');
+  banner.textblocks.text_90.text=copy.text;
+  const confirmed=await f.send(check);
+  assert.equal(confirmed.data.state,'verified');
+  assert.equal(confirmed.data.write,false);
+  assert.equal((await f.send({op:'result',id})).data.receipt.confirmation,'readback');
+  assert.equal((await f.send({op:'list'})).data.managed.banner[0].copy.title,copy.title);
+  assert.ok((await f.send(check)).status>=400);
+  assert.equal(f.writes.length,1);
+});
+test('VK: старый сбой контрольного чтения разрешается сверить только на единственном собственном объявлении',async t=>{
+  const f=await fixture(t);
+  seedBanner(f);
+  const id=f.next(),proof='8'.repeat(64);
+  f.seed('copy',[],id,proof,'unknown',{reason:'read_banners_429'});
+  const input={op:'reconcile',proof,action:copy,id};
+  assert.equal((await f.send(input)).data.error,'text_unconfirmed');
+  f.banners[0].textblocks={title_40_vkads:{text:copy.title},text_90:{text:copy.text},cta_sites_full:{text:'visitSite'}};
+  f.plans[1].status='active';
+  assert.equal((await f.send(input)).data.error,'object_not_stopped');
+  f.plans[1].status='blocked';
+  assert.equal((await f.send(input)).data.state,'verified');
+  assert.equal(f.writes.length,0);
+});
 
 test('VK: предпросмотр не создаёт кампанию, подтверждение создаёт один остановленный план с группой',async t=>{
   const f=await fixture(t);

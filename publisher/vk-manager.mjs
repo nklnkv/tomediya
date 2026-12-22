@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
+import {setTimeout as delay} from 'node:timers/promises';
 import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
@@ -42,7 +43,17 @@ const allowedOps=['create','group','url','image','copy','rename','pause','budget
 function api(fetchImpl,token){
   const headers={Accept:'application/json',Authorization:'Bearer '+token};
   async function get(path){
-    const r=await fetchImpl(base+path,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000)});
+    const read=()=>fetchImpl(base+path,{method:'GET',headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(9000)});
+    let r=await read();
+    // At most one delayed retry for reads. Never replay a VK write.
+    if(r.status===429){
+      const wait=Number(r.headers.get('retry-after')??3);
+      if(Number.isFinite(wait)&&wait>=0&&wait<=8){
+        await r.body?.cancel();
+        await delay(Math.max(1000,wait*1000));
+        r=await read();
+      }
+    }
     check(r.status===200,'read_'+path.split('?')[0].split('/')[1].split('.')[0]+'_'+r.status);
     const data=await r.json();
     check(record(data)&&!data.error,'invalid_read');
@@ -165,6 +176,9 @@ function noDuplicate(rows,name,id){
   check(!rows.some(r=>r.id!==id&&normal(r.name)===normal(name)),'duplicate_name');
 }
 async function prepare(client,a,req,owned){
+  // Uploading standalone assets cannot change the campaign tree. This also keeps
+  // their duplicate protection valid across unrelated inventory changes.
+  if(a.op==='image'||a.op==='url')return {before:null,current:null};
   const before=await client.list();
   let current=null;
   if(['create','group'].includes(a.op)){
@@ -198,6 +212,43 @@ async function prepare(client,a,req,owned){
     }
   }
   return {before,current};
+}
+async function readCopy(client,id){
+  const ad=await client.get(at('banner',id)+'?fields=id,status,textblocks,moderation_status,ad_group_id');
+  check(ad.id===id&&ad.status==='blocked'&&record(ad.textblocks),'banner_changed');
+  return ad;
+}
+function checkCopy(ad,req){
+  check(Object.entries(req.body.textblocks).every(([k,v])=>ad.textblocks?.[k]?.text===v.text),'text_unconfirmed');
+}
+async function reconcileCopy({input,req,client,access,actor,account,owned,stillAuthorized}){
+  const {action:a,id,proof}=input;
+  check(a?.op==='copy'&&typeof id==='string'&&/^[a-f0-9]{32}$/.test(id)&&
+    typeof proof==='string'&&/^[a-f0-9]{64}$/.test(proof));
+  const row=access.vkUnknownCopy(actor,account,id,proof);
+  check(row,'unknown_copy_not_found');
+  const receipt=JSON.parse(row.receipt);
+  const inventory=await client.list();
+  const banner=stopped(inventory,'banner',a.banner,owned);
+  if(receipt.intent){
+    check(receipt.intent===identity(a)&&receipt.inventory===identity(inventory),'reconciliation_mismatch');
+  }else{
+    // The first deployed client only recorded the proof and the failing GET.
+    // Its subject must be unambiguous. Never adopt another banner or unlock a create.
+    check(receipt.reason==='read_banners_429'&&inventory.banner.filter(b=>owned('banner',b.id)).length===1,
+      'reconciliation_mismatch');
+  }
+  const info=await groupInfo(client,banner.ad_group_id);
+  check(info.city&&info.adult&&info.package===3232&&info.plan===find(inventory,'group',banner.ad_group_id).ad_plan_id,
+    'unexpected_targeting');
+  const ad=await readCopy(client,a.banner);
+  check(ad.ad_group_id===banner.ad_group_id,'group_changed');
+  checkCopy(ad,req);
+  check(stillAuthorized(),'revoked');
+  const confirmed={kind:'banner',id:a.banner,status:'blocked',confirmation:'readback',previous:receipt.reason,
+    intent:identity(a)};
+  access.verifyVkCopy(actor,account,id,proof,confirmed);
+  return result(200,{state:'verified',...confirmed,write:false});
 }
 function verifyTree(before,after,action,reply){
   const creating=action.op==='create';
@@ -249,9 +300,7 @@ async function verify(client,action,req,before,reply){
     if(op==='audience')check(isDeepStrictEqual(sortIds(info.segments),sortIds(action.segments)),'segments_changed');
     else check(Number(op==='budget'?info.daily:info.ceiling)===action.rub,'value_unconfirmed');
   }else if(op==='copy'){
-    const ad=await client.get(at('banner',id)+'?fields=id,status,textblocks');
-    check(ad.id===id&&ad.status==='blocked'&&Object.entries(req.body.textblocks)
-      .every(([k,v])=>ad.textblocks?.[k]?.text===v.text),'text_unconfirmed');
+    checkCopy(await readCopy(client,id),req);
   }
   return {objects:[],receipt:{kind,id,status:obj.status}};
 }
@@ -262,12 +311,13 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
   return async function execute({actor,requestId,input,stillAuthorized}){
     if(busy)return fail('busy');
     busy=true;
-    let reserved=false,account;
+    let reserved=false,account,copyEvidence;
     try{
       check(stillAuthorized(),'revoked');
       const mode=input.op;
-      check(['list','preview','apply','result'].includes(mode));
-      exact(input,mode==='list'?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:['op','proof','action']);
+      check(['list','preview','apply','result','reconcile'].includes(mode));
+      exact(input,mode==='list'?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
+        mode==='reconcile'?['op','proof','action','id']:['op','proof','action']);
       const a=input.action;
       const req=a!==undefined?await actionShape(a):undefined;
       const creds=await serverCredentials(stateDir,env);
@@ -278,6 +328,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       check(goodId(user.id)&&hash('tomediya/vk/v1/'+user.id)===accountHash&&user.status==='active','account_mismatch');
       account=user.id;
       const owned=(kind,id)=>access.vkOwned(account,kind,id);
+      if(mode==='reconcile')return await reconcileCopy({input,req,client,access,actor,account,owned,stillAuthorized});
       if(mode==='result'){
         check(typeof input.id==='string'&&/^[a-f0-9]{32}$/.test(input.id));
         const row=access.vkResult(account,input.id);
@@ -291,6 +342,15 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
         for(const row of managed.group){
           if(row.status==='blocked')try{row.settings=await groupInfo(client,row.id);}catch{row.settings=null;}
         }
+        if(managed.banner.length<=10)for(const row of managed.banner){
+          if(row.status==='blocked')try{
+            const ad=await readCopy(client,row.id);
+            check(ad.ad_group_id===row.ad_group_id,'group_changed');
+            const t=ad.textblocks;
+            row.copy={title:t.title_40_vkads?.text,text:t.text_90?.text,cta:t.cta_sites_full?.text,
+              moderation:ad.moderation_status};
+          }catch{row.copy=null;}
+        }
         return result(200,{managed,counts:Object.fromEntries(Object.entries(all).map(([k,rs])=>[k,rs.length]))});
       }
       check(grant.rights.createAdsDeclared!==false&&user.permissions?.can_create_ads===true&&
@@ -300,6 +360,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       if(mode==='preview')return result(200,{proof,operation:a.op,write:false,
         proposed:a.op==='image'?{role:a.role}:req.body});
       check(input.proof===proof,'stale_preview');
+      if(a.op==='copy')copyEvidence={intent:identity(a),inventory:identity(before)};
       check(stillAuthorized(),'revoked');
       const slot=access.reserveVkCommand(actor,account,requestId,a.op,proof);
       if(slot!=='reserved')return fail(slot);
@@ -314,7 +375,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       return result(200,{state:'verified',...receipt});
     }catch(error){
       if(reserved){
-        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed'};
+        const receipt={reason:error instanceof Blocked?error.message:'unconfirmed',...copyEvidence};
         try{access.finishVkCommand(actor,account,requestId,'unknown',receipt);}catch{/* pending also prevents replay */}
         return result(503,{state:'unknown',...receipt});
       }

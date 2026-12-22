@@ -177,6 +177,14 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
       String(account),kind,id)),
     vkResult:(account,id)=>get('SELECT at,operation,state,receipt FROM vk_commands WHERE account=? AND id=?',
       String(account),id),
+    vkUnknownCopy:(actor,account,id,proof)=>get(
+      "SELECT receipt FROM vk_commands WHERE account=? AND actor=? AND id=? AND proof=? AND operation='copy' AND state='unknown'",
+      String(account),actor,id,proof),
+    verifyVkCopy:(actor,account,id,proof,receipt)=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state='verified',receipt=? WHERE account=? AND actor=? AND id=? AND proof=? AND operation='copy' AND state='unknown'",
+        JSON.stringify(receipt),String(account),actor,id,proof).changes)throw Error('wrong command');
+      log(actor,'vk-manage:reconcile',id,'verified');
+    }),
     reserveVkCommand:(actor,account,id,operation,proof)=>atomic(()=>{
       if(get("SELECT 1 FROM vk_commands WHERE account=? AND state IN ('pending','unknown')",String(account)))return 'hold';
       if(!run("INSERT OR IGNORE INTO vk_commands VALUES(?,?,?,?,?,?,'pending',NULL)",
