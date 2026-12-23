@@ -7,6 +7,13 @@ const known=new Set(['Purchase','Add','Checkout','jse:Purchase','jse:Add','jse:C
 function requireData(ok){if(!ok)throw Error('invalid_report');}
 function safeError(e){return e?.message?.match(/_(\d{3})$/)?.[1]??'unavailable';}
 
+function coverage(from,to,seen){
+  const missingDates=[];
+  for(let ms=Date.parse(from);ms<=Date.parse(to);ms+=day){
+    if(!seen.has(date(ms)))missingDates.push(date(ms));
+  }
+  return {missingDates,currentDayIncomplete:true};
+}
 function counts(rows){
   requireData(Array.isArray(rows));
   const result={};
@@ -24,24 +31,25 @@ async function attributed(client,id,from,to){
     '&date_from='+from+'&date_to='+to+'&attribution=conversion&conversion_type=total');
   requireData(Array.isArray(payload.items)&&payload.items.length<=1&&
     (payload.count===undefined||payload.count===payload.items.length)&&!payload.offset);
-  if(!payload.items.length)return {status:'no_rows'};
+  if(!payload.items.length)return {status:'no_rows',...coverage(from,to,new Set())};
   const user=payload.items[0];
   requireData(user.id===id&&Array.isArray(user.rows)&&user.rows.length<=30);
   const seen=new Set(), totals={};
   const rows=user.rows.map(row=>{
     requireData(typeof row.date==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(row.date)&&
-      row.date>=from&&row.date<=to&&!seen.has(row.date));
+      row.date>=from&&row.date<=to&&date(Date.parse(row.date))===row.date&&!seen.has(row.date));
     seen.add(row.date);
     const goals=counts(row.goals);
     for(const [key,n] of Object.entries(goals))totals[key]=(totals[key]??0)+n;
     return {date:row.date,goals};
   });
-  const control=user.total?.goals??payload.total?.goals;
-  if(control!==undefined){
+  const controls=[user.total?.goals,payload.total?.goals].filter(x=>x!=null);
+  for(const control of controls){
     const summary=counts(control);
     for(const key of known)requireData((summary[key]??0)===(totals[key]??0));
   }
-  return {status:rows.length?'reported':'no_rows',rows,totals,totalsChecked:control!==undefined};
+  return {status:rows.length?'reported':'no_rows',rows,totals,totalsChecked:controls.length>0,
+    ...coverage(from,to,seen)};
 }
 
 // Separate activity metadata from the writable value of a goal. Never expose raw payloads.

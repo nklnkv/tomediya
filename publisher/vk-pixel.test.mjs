@@ -19,12 +19,16 @@ test('Пиксель VK. Учитывается только сумма по в�
   const r=await pixelReport(fake({items:[{id:123,rows:[row],total:{goals:row.goals}}]}),123,when);
   assert.deepEqual(r.attributed.totals,{'jse:Purchase':3,'jse:Checkout':2});
   assert.equal(r.attributed.totalsChecked,true);
+  assert.equal(r.attributed.missingDates.length,29);
+  assert.equal(r.attributed.missingDates.includes(row.date),false);
+  assert.equal(r.attributed.currentDayIncomplete,true);
   assert.deepEqual(r.purchaseActivity,{last_event_at:purchase.last_event_at,hits_count:8});
   assert.doesNotMatch(JSON.stringify(r),/private|value/);
 });
 test('Пиксель VK. Неполные данные, чужой кабинет, дубли и несовпадение итогов не дают ложного нуля',async()=>{
   for(const payload of [{count:2,items:[]},{items:[{id:333,rows:[row]}]},
-    {items:[{id:123,rows:[row,row]}]},{items:[{id:123,rows:[row],total:{goals:[]}}]},
+     {items:[{id:123,rows:[row,row]}]},
+    {items:[{id:123,rows:[row],total:{goals:row.goals}}],total:{goals:[]}},{items:[{id:123,rows:[row],total:{goals:[]}}]},
     {items:[{id:123,rows:[{...row,goals:[hit,hit]}]}]}]){
     const r=await pixelReport(fake(payload),123,when);
     assert.ok(r.reportError);
@@ -35,6 +39,7 @@ test('Пиксель VK. Пустая выборка, нулевая ценно�
   const empty=await pixelReport(fake({items:[]},{...purchase,value:0,last_event_at:'private',hits_count:null}),123,when);
   assert.deepEqual(empty.purchaseActivity,{});
   assert.equal(empty.attributed.status,'no_rows');
+  assert.equal(empty.attributed.missingDates.length,30);
   const err=await pixelReport({get:async()=>{throw Error('private_403');}},123,when);
   assert.equal(err.reportError,'403');
   assert.equal(err.metadataError,'403');
