@@ -70,7 +70,7 @@ def command_bytes(raw, request_id):
     if len(raw) > LIMIT:
         raise ValueError()
     data = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
-    if not isinstance(data, dict) or data.get("op") not in ("list", "audiences", "creatives", "optimization", "preview", "apply", "result", "reconcile"):
+    if not isinstance(data, dict) or data.get("op") not in ("list", "audiences", "creatives", "optimization", "pixel", "preview", "apply", "result", "reconcile"):
         raise ValueError()
     body = encode({"at": time.time_ns() // 1000000, "requestId": request_id, "input": data})
     if len(body) > LIMIT:

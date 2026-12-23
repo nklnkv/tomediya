@@ -5,6 +5,7 @@ import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
 import {optimization,confirmedPurchase,purchasePackage,purchaseGoal,purchaseState} from './vk-goals.mjs';
+import {pixelReport} from './vk-pixel.mjs';
 import {audienceCatalog,readCreatives} from './vk-inventory.mjs';
 
 const base='https://ads.vk.ru/api/';
@@ -367,8 +368,8 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
     try{
       check(stillAuthorized(),'revoked');
       const mode=input.op;
-      check(['list','audiences','creatives','optimization','preview','apply','result','reconcile'].includes(mode));
-      exact(input,['list','audiences','creatives','optimization'].includes(mode)?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
+      check(['list','audiences','creatives','optimization','pixel','preview','apply','result','reconcile'].includes(mode));
+      exact(input,['list','audiences','creatives','optimization','pixel'].includes(mode)?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
         mode==='reconcile'?['op','proof','action','id']:['op','proof','action']);
       const a=input.action;
       const req=a!==undefined?await actionShape(a):undefined;
@@ -380,6 +381,7 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       check(goodId(user.id)&&hash('tomediya/vk/v1/'+user.id)===accountHash&&user.status==='active','account_mismatch');
       account=user.id;
       const owned=(kind,id)=>access.vkOwned(account,kind,id);
+      if(mode==='pixel')return result(200,await pixelReport(client,account));
       if(mode==='optimization')return result(200,await optimization(client,owned));
       if(mode==='audiences')return result(200,await audienceCatalog(client));
       if(mode==='creatives')return result(200,await readCreatives(client,owned));

@@ -47,6 +47,7 @@ async function fixture(t){
       return Response.json({access_token:'fixture-token',expires_in:3600,scope:'read_ads,create_ads'});
     if(init.method==='GET'){
       if(path==='/api/v3/user.json')return Response.json(user);
+      if(path==='/api/v2/statistics/goals/users/day.json'&&url.searchParams.get('id')==='123')return list([]);
       if(path==='/api/v2/regions.json')return list([state.city]);
       if(path==='/api/v2/packages.json')return list([state.pkg,purchasePackage]);
       if(path==='/api/v2/remarketing/counters.json')return list([pixel]);
@@ -406,4 +407,14 @@ test('VK: подтверждаем потерянный ответ группы 
   assert.equal((await f.send(confirm)).status,409);
   assert.equal((await f.send({op:'list'})).data.managed.banner.length,2);
   assert.equal(f.writes.length,2);
+});
+
+test('VK. Подписанный отчёт по пикселю не принимает произвольные параметры и не меняет объявления',async t=>{
+  const f=await fixture(t);
+  const result=await f.send({op:'pixel'});
+  assert.equal(result.status,200);
+  assert.equal(result.data.counter,3813629);
+  assert.equal(result.data.attributed.status,'no_rows');
+  assert.notEqual((await f.send({op:'pixel',id:321})).status,200);
+  assert.equal(f.writes.length,0);
 });
