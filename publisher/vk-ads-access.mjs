@@ -30,7 +30,7 @@ export function createVkAdsHandler({access,origin,report,env=process.env,stateDi
     const unavailable=()=>send(503,{error:'Проверка VK Рекламы временно недоступна.'});
     const forbidden=()=>send(403,{error:'Доступ запрещён.'});
     const limited=()=>send(429,{error:'Повторите проверку позже.'});
-    if(!access || origin!==readerOrigin)return forbidden();
+    if(!access || !readerOrigin || origin!==readerOrigin)return forbidden();
     let actor='vk-ads:anonymous';
     const log=result=>access.log(actor,endpoint,'',result);
     const deny=(code=403)=>{

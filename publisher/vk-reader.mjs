@@ -2,7 +2,19 @@ import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {openSync,closeSync,constants,fstatSync,readFileSync,realpathSync,renameSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 
-export const readerOrigin='https://panel.tomediya.ru';
+// The public TLS proxy can map its Host and Origin to an internal HTTPS
+// address. Trust only operator configuration, never a forwarded request header.
+export const publicReaderOrigin='https://panel.tomediya.ru';
+export function readerBackend(env){
+  if(env.TOMEDIYA_VK_PUBLIC_ORIGIN!==publicReaderOrigin)return publicReaderOrigin;
+  const value=env.PUBLISHER_ORIGIN;
+  if(!value||!URL.canParse(value))return null;
+  const url=new URL(value);
+  if(url.protocol!=='https:'||url.username||url.password||url.search||url.hash||url.pathname!=='/'||
+    /(^|\.)stage\.tomediya\.ru\.?$/i.test(url.hostname))return null;
+  return value;
+}
+export const readerOrigin=readerBackend(process.env);
 export const readerPath='/account/vk-reader';
 const day=86400000;
 const duration=90*day;

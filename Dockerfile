@@ -10,6 +10,7 @@ COPY assets/event-banners.json assets/event-opengraph.json ./assets/
 COPY assets/poster-templates/MartianGrotesk.ttf assets/poster-templates/layout.css ./assets/poster-templates/
 
 FROM common AS publisher
+ENV TOMEDIYA_VK_PUBLIC_ORIGIN=https://panel.tomediya.ru
 # Keep the encoder layer reusable when the site's CSS or scripts change.
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 COPY public ./public

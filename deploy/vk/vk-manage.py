@@ -112,7 +112,7 @@ def main():
         signed = signing_key(helper).sign(PREFIX + body)
         signature = base64.urlsafe_b64encode(signed).rstrip(b"=").decode("ascii")
         req = Request(ENDPOINT, data=body, method="POST", headers={
-            "X-Tomediya-Reader": "Bearer " + token, "X-Tomediya-Signature": signature,
+            "Origin": "https://panel.tomediya.ru", "X-Tomediya-Reader": "Bearer " + token, "X-Tomediya-Signature": signature,
             "Content-Type": "application/json", "Content-Length": str(len(body)),
             "Accept": "application/json", "Cache-Control": "no-store",
         })

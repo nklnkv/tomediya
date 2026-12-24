@@ -1,12 +1,12 @@
 import {verify} from 'node:crypto';
-import {identifyReader,readerOrigin} from './vk-reader.mjs';
+import {identifyReader,readerOrigin,publicReaderOrigin} from './vk-reader.mjs';
 
 export const commandPath='/api/vk-ads/manage';
 const prefix=Buffer.from('tomediya-vk-manage-production-v1\n');
 const maxBytes=6*1024*1024;
 const object=x=>x!==null&&typeof x==='object'&&!Array.isArray(x);
-const single=['host','authorization','x-tomediya-reader','content-length','content-type','x-tomediya-signature'];
-const forbidden=['cookie','origin','referer','sec-fetch-site','transfer-encoding','content-encoding','trailer'];
+const single=['host','origin','authorization','x-tomediya-reader','content-length','content-type','x-tomediya-signature'];
+const forbidden=['cookie','referer','sec-fetch-site','transfer-encoding','content-encoding','trailer'];
 
 async function receive(req,expected){
   const chunks=[];
@@ -44,9 +44,10 @@ export function createCommandHandler({access,stateDir,origin,execute,publicKey,n
     const invalid=()=>send(400,{error:'Проверьте формат команды, время и идентификатор запроса.'});
     const limited=()=>send(429,{error:'Превышено число команд.'});
     try{
-      if(origin!==readerOrigin||!access||!stateDir||publicKey?.type!=='public'||
+      if(!readerOrigin||origin!==readerOrigin||!access||!stateDir||publicKey?.type!=='public'||
         publicKey.asymmetricKeyType!=='ed25519'||req.method!=='POST'||req.url!==commandPath)return deny();
       const headers=req.headers;
+      if(headers.origin!==publicReaderOrigin&&headers.origin!==origin)return deny();
       if(single.some(k=>req.headersDistinct?.[k]?.length>1)||
         forbidden.some(k=>headers[k]!==undefined))return deny();
       if(!/^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(headers['content-type']||''))return invalid();

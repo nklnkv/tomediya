@@ -28,7 +28,7 @@ async function setup(t){
     const signature=sign(null,Buffer.concat([Buffer.from(prefix),signed]),key).toString('base64url');
     const req=Readable.from(parts||[bytes.subarray(0,3),bytes.subarray(3)]);
     Object.assign(req,{method,url,headers:{
-      'content-type':'application/json; charset=utf-8','content-length':String(bytes.length),
+      origin,'content-type':'application/json; charset=utf-8','content-length':String(bytes.length),
       [productionHeader?'x-tomediya-reader':'authorization']:'Bearer '+token,'x-tomediya-signature':signature,...headers
     }});
     req.headersDistinct=Object.fromEntries(Object.entries(req.headers).map(([k,v])=>[k,k===duplicate?[v,v]:[v]]));
@@ -73,14 +73,14 @@ test('VK: ключа читателя без верной подписи или 
   assert.equal(execute.mock.callCount(),0);
 });
 
-test('VK: отклонение запросов с другого источника, на проде и неоднозначных заголовков',async t=>{
+test('VK: отклонение запросов с другого источника, на стейдже и неоднозначных заголовков',async t=>{
   const {send,execute}=await setup(t);
-  for(const item of [{method:'GET'},{method:'PUT'},{url:endpoint+'?action=create'},
+  for(const item of [{headers:{origin:undefined}},{method:'GET'},{method:'PUT'},{url:endpoint+'?action=create'},
     {options:{origin:'https://panel.stage.tomediya.ru'}},{options:{access:null}}])
     assert.equal((await send(item)).status,403);
   for(const k of ['cookie','origin','referer','sec-fetch-site','content-encoding','transfer-encoding','trailer'])
     assert.equal((await send({headers:{[k]:'test'}})).status,403);
-  for(const duplicate of ['authorization','x-tomediya-signature','content-type','content-length'])
+  for(const duplicate of ['origin','authorization','x-tomediya-signature','content-type','content-length'])
     assert.equal((await send({duplicate})).status,403);
   assert.equal(execute.mock.callCount(),0);
 });

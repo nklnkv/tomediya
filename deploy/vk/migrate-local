@@ -25,8 +25,17 @@ verify_container(){
   [[ $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/.publisher"}}{{.Source}}{{end}}{{end}}' "$name") == "$dir" &&
      $(realpath -e "$dir") == "$dir" && -d $dir ]] || die 'Нужно сверить хранилища панелей.'
   docker exec "$name" node -e '
-    if(process.getuid()!==1000 || process.env.PUBLISHER_ORIGIN!==process.argv[1] ||
-      process.env.VK_ADS_CLIENT_ID || process.env.VK_ADS_CLIENT_SECRET)process.exit(1)
+    const configured=process.env.PUBLISHER_ORIGIN;
+    const external=process.argv[1];
+    if(process.getuid()!==1000 || !configured?.startsWith("https://") ||
+      process.env.VK_ADS_CLIENT_ID || process.env.VK_ADS_CLIENT_SECRET)process.exit(1);
+    if(external==="https://panel.stage.tomediya.ru"){
+      if(configured!==external)process.exit(1);
+    }else{
+      import("./publisher/vk-reader.mjs").then(({readerOrigin,publicReaderOrigin})=>{
+        if(readerOrigin!==configured || publicReaderOrigin!==external)process.exit(1);
+      }).catch(()=>process.exit(1));
+    }
   ' "$origin" || die 'Проверьте владельца, адрес и способ подключения VK на VPS.'
 }
 verify_container "$prod" "$target_dir" https://panel.tomediya.ru

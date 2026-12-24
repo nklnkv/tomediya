@@ -271,3 +271,14 @@ test('VK: старый маршрут проверки записи закрыт
   assert.equal(await readFile(file,'utf8'),saved);
   assert.equal((await post({action:'renew',revision:result.json.reader.id,code:fresh})).status,200);
 });
+
+test('VK: адрес за прокси задаётся окружением приложения, а не HTTP-заголовком',async()=>{
+  const {readerBackend,publicReaderOrigin}=await import('./vk-reader.mjs');
+  const config={TOMEDIYA_VK_PUBLIC_ORIGIN:publicReaderOrigin,PUBLISHER_ORIGIN:'https://publisher.internal:9443'};
+  assert.equal(readerBackend(config),config.PUBLISHER_ORIGIN);
+  assert.equal(readerBackend({PUBLISHER_ORIGIN:config.PUBLISHER_ORIGIN}),publicReaderOrigin);
+  for(const name of ['http://localhost:9000','https://panel.stage.tomediya.ru','https://stage.tomediya.ru',
+                     'https://user:pass@example.com','https://example.com/other','broken','']){
+    assert.equal(readerBackend({...config,PUBLISHER_ORIGIN:name}),null);
+  }
+});
