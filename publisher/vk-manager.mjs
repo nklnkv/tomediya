@@ -5,6 +5,7 @@ import {serverCredentials,createVkAuthorization} from './vk-ads.mjs';
 import {draftRequest} from './vk-draft.mjs';
 import {creativeRequest,bannerBody,creativeId} from './vk-creatives.mjs';
 import {optimization,confirmedPurchase,purchasePackage,purchaseGoal,purchaseState} from './vk-goals.mjs';
+import {vkRequest} from './vk-request.mjs';
 import {pixelReport} from './vk-pixel.mjs';
 import {audienceCatalog,readCreatives} from './vk-inventory.mjs';
 
@@ -368,11 +369,13 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
     try{
       check(stillAuthorized(),'revoked');
       const mode=input.op;
-      check(['list','audiences','creatives','optimization','pixel','preview','apply','result','reconcile'].includes(mode));
-      exact(input,['list','audiences','creatives','optimization','pixel'].includes(mode)?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
+      check(['list','audiences','creatives','optimization','pixel','preview','apply','result','reconcile','request'].includes(mode));
+      if(mode!=='request')exact(input,['list','audiences','creatives','optimization','pixel'].includes(mode)?['op']:mode==='result'?['op','id']:mode==='preview'?['op','action']:
         mode==='reconcile'?['op','proof','action','id']:['op','proof','action']);
       const a=input.action;
-      const req=a!==undefined?await actionShape(a):undefined;
+      const resource=mode==='request'||a?.op==='request';
+      if(resource)check(['request','preview','apply','reconcile'].includes(mode));
+      const req=!resource&&a!==undefined?await actionShape(a):undefined;
       const creds=await serverCredentials(stateDir,env);
       check(creds.VK_ADS_CLIENT_ID&&creds.VK_ADS_CLIENT_SECRET,'configuration');
       const grant=await authorization.grant(creds);
@@ -381,6 +384,24 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       check(goodId(user.id)&&hash('tomediya/vk/v1/'+user.id)===accountHash&&user.status==='active','account_mismatch');
       account=user.id;
       const owned=(kind,id)=>access.vkOwned(account,kind,id);
+      const transport=resource?vkRequest(mode==='request'?input:a,mode==='request',{
+        token:grant.token,fetchImpl,credentials:[creds.VK_ADS_CLIENT_ID,creds.VK_ADS_CLIENT_SECRET]}):null;
+      if(mode==='request'){
+        const {http,response}=await transport.send();
+        check(stillAuthorized(),'revoked');
+        return result(200,{http,response});
+      }
+      if(mode==='reconcile'&&transport){
+        check(transport.checked&&typeof input.id==='string'&&/^[a-f0-9]{32}$/.test(input.id)&&
+          input.proof===identity({account,a}),'invalid_confirmation');
+        const prior=access.vkResult(account,input.id);
+        check(prior?.operation==='request'&&prior.state==='unknown','unknown_request_not_found');
+        check(await transport.matches('after'),'unconfirmed');
+        check(stillAuthorized(),'revoked');
+        const receipt={confirmation:'readback',method:a.method};
+        access.verifyVkRequest(actor,account,input.id,input.proof,receipt);
+        return result(200,{state:'verified',...receipt,write:false});
+      }
       if(mode==='pixel')return result(200,await pixelReport(client,account));
       if(mode==='optimization')return result(200,await optimization(client,owned));
       if(mode==='audiences')return result(200,await audienceCatalog(client));
@@ -415,6 +436,37 @@ export function createManager({access,stateDir,env=process.env,fetchImpl=fetch,a
       }
       check(grant.rights.createAdsDeclared!==false&&user.permissions?.can_create_ads===true&&
         grant.until-Date.now()>90000,'write_unavailable');
+      if(transport){
+        // No endpoint-specific dispatch. The proof covers all parameters,
+        // including both preconditions and the expected readback.
+        const proof=identity({account,a});
+        check(mode==='preview'||input.proof===proof,'stale_preview');
+        check(await transport.matches('before'),'precondition_failed');
+        check(stillAuthorized(),'revoked');
+        if(mode==='preview')return result(200,{proof,operation:a.op,write:false,
+          proposed:{method:a.method,path:a.path,check:transport.checked}});
+        const slot=access.reserveVkCommand(actor,account,requestId,a.op,proof);
+        if(slot!=='reserved')return fail(slot);
+        reserved=true;
+        const {http,response,ok}=await transport.send();
+        const receipt={http,method:a.method};
+        if(!ok&&[400,401,403,404,405,409,413,415,422].includes(http)&&!response?.id){
+          access.finishVkCommand(actor,account,requestId,'rejected',receipt);
+          return result(409,{state:'rejected',http,response});
+        }
+        check(ok,'unknown_response');
+        if(transport.checked){
+          let matched=false;
+          for(let attempt=0;attempt<3&&!matched;attempt++){
+            if(attempt)await delay(attempt*1000);
+            matched=await transport.matches('after');
+          }
+          check(matched,'unconfirmed');
+        }
+        const state=transport.checked?'verified':'accepted';
+        access.finishVkCommand(actor,account,requestId,state,receipt);
+        return result(200,{state,http,response});
+      }
       const {before,current}=await prepare(client,a,req,owned);
       const proof=identity({account,a,before,current});
       if(mode==='preview')return result(200,{proof,operation:a.op,write:false,

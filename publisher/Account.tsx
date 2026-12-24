@@ -114,6 +114,7 @@ function Login({setup}:{setup:boolean}){
         </form></div>}
   </section>;
 }
+const vkAccessNotice='Codex получает доступ к API кабинета VK Рекламы. Менять бюджет, запускать, останавливать и удалять рекламу можно только по указанию владельца. После запуска возможны списания уже с первых показов.';
 function ReaderAccess(){
   const embedded=initial.screen==='team';
   const [reader,setReader]=useState(initial.reader);
@@ -156,6 +157,7 @@ function ReaderAccess(){
         <Button view="flat-danger" size="l" onClick={()=>open('revoke')}>Отозвать доступ</Button>
       </div>}
     </div>
+    {(reader||granting)&&<Text>{vkAccessNotice}</Text>}
     {!embedded&&invitation&&!readerLink?<Alert theme="danger" message="Ссылка неполная. Откройте её заново из рекламного чата."/>:
       !reader&&!granting&&<Text color="secondary">Для подключения откройте ссылку из рекламного чата.</Text>}
     {granting&&<form className="auth-fields" onSubmit={e=>{
@@ -163,7 +165,6 @@ function ReaderAccess(){
     }}>
       <Text>Сверьте отпечаток с сообщением в рекламном чате.</Text>
       <Text as="code" variant="subheader-2">{fingerprint}</Text>
-      <Text>Чат сможет читать статистику, создавать остановленные кампании и менять созданную им рекламу. Запуск недоступен.</Text>
       {replacing&&<Alert theme="warning" message="Предыдущий доступ закроется сразу после замены."/>}
       {needsCode&&<CodeField confirm id="vk-grant-code"/>}
       <Button type="submit" view="action" size="l" loading={action.busy}>{replacing?'Заменить доступ':'Подключить на 90 дней'}</Button>
@@ -176,6 +177,7 @@ function ReaderAccess(){
       <Dialog.Body>
         {revoking?<Text>Codex потеряет доступ к отчётам и управлению. Уже запущенная реклама продолжит работать.</Text>:
           <form id="vk-renew" className="auth-fields" onSubmit={e=>{e.preventDefault();void change('renew',values(e.currentTarget));}}>
+            <Text>{vkAccessNotice}</Text>
             <Text>Новый срок составит 90 дней с момента подтверждения.</Text>
             {needsCode&&<CodeField confirm id="vk-renew-code"/>}
           </form>}

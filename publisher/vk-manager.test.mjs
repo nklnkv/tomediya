@@ -418,3 +418,45 @@ test('VK. Подписанный отчёт по пикселю не прини�
   assert.notEqual((await f.send({op:'pixel',id:321})).status,200);
   assert.equal(f.writes.length,0);
 });
+
+test('VK: произвольный ресурс за подписью, проверка состояния и защита от повторной активации',async t=>{
+  const f=await fixture(t);seedBanner(f);
+  const path='v2/ad_plans/99.json', query={fields:'id,status'};
+  const read={op:'request',method:'GET',path,query};
+  const action={op:'request',method:'POST',path,body:{status:'active'},
+    check:{path,query,before:{id:99,status:'blocked'},after:{id:99,status:'active'}}};
+  assert.equal((await f.send(read)).data.response.status,'blocked');
+  assert.ok((await f.send(action)).status>=400);
+  const proof=await f.preview(action);
+  assert.equal(f.writes.length,0);
+  assert.equal((await f.apply(proof,{...action,body:{status:'deleted'}})).data.error,'stale_preview');
+  f.plans.at(-1).status='active';
+  assert.equal((await f.apply(proof,action)).data.error,'precondition_failed');
+  f.plans.at(-1).status='blocked';
+  f.user.permissions.can_create_ads=false;
+  assert.equal((await f.apply(proof,action)).data.error,'write_unavailable');
+  f.user.permissions.can_create_ads=true;
+  const id=f.next();
+  assert.equal((await f.apply(proof,action,id)).data.state,'verified');
+  assert.equal((await f.send(read)).data.response.status,'active');
+  assert.deepEqual((await f.send({op:'result',id})).data.receipt,{method:'POST',http:200});
+  f.plans.at(-1).status='blocked';
+  assert.equal((await f.apply(proof,action)).data.error,'duplicate');
+  assert.deepEqual(f.writes,[{method:'POST',path:'/api/'+path,body:{status:'active'}}]);
+});
+test('VK: сверка запроса при расхождении состояния не повторяет запись',async t=>{
+  const f=await fixture(t);seedBanner(f);
+  const path='v2/ad_plans/99.json';
+  const action={op:'request',method:'POST',path,body:{status:'active'},
+    check:{path,before:{id:99,status:'blocked'},after:{id:99,status:'active',name:'Новое'}}};
+  const proof=await f.preview(action),id=f.next();
+  const r=await f.apply(proof,action,id);
+  assert.equal(r.data.state,'unknown');
+  const confirm={op:'reconcile',id,proof,action};
+  assert.equal((await f.send(confirm)).data.error,'unconfirmed');
+  f.plans.at(-1).name='Новое';
+  assert.equal((await f.send({...confirm,proof:'a'.repeat(64)})).data.error,'invalid_confirmation');
+  assert.equal((await f.send(confirm)).data.state,'verified');
+  assert.equal((await f.send({op:'result',id})).data.receipt.confirmation,'readback');
+  assert.equal(f.writes.length,1);
+});
