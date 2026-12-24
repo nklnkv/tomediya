@@ -300,7 +300,7 @@ async function checkBooking(browser,site){
     await page.route('https://cdn.qtickets.tech/openapi.js',route=>route.fulfill({
       contentType:'text/javascript',body:'window.qTickets=class{constructor(options){window.checkout=options}}'
     }));
-    await page.goto('https://tomediya.ru/events/101-202?yclid=12345678901234567890');
+    await page.goto('https://tomediya.ru/events/101-202?yclid=12345678901234567890&utm_source=yandex&utm_medium=cpc&utm_campaign=717602071&utm_content=112233445566');
     const buttons=page.locator('.session-tickets .buy-tickets');
     await buttons.nth(1).waitFor();
     assert.deepEqual(await buttons.allTextContents(),['Купить билет на 18:00','Купить билет на 22:00']);
@@ -321,6 +321,8 @@ async function checkBooking(browser,site){
     assert.deepEqual(geometry,[16,16,343,48,true,48,48,187.5,8,true]);
     await page.waitForFunction(()=>window.checkout?.request.show_id===203);
     assert.equal(await page.evaluate(()=>window.checkout.request.custom),'tm1_y_12345678901234567890');
+    assert.equal(await page.evaluate(()=>window.checkout.request.utm_content),'tm1_y_12345678901234567890');
+    assert.equal(await page.evaluate(()=>window.checkout.request.utm_campaign),'717602071');
     const fallback = new URL(await dialog.locator('.booking-fallback a').first().getAttribute('href'));
     assert.equal(fallback.searchParams.get('utm_content'),'tm1_y_12345678901234567890');
     for(const width of [320,719,720,1440,375]){

@@ -116,7 +116,7 @@ function createBooking(showId,event,prepareOnly) {
   const timer = setTimeout(() => {
     note.textContent = 'Загрузка занимает больше времени. Можно продолжить в Qtickets.';
   },12000);
-  let instance, ready = false, failed = false;
+  let instance, preparedTags, ready = false, failed = false;
   function onError() {
     clearTimeout(timer);
     failed = true;
@@ -133,10 +133,11 @@ function createBooking(showId,event,prepareOnly) {
   // The dialog and direct links already work. Wait briefly for a late ClientID
   // alongside loading the SDK, without ever reloading a customer's active cart.
   const marker = attribution.pending?.()
-    ? Promise.race([attribution.ready,new Promise(resolve=>setTimeout(resolve,250))])
+    ? Promise.race([attribution.ready,new Promise(resolve=>setTimeout(resolve,1000))])
     : undefined;
   Promise.all([loadWidget(),marker]).then(() => {
     if (!dialog.isConnected) return;
+    if (prepareOnly) preparedTags = JSON.stringify(attribution(event?.url));
     instance = new window.qTickets({element:container.id,request:{
       ...attribution(event?.url),show_id:Number(showId),height:body.clientHeight || window.innerHeight,
       background:'#F0EEE3',base_color:'#181819',hide_header:1,hide_poster:1
@@ -147,7 +148,9 @@ function createBooking(showId,event,prepareOnly) {
       requestAnimationFrame(resize);
     },error:onError}});
   }).catch(onError);
-  return {showId, show, get failed(){return failed;}, dispose(){
+  return {showId, show, get stale(){
+    return preparedTags !== undefined && preparedTags !== JSON.stringify(attribution(event?.url));
+  }, get failed(){return failed;}, dispose(){
     clearTimeout(timer);
     restoreViewport();
     observer.disconnect();
@@ -182,7 +185,7 @@ export function prepareBooking(showId,event) {
 
 export function openBooking(showId,event) {
   clearTimeout(expiryTimer);
-  const expired = preparedAt !== undefined && performance.now() - preparedAt >= warmLifetime;
+  const expired = preparedAt !== undefined && (performance.now() - preparedAt >= warmLifetime || active?.stale);
   preparedAt = undefined;
   if (active?.showId === showId && !active.failed && !expired) {
     active.show();

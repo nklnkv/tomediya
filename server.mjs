@@ -210,6 +210,7 @@ function loadSeatmap(eventId, showId) {
   });
 }
 const files = { '/app.js': ['app.js','text/javascript; charset=utf-8'], '/style.css': ['style.css','text/css; charset=utf-8'] };
+files['/visit-transfer.js'] = ['visit-transfer.js','text/javascript; charset=utf-8'];
 files['/attribution.js'] = ['attribution.js','text/javascript; charset=utf-8'];
 files['/snow.js'] = ['snow.js','text/javascript; charset=utf-8'];
 files['/snow-physics.js'] = ['snow-physics.js','text/javascript; charset=utf-8'];

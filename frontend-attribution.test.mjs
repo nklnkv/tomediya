@@ -38,7 +38,11 @@ test('stale click expires on the current page and a subsequent page',t=>{
   const params=startAttribution(win);
   win.ym.a[1][2](client);
   assert.equal(params().custom,'tm1_y_'+click);
-  t.mock.timers.tick(30*60_000);
+  t.mock.timers.tick(70*60_000);
+  assert.equal(params().custom,'tm1_y_'+click);
+  const reopened = startAttribution(page('?yclid='+click,'',storage));
+  t.mock.timers.tick(50*60_000);
+  assert.equal(reopened().custom,undefined);
   assert.equal(params().custom,'tm1_c_'+client);
   assert.deepEqual(startAttribution(page('','https://tomediya.ru/',storage))(),{});
 });
@@ -89,4 +93,75 @@ test('only trusted Qtickets destinations are tagged, preserving custom, campaign
   for (const href of ['https://qtickets.ru.evil.example/','https://qtickets.ru@evil.example/',
     'https://evil.example/','http://qtickets.ru/','https://qtickets.ru:8081/','invalid'])
     assert.equal(ticketLink(href,params(href)),href);
+});
+
+test('own Direct ads get a second carrier, without rewriting the landing or partner fields',()=>{
+  const content='1234567891234567890_search';
+  const query='?utm_source=yandex&utm_medium=cpc&utm_campaign=solo_281711_717608926&utm_content='+content+
+    '&utm_term=standup&yclid='+click;
+  const win=page(query);
+  const params=startAttribution(win);
+  assert.equal(win.location.search,query);
+  assert.deepEqual(params(),{utm_source:'yandex',utm_medium:'cpc',utm_campaign:'solo_281711_717608926',
+    utm_content:'tm1_y_'+click,custom:'tm1_y_'+click,utm_term:'standup'});
+  assert.equal(params('https://qtickets.ru/show/123?utm_content=partner').utm_content,'partner');
+  assert.equal(startAttribution(page(query.replace('solo_281711_717608926','other')))().utm_content,content);
+  assert.equal(startAttribution(page(query.replace('yandex','vk')))().custom,undefined);
+  assert.equal(startAttribution(page(query+'&gclid=extra'))().custom,undefined);
+  assert.equal(startAttribution(page(query+'&utm_source=yandex'))().custom,undefined);
+});
+
+test('all four Direct templates retain click evidence if checkout returns only UTM fields',()=>{
+  const ad='1234567891234567890';
+  const target='https://tomediya.qtickets.ru/event/123';
+  for (const [campaign,suffix] of [
+    ['717602071',''],['solo_281711_717608926','_search'],
+    ['717602079',''],['solo_281711_717602079','_context']
+  ]) {
+    const query='?utm_source=yandex&utm_medium=cpc&utm_campaign='+campaign+'&utm_content='+ad+suffix;
+    const storage=new Map();
+    startAttribution(page(query+'&yclid='+click,'',storage));
+    const params=startAttribution(page('','https://tomediya.ru/',storage));
+    const values=params(target);
+    const link=new URL(ticketLink(target,values));
+    assert.equal(values.utm_content,'tm1_y_'+click);
+    assert.equal(link.searchParams.get('utm_content'),values.custom);
+    assert.equal(link.searchParams.get('utm_campaign'),campaign);
+    const win=page(query);
+    const untracked=startAttribution(win);
+    win.ym.a[1][2](client);
+    assert.equal(untracked(target).utm_content,ad+suffix);
+    assert.equal(untracked(target).custom,'tm1_c_'+client);
+    const wrong=ad+(campaign.endsWith('717602079')?'_search':'_context');
+    const inconsistent=page(query.replace(ad+suffix,wrong)+'&yclid='+click);
+    assert.equal(startAttribution(inconsistent)(target).utm_content,wrong);
+  }
+});
+
+test('landing evidence is sent once without a goal, second hit, or plaintext click',async()=>{
+  const win=page();
+  win.location.hash='#events?yclid='+click+'&utm_source=yandex';
+  win.crypto=globalThis.crypto;
+  const params=startAttribution(win);
+  assert.equal(params().custom,'tm1_y_'+click);
+  startAttribution(win);
+  const {createHash}=await import('node:crypto');
+  const expected=createHash('sha256').update('tomediya:click:v1:'+click).digest('hex');
+  for(let n=0;n<40 && win.ym.a.length<3;n++) await new Promise(resolve=>setTimeout(resolve,5));
+  assert.deepEqual(win.ym.a.map(a=>a[1]),['init','getClientID','params']);
+  assert.deepEqual(win.ym.a[2][2],{tm_click_v1:expected});
+  assert.ok(!JSON.stringify(win.ym.a).includes(click));
+  const other=page('?yclid='+click);
+  other.location.hash='#dates&yclid=123456789';
+  assert.deepEqual(startAttribution(other)(),{});
+});
+
+test('an unrelated visit drops the click, and other campaigns retain the 30 minute timeout',t=>{
+  t.mock.timers.enable({apis:['Date'],now:Date.parse('2026-01-01T00:00:00Z')});
+  const storage=new Map();
+  startAttribution(page('?yclid='+click,'',storage));
+  assert.deepEqual(startAttribution(page('','https://outside.example/',storage))(),{});
+  const poster=startAttribution(page('?utm_source=poster','',storage));
+  t.mock.timers.tick(30*60_000);
+  assert.deepEqual(poster(),{});
 });
