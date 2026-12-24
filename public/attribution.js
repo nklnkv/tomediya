@@ -1,9 +1,8 @@
-import {receiveVisit,shareVisit} from './visit-transfer.js';
+import {clickLifetime,receiveVisit,shareVisit,visitFields} from './visit-transfer.js';
 
 const counterId = 113839061;
 const visits = new WeakMap();
 const visitLifetime = 30 * 60_000;
-const clickLifetime = 2 * 60 * 60_000;
 const directCampaigns = new Map([
   ['717602071','search'],['solo_281711_717608926','search'],
   ['717602079','context'],['solo_281711_717602079','context']
@@ -12,6 +11,8 @@ const visitKey = 'tm_visit_v1';
 const publicSites = ['tomediya.ru','www.tomediya.ru'];
 const ticketSites = ['qtickets.ru','www.qtickets.ru','tomediya.qtickets.ru','tomsk.qtickets.events'];
 const utmKeys = ['utm_source','utm_medium','utm_campaign','utm_content','utm_term'];
+const clickKeys = ['yclid','vk_click_id','gclid','fbclid'];
+const tagged = url => [...clickKeys,...utmKeys,'custom'].some(key=>url.searchParams.has(key));
 const valid = value => typeof value === 'string' && /^[1-9]\d{5,23}$/.test(value);
 
 function tags(params, keys) {
@@ -25,17 +26,17 @@ function tags(params, keys) {
 }
 
 function restore(previous) {
-  const click = valid(previous?.click) ? previous.click : null;
+  if (previous?.click != null || previous?.vkClick != null) return visitFields(previous);
   if (!Number.isSafeInteger(previous?.expires) || previous.expires<=Date.now() ||
-      previous.expires>Date.now()+(click ? clickLifetime : visitLifetime)) return null;
+      previous.expires>Date.now()+visitLifetime) return null;
   const utm = tags(new URLSearchParams(previous.utm),utmKeys);
-  return {click,utm,expires:previous.expires};
+  return {utm,expires:previous.expires};
 }
 
 function save(win,visit) {
   try {
     win.sessionStorage.removeItem(visitKey);
-    if (visit.click || Object.keys(visit.utm).length)
+    if (visit.click || visit.vkClick || Object.keys(visit.utm).length)
       win.sessionStorage.setItem(visitKey,JSON.stringify(visit));
   } catch { /* The current page still has its own in-memory copy. */ }
 }
@@ -49,14 +50,15 @@ function landingQuery(win) {
 }
 
 function source(win,query) {
-  const clicks = query.getAll('yclid');
   const utm = tags(query,utmKeys);
-  const conflict = ['gclid','fbclid','vk_click_id'].some(k=>query.has(k)) ||
-    utmKeys.some(k=>query.getAll(k).length>1) ||
-    (query.has('utm_source') && !['yandex','direct','ya_direct'].includes(utm.utm_source?.toLowerCase()));
-  const click = !conflict && clicks.length===1 && valid(clicks[0]) ? clicks[0] : null;
-  const incoming = clicks.length || utmKeys.some(key=>query.has(key)) || conflict;
-  const fresh = {click,utm,expires:Date.now()+(click ? clickLifetime : visitLifetime)};
+  const count = clickKeys.reduce((n,k)=>n+query.getAll(k).length,0);
+  const incoming = count || utmKeys.some(key=>query.has(key));
+  const unambiguous = count===1 && utmKeys.every(k=>query.getAll(k).length<=1) &&
+    (!query.has('utm_source') || utm.utm_source);
+  const marked = unambiguous && visitFields({
+    click:query.get('yclid'),vkClick:query.get('vk_click_id'),utm,expires:Date.now()+clickLifetime
+  });
+  const fresh = marked || {utm,expires:Date.now()+visitLifetime};
   try {
     const referrer = win.document.referrer && new URL(win.document.referrer);
     const internal = !referrer || (referrer.protocol==='https:' && publicSites.includes(referrer.hostname));
@@ -66,7 +68,8 @@ function source(win,query) {
       if (current) return current;
     }
     // A reload cannot extend the lifetime of the same click.
-    if (click && previous?.click===click && Number.isSafeInteger(previous.expires))
+    if (marked && previous?.click===marked.click && previous?.vkClick===marked.vkClick &&
+        Number.isSafeInteger(previous?.expires))
       fresh.expires = Math.min(previous.expires,fresh.expires);
   } catch { /* Storage or referrer may be unavailable. */ }
   save(win,fresh);
@@ -122,6 +125,7 @@ function trusted(href) {
 export function ticketLink(href,params) {
   const url = trusted(href);
   if (!url) return href;
+  if (params.vk_click_id && tagged(url)) return href;
   for (const [key,value] of Object.entries(params))
     if (!url.searchParams.get(key)) url.searchParams.set(key,value);
   return url.href;
@@ -143,10 +147,10 @@ export function startAttribution(win) {
     recordLanding(win,visit.click);
   }
   if (win.location.pathname==='/')
-    shareVisit(win,()=>visit.click && visit.expires>Date.now() ? visit : null);
+    shareVisit(win,()=>visit);
   const received = transfer?.then(value=>{
-    const incoming = restore(value);
-    if (incoming?.click && !win.location.search && !visit.click && !Object.keys(visit.utm).length) {
+    const incoming = visitFields(value);
+    if (incoming && !win.location.search && !visit.click && !visit.vkClick && !Object.keys(visit.utm).length) {
       visit = incoming;
       save(win,visit);
     }
@@ -155,7 +159,15 @@ export function startAttribution(win) {
   function params(href) {
     const url = trusted(href);
     const existing = url ? tags(url.searchParams,[...utmKeys,'custom']) : {};
+    // Keep an existing partner's checkout intact. VK uses its native request
+    // field, never the Yandex click marker or the UTM ad slot.
+    const vk = visit.vkClick && visit.expires > Date.now();
+    if (vk && href && (!url || tagged(url))) return existing;
     const values = {...(visit.expires > Date.now() ? visit.utm : {}),...existing};
+    if (vk) {
+      values.vk_click_id = visit.vkClick;
+      values.utm_source ||= 'vk';
+    }
     const tag = identifier();
     if (tag) {
       values.custom ||= tag;

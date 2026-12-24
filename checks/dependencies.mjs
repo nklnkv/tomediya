@@ -343,6 +343,22 @@ async function checkBooking(browser,site){
     await page.locator('.snowfall').waitFor();
     await page.locator('.viewport-lights').waitFor();
     assert.ok(await page.locator('.snowfall').evaluate(el=>el.width>0 && el.height>0));
+    // Keep the VK click independent of both Yandex and the UTM ad number.
+    // The local routes above serve all scripts and replace the remote SDK.
+    await page.goto('https://tomediya.ru/events/101-202?utm_source=vk&utm_medium=paid_social&utm_content=ad01&vk_click_id=test-vk_123456');
+    await buttons.nth(1).tap();
+    await page.waitForFunction(()=>window.checkout?.request.show_id===203);
+    const vkRequest=await page.evaluate(()=>window.checkout.request);
+    assert.equal(vkRequest.vk_click_id,'test-vk_123456');
+    assert.equal(vkRequest.utm_content,'ad01');
+    assert.equal(vkRequest.custom,'tm1_c_1234567890123456789');
+    const vkLinks=await dialog.locator('.booking-fallback a').evaluateAll(nodes=>nodes.map(a=>a.href));
+    assert.equal(vkLinks.length,2);
+    for (const href of vkLinks) {
+      const params=new URL(href).searchParams;
+      assert.deepEqual(params.getAll('vk_click_id'),[vkRequest.vk_click_id]);
+      assert.equal(params.get('utm_content'),'ad01');
+    }
     // A new campaign replaces the old yclid. A speculative preload must not
     // freeze the checkout without a ClientID before the counter has responded.
     await page.route('https://mc.yandex.ru/**',route=>route.fulfill({
@@ -360,6 +376,7 @@ async function checkBooking(browser,site){
     assert.equal(request.custom,'tm1_c_1234567890123456789');
     assert.equal(request.utm_source,'club');
     assert.equal(request.utm_content,'poster');
+    assert.equal(request.vk_click_id,undefined);
     const alternate=new URL(await dialog.locator('.booking-fallback a').last().getAttribute('href'));
     assert.equal(alternate.searchParams.get('custom'),request.custom);
     assert.equal(alternate.searchParams.get('utm_content'),'poster');

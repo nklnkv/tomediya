@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {receiveVisit,shareVisit} from './public/visit-transfer.js';
+import {startAttribution} from './public/attribution.js';
 
 const origin = 'https://tomediya.ru';
 const detail = '/events/321-456';
@@ -21,7 +22,7 @@ function setup(t,read=visit) {
   function page(href,referrer=origin+'/') {
     const listeners = new Map();
     return {
-      location:{href}, crypto, BroadcastChannel:Channel, setTimeout, clearTimeout, listeners,
+      location:new URL(href), crypto, BroadcastChannel:Channel, setTimeout, clearTimeout, listeners,
       get sessionStorage() { throw Error('disabled'); },
       get localStorage() { throw Error('disabled'); },
       document:{referrer,addEventListener:(type,fn)=>listeners.set(type,fn)},
@@ -39,7 +40,10 @@ function setup(t,read=visit) {
     return win;
   }
   const sender=page(origin+'/');
-  shareVisit(sender,read);
+  if (typeof read==='string') {
+    sender.location.search=read;
+    startAttribution(sender);
+  } else shareVisit(sender,read);
   function open(options={ctrlKey:true},href=detail,card=false) {
     let raw=href;
     const link={
@@ -137,4 +141,34 @@ test('unavailable messaging leaves clean navigation and an untagged fallback',as
   assert.equal(open(),origin+detail);
   assert.equal(await receiveVisit(tab),null);
   assert.equal(tab.location.href,origin+detail);
+});
+
+test('new tab gets only the VK marker and its UTM, without putting it into the card URL',async t=>{
+  const id='test_vk_AbCdEf1234';
+  const {open,child,channels}=setup(t,'?utm_source=vk&utm_content=ad01&vk_click_id='+id);
+  const href=open();
+  assert.match(href,/#tmv=[a-f0-9]{32}$/);
+  assert.ok(!href.includes(id));
+  const tab=child(href);
+  const params=startAttribution(tab);
+  assert.equal(tab.location.href,origin+detail);
+  await params.ready;
+  assert.deepEqual(params('https://qtickets.ru/show/456'),
+    {utm_source:'vk',utm_content:'ad01',vk_click_id:id});
+  assert.equal(channels.size,0);
+});
+
+test('ambiguous and superseded VK offers never transfer',async t=>{
+  let source;
+  const {open,child,channels}=setup(t,()=>source);
+  const vk={vkClick:'valid_vk_click',utm:{utm_source:'vk'},expires:Date.now()+60_000};
+  for (source of [{...vk,click:visit().click},{...vk,utm:{utm_source:'direct'}},{...vk,vkClick:'invalid!'}])
+    assert.equal(open(),origin+detail);
+  source=vk;
+  const pending=receiveVisit(child(open()));
+  source={...vk,vkClick:'other_vk_click'};
+  await Promise.resolve();
+  t.mock.timers.tick(900);
+  assert.equal(await pending,null);
+  assert.equal(channels.size,0);
 });

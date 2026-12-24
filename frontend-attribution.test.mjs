@@ -4,6 +4,9 @@ import {startAttribution,ticketLink} from './public/attribution.js';
 
 const click = '12345678901234567890';
 const client = '9876543210987654321';
+const vk = 'testVK-Az_12345.6789~z';
+const vkQuery = '?utm_source=vk&utm_medium=paid_social&utm_campaign=club&utm_content=ad01&utm_term=similar&vk_click_id='+vk;
+const checkout = 'https://tomediya.qtickets.ru/123-show';
 function page(search='',referrer='',storage=new Map()) {
   const scripts = [];
   return {
@@ -164,4 +167,84 @@ test('an unrelated visit drops the click, and other campaigns retain the 30 minu
   const poster=startAttribution(page('?utm_source=poster','',storage));
   t.mock.timers.tick(30*60_000);
   assert.deepEqual(poster(),{});
+});
+
+test('VK survives internal navigation in its own field and preserves ClientID and UTM',async()=>{
+  const storage=new Map();
+  const win=page(vkQuery,'',storage);
+  win.crypto=globalThis.crypto;
+  const landing=startAttribution(win);
+  const initial=landing(checkout);
+  assert.deepEqual(initial,Object.fromEntries(new URLSearchParams(vkQuery)));
+  const detail=page('','https://tomediya.ru/',storage);
+  const params=startAttribution(detail);
+  assert.deepEqual(params(checkout),initial);
+  detail.ym.a[1][2](client);
+  await params.ready;
+  const request=params(checkout);
+  assert.deepEqual(request,{...initial,custom:'tm1_c_'+client});
+  const fallback=new URL(ticketLink('https://qtickets.ru/show/123?x=1#buy',request));
+  assert.deepEqual(Object.fromEntries(fallback.searchParams),{x:'1',...request});
+  assert.equal(fallback.hash,'#buy');
+  for (const w of [win,detail]) {
+    assert.deepEqual(w.ym.a.map(a=>a[1]),['init','getClientID']);
+    assert.ok(!JSON.stringify(w.ym.a).includes(vk));
+  }
+});
+
+test('VK ignores conflicting and malformed tags and never carries an earlier click forward',()=>{
+  for (const query of [
+    vkQuery+'&yclid='+click,vkQuery+'&vk_click_id='+vk,vkQuery+'&gclid=extra',vkQuery+'&fbclid=extra',
+    vkQuery+'&utm_content=ad02',vkQuery.replace('source=vk','source=direct'),
+    vkQuery.replace('source=vk','source='),vkQuery.replace('source=vk','source=newsletter'),
+    ...['', 'a', 'a'.repeat(513),'%7B%7Bclick_id%7D%7D','vk%26foo%3Dbar','tm1_y_'+click,
+        'abcdef%0A','abc+def','abcdefgh%2F123'].map(v=>'?vk_click_id='+v)
+  ]) {
+    const storage=new Map();
+    startAttribution(page('?yclid='+click,'',storage));
+    for (const win of [page(query,'',storage),page('','https://tomediya.ru/',storage)]) {
+      const request=startAttribution(win)(checkout);
+      assert.equal(request.vk_click_id,undefined);
+      assert.equal(request.custom,undefined);
+    }
+  }
+  const storage=new Map();
+  startAttribution(page(vkQuery,'',storage));
+  const direct=startAttribution(page('?yclid='+click,'',storage))(checkout);
+  assert.equal(direct.vk_click_id,undefined);
+  assert.equal(direct.custom,'tm1_y_'+click);
+  startAttribution(page(vkQuery,'',storage));
+  assert.deepEqual(startAttribution(page('','https://external.example/',storage))(checkout),{});
+});
+
+test('VK expires without a sliding timeout and does not depend on remote analytics',async t=>{
+  t.mock.timers.enable({apis:['Date'],now:1_800_000_000_000});
+  const storage=new Map();
+  const original=page(vkQuery,'',storage);
+  const visit=startAttribution(original);
+  original.scripts[0].onerror();
+  await visit.ready;
+  t.mock.timers.tick(70*60_000);
+  const reload=startAttribution(page(vkQuery,'',storage));
+  assert.equal(reload(checkout).vk_click_id,vk);
+  t.mock.timers.tick(50*60_000);
+  for (const params of [visit,reload,startAttribution(page('','https://tomediya.ru/',storage))])
+    assert.deepEqual(params(checkout),{});
+  const win=page();
+  win.location.hash='#events?vk_click_id='+vk;
+  Object.defineProperty(win,'sessionStorage',{get(){throw Error('disabled');}});
+  assert.deepEqual(startAttribution(win)(checkout),{utm_source:'vk',vk_click_id:vk});
+  win.location.search='?yclid='+click;
+  assert.deepEqual(startAttribution(win)(checkout),{});
+});
+
+test('VK does not overwrite ticket partners or attach to untrusted links',()=>{
+  const params=startAttribution(page(vkQuery));
+  for (const href of [checkout+'?utm_source=partner',checkout+'?utm_content=their_ad',
+    checkout+'?custom=partner',checkout+'?vk_click_id=existing',checkout+'?yclid='+click,
+    'https://qtickets.ru.evil.example/','http://qtickets.ru/','https://other.example/']) {
+    assert.ok(!params(href).vk_click_id);
+    assert.equal(ticketLink(href,params(checkout)),href);
+    assert.equal(ticketLink(href,params(href)),href);
+  }
 });

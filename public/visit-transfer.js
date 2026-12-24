@@ -9,18 +9,30 @@ const channelName = (path,key) => 'tm-visit:' + path + ':' + key;
 const randomKey = win => Array.from(win.crypto.getRandomValues(new Uint8Array(16)),
   byte=>byte.toString(16).padStart(2,'0')).join('');
 
-function visitFields(visit) {
+export const clickLifetime = 2 * 60 * 60_000;
+const validVkClick = value => typeof value === 'string' &&
+  /^[A-Za-z0-9._~-]{6,512}$/.test(value) && /[A-Za-z0-9]/.test(value) && !value.startsWith('tm1_');
+
+// Use the same validation for sessionStorage and cross-tab messages. A click
+// belongs to exactly one network. Never pass ClientID across this channel.
+export function visitFields(visit) {
   const now = Date.now();
-  if (typeof visit?.click !== 'string' || !/^[1-9]\d{5,23}$/.test(visit.click) ||
-      !Number.isSafeInteger(visit.expires) || visit.expires <= now || visit.expires > now + 7_200_000)
-    return null;
+  if (!Number.isSafeInteger(visit?.expires) || visit.expires <= now ||
+      visit.expires > now + clickLifetime) return null;
+  const vk = visit.vkClick != null;
+  if (vk) {
+    if (visit.click != null || !validVkClick(visit.vkClick)) return null;
+  } else if (typeof visit.click !== 'string' || !/^[1-9]\d{5,23}$/.test(visit.click)) return null;
   const utm = {};
   for (const key of ['utm_source','utm_medium','utm_campaign','utm_content','utm_term']) {
     const value = visit.utm?.[key];
     if (typeof value === 'string' && value && value.length <= 256 && !value.startsWith('tm1_'))
       utm[key] = value;
   }
-  return {click:visit.click,utm,expires:visit.expires};
+  if (visit.utm?.utm_source != null &&
+      !(vk ? ['vk'] : ['yandex','direct','ya_direct']).includes(utm.utm_source?.toLowerCase())) return null;
+  const marker = vk ? {vkClick:visit.vkClick} : {click:visit.click};
+  return {...marker,utm,expires:visit.expires};
 }
 
 function destination(event) {
@@ -72,7 +84,9 @@ export function shareVisit(win,readVisit) {
         close();
         let reply;
         try {
-          if (Date.now() >= deadline || visitFields(readVisit())?.click !== visit.click) return;
+          const current = visitFields(readVisit());
+          if (Date.now() >= deadline || !current || current.click !== visit.click ||
+              current.vkClick !== visit.vkClick) return;
           // Only the first receiver's private return channel gets the visit.
           reply = new win.BroadcastChannel(channelName(url.pathname,token + ':' + data));
           reply.postMessage(visit);
