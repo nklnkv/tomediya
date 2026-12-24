@@ -56,7 +56,13 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     CREATE TABLE IF NOT EXISTS invites(hash TEXT PRIMARY KEY,name TEXT UNIQUE,rights TEXT,issuer TEXT,expires INTEGER);
     CREATE TABLE IF NOT EXISTS sessions(hash TEXT PRIMARY KEY,name TEXT,created INTEGER,seen INTEGER);
     CREATE TABLE IF NOT EXISTS attempts(bucket TEXT PRIMARY KEY,until INTEGER,count INTEGER);
-    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT,target TEXT,result TEXT);`);
+    CREATE TABLE IF NOT EXISTS audit(id INTEGER PRIMARY KEY,at INTEGER,actor TEXT,action TEXT,target TEXT,result TEXT);
+    CREATE TABLE IF NOT EXISTS vk_commands(
+      id TEXT PRIMARY KEY,account TEXT NOT NULL,actor TEXT NOT NULL,at INTEGER NOT NULL,
+      operation TEXT NOT NULL,proof TEXT NOT NULL UNIQUE,state TEXT NOT NULL,receipt TEXT);
+    CREATE TABLE IF NOT EXISTS vk_managed(
+      account TEXT NOT NULL,kind TEXT NOT NULL,object_id INTEGER NOT NULL,
+      command TEXT NOT NULL,PRIMARY KEY(account,kind,object_id));`);
   const run=(sql,...args)=>db.prepare(sql).run(...args);
   const get=(sql,...args)=>db.prepare(sql).get(...args);
   const all=(sql,...args)=>db.prepare(sql).all(...args);
@@ -132,13 +138,28 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     const user=get('SELECT m.name, COALESCE(s.confirmed,s.created)+? AS inviteUntil, s.factor IS NOT NULL AS canConfirm FROM sessions s JOIN members m ON m.name=s.name WHERE s.hash=? AND m.active=1 AND s.seen>? AND s.created>?',inviteWindow,digest(key),Date.now()-idle,Date.now()-lifetime);
     return user;
   }
-  function confirmInvite(key,name,code){
+  // Only the original CLI enrollment can delegate access to financial reports.
+  // An invitation, a chosen login or seniority among remaining users cannot confer it.
+  function isBootstrapAdmin(name){
+    if(!name)return false;
+    const first=get("SELECT id,actor FROM audit WHERE action='enroll' AND result='ok' ORDER BY id LIMIT 1");
+    return first?.actor===name && Boolean(get(
+      "SELECT 1 FROM members m JOIN audit a ON a.target=m.name WHERE m.name=? AND m.active=1 AND a.actor='CLI' AND a.action='invite' AND a.result='ok' AND a.id<?",
+      name,first.id));
+  }
+  function readerAdmin(key){
+    const member=identity(key);
+    if(!member?.canConfirm||!isBootstrapAdmin(member.name))return;
+    const {created}=get('SELECT created FROM sessions WHERE hash=?',digest(key));
+    return {name:member.name,freshUntil:created+5*minute};
+  }
+  function confirmFactor(key,name,code,invite){
     limit('confirm:'+name,10);
     atomic(()=>{
       const session=get('SELECT s.factor,m.last_step FROM sessions s JOIN members m ON m.name=s.name WHERE s.hash=? AND m.name=? AND m.active=1 AND s.seen>? AND s.created>?',digest(key),name,Date.now()-idle,Date.now()-lifetime);
       if(!session?.factor)throw Error('Войдите в панель ещё раз.');
       consumeCode(name,unlock(sessionCipherKey(key),session.factor),code,session.last_step);
-      run('UPDATE sessions SET confirmed=? WHERE hash=?',Date.now(),digest(key));
+      if(invite)run('UPDATE sessions SET confirmed=? WHERE hash=?',Date.now(),digest(key));
       run('DELETE FROM attempts WHERE bucket=?','confirm:'+name);
     });
   }
@@ -150,7 +171,51 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
       log(actor,'disable',name);
     });
   }
-  return {invite,lookup,enroll,verify,session,identity,confirmInvite,disable,limit,log,
+  return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
+    vkOwned:(account,kind,id)=>Boolean(get('SELECT 1 FROM vk_managed WHERE account=? AND kind=? AND object_id=?',
+      String(account),kind,id)),
+    vkResult:(account,id)=>get('SELECT at,operation,state,receipt FROM vk_commands WHERE account=? AND id=?',
+      String(account),id),
+    verifyVkRequest:(actor,account,id,proof,receipt)=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state='verified',receipt=? WHERE account=? AND actor=? AND id=? AND proof=? AND operation='request' AND state='unknown'",
+        JSON.stringify(receipt),String(account),actor,id,proof).changes)throw Error('wrong command');
+      log(actor,'vk-manage:reconcile',id,'verified');
+    }),
+    vkUnknownGroup:(actor,account,id,proof)=>Boolean(get(
+      "SELECT 1 FROM vk_commands WHERE account=? AND actor=? AND id=? AND proof=? AND operation='group' AND state='unknown'",
+      String(account),actor,id,proof)),
+    verifyVkGroup:(actor,account,id,proof,receipt,objects)=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state='verified',receipt=? WHERE account=? AND actor=? AND id=? AND proof=? AND operation='group' AND state='unknown'",
+        JSON.stringify(receipt),String(account),actor,id,proof).changes)throw Error('wrong command');
+      for(const [kind,objectId] of objects)
+        run('INSERT INTO vk_managed VALUES(?,?,?,?)',String(account),kind,objectId,id);
+      log(actor,'vk-manage:reconcile',id,'verified');
+    }),
+    vkUnknownCopy:(actor,account,id,proof)=>get(
+      "SELECT receipt FROM vk_commands WHERE account=? AND actor=? AND id=? AND proof=? AND operation='copy' AND state='unknown'",
+      String(account),actor,id,proof),
+    verifyVkCopy:(actor,account,id,proof,receipt)=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state='verified',receipt=? WHERE account=? AND actor=? AND id=? AND proof=? AND operation='copy' AND state='unknown'",
+        JSON.stringify(receipt),String(account),actor,id,proof).changes)throw Error('wrong command');
+      log(actor,'vk-manage:reconcile',id,'verified');
+    }),
+    reserveVkCommand:(actor,account,id,operation,proof)=>atomic(()=>{
+      if(get("SELECT 1 FROM vk_commands WHERE account=? AND state IN ('pending','unknown')",String(account)))return 'hold';
+      if(!run("INSERT OR IGNORE INTO vk_commands VALUES(?,?,?,?,?,?,'pending',NULL)",
+        id,String(account),actor,Date.now(),operation,proof).changes)return 'duplicate';
+      log(actor,'vk-manage:'+operation,id,'pending');
+      return 'reserved';
+    }),
+    finishVkCommand:(actor,account,id,state,receipt,objects=[])=>atomic(()=>{
+      if(!run("UPDATE vk_commands SET state=?,receipt=? WHERE id=? AND actor=? AND account=? AND state='pending'",
+        state,JSON.stringify(receipt),id,actor,String(account)).changes)throw Error('reservation');
+      if(state==='verified')for(const [kind,objectId] of objects)
+        run('INSERT OR IGNORE INTO vk_managed VALUES(?,?,?,?)',String(account),kind,objectId,id);
+      log(actor,'vk-manage:finish',id,state);
+    }),
+    lastReaderChange:()=>get("SELECT id FROM audit WHERE action IN ('vk-reader:grant','vk-reader:renew','vk-reader:revoke') AND result='ok' ORDER BY id DESC LIMIT 1")?.id,
+    confirmInvite:(key,name,code)=>confirmFactor(key,name,code,true),
+    confirmReader:(key,name,code)=>confirmFactor(key,name,code,false),
     touch:key=>run('UPDATE sessions SET seen=? WHERE hash=?',Date.now(),digest(key)),
     logout:key=>run('DELETE FROM sessions WHERE hash=?',digest(key)),
     members:()=>all('SELECT name,active FROM members ORDER BY name'),

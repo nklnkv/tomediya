@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Run only as the administrator of the VPS that hosts both installations.
+# Do not call from deployment hooks. No data leaves this host during migration.
+set -euo pipefail
+umask 077
+die() { printf '%s\n' "$*" >&2; exit 1; }
+[[ $EUID == 0 ]] || die 'Нужны права администратора VPS.'
+[[ ${1:-} =~ ^[0-9a-f]{40}$ && ( $# == 1 || ( $# == 2 && $2 == --same-owner ) ) ]] || die 'Укажите точную ревизию приложения.'
+revision=$1
+shift
+stage=tomediya-staging-publisher-1
+prod=tomediya-publisher-1
+source_dir=/srv/tomediya-staging/data/accounts
+target_dir=/srv/tomediya/.publisher
+backup="/root/tomediya-vk-backup-$(date -u +%Y%m%dT%H%M%SZ)"
+exec 9>/srv/tomediya-source.git/release.lock
+flock -n 9 || die 'Идёт выкладка основной панели.'
+exec 8>/srv/tomediya-staging-source.git/staging-release.lock
+flock -n 8 || die 'Идёт выкладка тестовой панели.'
+[[ ! -e $backup && ! -L $backup ]] || die 'Занят путь для резервирования.'
+verify_container(){
+  local name=$1 dir=$2 origin=$3
+  [[ $(docker inspect -f '{{.State.Running}} {{.State.Paused}}' "$name") == 'true false' ]] ||
+    die 'Одна из панелей не готова.'
+  [[ $(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/app/.publisher"}}{{.Source}}{{end}}{{end}}' "$name") == "$dir" &&
+     $(realpath -e "$dir") == "$dir" && -d $dir ]] || die 'Нужно сверить хранилища панелей.'
+  docker exec "$name" node -e '
+    if(process.getuid()!==1000 || process.env.PUBLISHER_ORIGIN!==process.argv[1] ||
+      process.env.VK_ADS_CLIENT_ID || process.env.VK_ADS_CLIENT_SECRET)process.exit(1)
+  ' "$origin" || die 'Проверьте владельца, адрес и способ подключения VK на VPS.'
+}
+verify_container "$prod" "$target_dir" https://panel.tomediya.ru
+verify_container "$stage" "$source_dir" https://panel.stage.tomediya.ru
+image=$(docker inspect -f '{{.Image}}' "$prod")
+[[ $image == "$(docker image inspect -f '{{.Id}}' "tomediya-publisher:$revision")" ]] || die 'Версия основной панели изменилась.'
+[[ ! -e $source_dir/.vk-migrated && -f $source_dir/vk-ads.env && -f $source_dir/vk-ads-token.json &&
+   ! -e $target_dir/vk-ads.env && ! -e $target_dir/vk-ads-token.json ]] || die 'Проверка расположения VK не прошла. Повторный перенос исключён.'
+# Stop only the staging publisher to discard cached authorization. Never stop the public website or production panel.
+docker stop --time 45 "$stage" >/dev/null
+resume() { docker start "$stage" >/dev/null; }
+status=0
+docker run --rm --pull=never --network=none --read-only --cap-drop=ALL --security-opt no-new-privileges \
+  --user 1000:1000 --mount "type=bind,src=$source_dir,dst=/source" --mount "type=bind,src=$target_dir,dst=/target" \
+  "$image" node --no-warnings publisher/vk-local-migrate.mjs --apply "$@" || status=$?
+if [[ $status == 1 && ! -e $source_dir/.vk-migrated && ! -e $target_dir/vk-ads.env &&
+      -f $source_dir/vk-ads.env && -f $source_dir/vk-ads-token.json ]]; then
+  resume
+  die 'Операция отменена. Данные VK остались на стейдже.'
+fi
+if [[ $status != 0 || ! -d $source_dir/.vk-migrated || -L $source_dir/.vk-migrated ||
+    -e $source_dir/vk-ads.env || -e $source_dir/vk-ads-token.json ||
+    ! -f $target_dir/vk-ads.env || ! -f $target_dir/vk-ads-token.json ]]; then
+  die 'Исход не подтверждён. Не повторяйте перенос. Тестовая панель остановлена до проверки файлов.'
+fi
+mv -T -- "$source_dir/.vk-migrated" "$backup"
+chown root:root "$backup"
+chmod 0700 "$backup"
+resume
+printf 'Перенос завершён. Закрытая копия на VPS %s\n' "$backup"
+# Real read-only checks in the normal production process environment.
+docker exec "$prod" node --no-warnings --input-type=module -e '
+  import {createVkAdsReport} from "./publisher/vk-ads.mjs";
+  import {accountBinding} from "./publisher/vk-command-binding.mjs";
+  import {publisherStateDirectory} from "./card-data-paths.mjs";
+  try{
+    const r=await createVkAdsReport({stateDir:publisherStateDirectory,accountHash:accountBinding})();
+    const checks=Object.fromEntries(["account","balance","campaigns","groups","ads","statistics"].map(k=>[k,!!r[k]?.ok]));
+    console.log(JSON.stringify({status:r.status,checks}));
+    if(r.status!=="ok")process.exitCode=1;
+  }catch{process.exitCode=1}
+' || die 'Проверка VK неполная. Не запускайте перенос повторно.'
