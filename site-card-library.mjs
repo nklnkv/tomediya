@@ -1,9 +1,9 @@
-import {siteArtwork,bundledBanner,bundledOpenGraph} from './web-template.mjs';
+import {siteArtwork,bundledBanner,bundledOpenGraph,frameQuizPortraits} from './web-template.mjs';
 import {scheduleValues} from './publisher/schedule-db.mjs';
 import {readFile,readdir} from 'node:fs/promises';
 import {join} from 'node:path';
 import {createHash} from 'node:crypto';
-import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,usesFourPortraits,posterPhotoKeys,sessionPosterRow,isSoloTemplate} from './sheet-values.mjs';
+import {participantColumns,participantsFromRow,posterParticipants,usesGroupPhoto,portraitSlots,posterPhotoKeys,sessionPosterRow,isSoloTemplate} from './sheet-values.mjs';
 import {layouts} from './public/event-cards/card.js';
 import {templateDirectory,portraitDirectory,posterPhotoDirectory} from './card-data-paths.mjs';
 
@@ -24,6 +24,9 @@ export async function loadCardLibrary(){
     const key=norm(entry.key);
     if(!entry.deleted&&entry.webFormats?.length){
       const set=JSON.parse(await readFile(join(local,entry.id+'.json'),'utf8'));
+      for(const layout of Object.values(set.web||{})){
+        if(layout?.html)layout.html=frameQuizPortraits(layout.html,key);
+      }
       if (set.web?.site) set.web.site = siteArtwork(set.web.site);
       webTemplates.set(key,{id:entry.id,layouts:set.web,importantFlow:usesGroupPhoto(set.web?.important?.html)});
     }
@@ -100,16 +103,16 @@ export function applyCardLibrary(events,library){
     if(preview)previews.set(event.id,{layout:preview,times:row?.posterTimes});
     const bannerNeedsPhoto=banner?.html.includes('{{PHOTO}}');
     const composition=web?.layouts.site?.html??banner?.html??preview?.html;
-    const four=usesFourPortraits(composition);
-    const names=posterParticipants(row?.participants||[],template,four);
+    const slots=portraitSlots(composition);
+    const names=posterParticipants(row?.participants||[],template,slots);
     let file;
     if(variant==='best'||variant==='solo'||bannerNeedsPhoto||preview?.html.includes('{{PHOTO}}')||(web&&Object.values(web.layouts).some(v=>v.html.includes('{{PHOTO}}')))){
       const people=names.length?names:variant==='solo'?[event.title]:[];
       const lineupKey=people.map(n=>norm(n).replaceAll('ё','е')).join('|');
       const keys=row?posterPhotoKeys({...row,groupPhoto:usesGroupPhoto(composition)},lineupKey):[lineupKey];
       const photoKey=keys.map(key=>hash(key)+'.png').find(key=>library.photos.includes(key));
-      if((!four||people.length===4)&&people.length&&photoKey)file=join(posterPhotoDirectory,photoKey);
-      else if(!four&&people.length===1){
+      if((!slots||people.length===slots)&&people.length&&photoKey)file=join(posterPhotoDirectory,photoKey);
+      else if(!slots&&people.length===1){
         const original=library.portraits.find(p=>norm(p)===norm(people[0])+'.png');
         if(original)file=join(portraitDirectory(),original);
       }

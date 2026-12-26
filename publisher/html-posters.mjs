@@ -95,13 +95,31 @@ export async function launchRenderer(){
   }
   throw Error('Для рендера установите Chromium (npx playwright-core install chromium) или задайте POSTER_CHROMIUM_PATH.');
 }
-export async function capture(browser,html,[width,height],scale){
+export async function capture(browser,html,[width,height],scale,{photo,photoType='image/png'}={}){
   const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:scale,javaScriptEnabled:false,offline:true});
   try{
     const page=await context.newPage();
-    await page.route('**/*',route=>route.abort());
-    await page.setContent(html,{waitUntil:'load'});
+    // A six-slot template can exceed Chromium's 100 MiB message limit if the
+    // same full-resolution PNG is embedded six times. Both URLs exist only
+    // in this offline page. Old queued documents already refer to photo.png.
+    const origin='https://poster.invalid/';
+    await page.route('**/*',route=>{
+      const request=route.request();
+      if(photo&&request.url()===origin&&request.isNavigationRequest())
+        return route.fulfill({contentType:'text/html; charset=utf-8',body:html.replaceAll('{{PHOTO}}','photo.png')});
+      if(photo&&request.url()===origin+'photo.png'&&request.resourceType()==='image')
+        return route.fulfill({contentType:photoType,body:photo});
+      return route.abort();
+    });
+    if(photo)await page.goto(origin,{waitUntil:'load'});
+    else await page.setContent(html,{waitUntil:'load'});
     await page.evaluate(async()=>{await document.fonts.ready;await Promise.all([...document.images].map(img=>img.decode()));});
     return await page.screenshot({type:'png',timeout:45000});
-  }finally{await context.close();}
+  }catch(error){
+    if(!browser.isConnected()||error.message.includes('Browser logs:'))
+      throw Error('Браузер прервал сборку афиши. Повторите выгрузку, если фото уже готово.',{cause:error});
+    throw error;
+  }finally{
+    if(browser.isConnected())await context.close();
+  }
 }

@@ -2,7 +2,8 @@ import {posterDocument} from './render-posters.mjs';
 import {join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 import {posterPhotoDirectory} from '../card-data-paths.mjs';
-import {previewHtml} from './poster-preview.mjs';
+import {previewHtml,previewWebp,photoVersion} from './poster-preview.mjs';
+import {frameQuizPortraits} from '../web-template.mjs';
 import {existingPhoto,previewPhotoFile} from './poster-photo.mjs';
 import {capture,launchRenderer} from './html-posters.mjs';
 import {posterPixels} from './poster-pixels.mjs';
@@ -10,21 +11,26 @@ import {loadSheet} from './sources.mjs';
 import {normalizeName,checkLineup} from './model.mjs';
 import {usesGroupPhoto,portraitSlots,sessionPosterRow} from '../sheet-values.mjs';
 
-export async function templatePortraitPhoto(template,html){
+export async function templatePortraits(template,html){
   const slots=portraitSlots(html);
   const {rows}=await loadSheet();
   for(const row of rows){
     if(row.template!==template||row.participants.length!==slots)continue;
-    const photo=await existingPhoto(row.participants,{...row,groupPhoto:usesGroupPhoto(html)});
-    if(photo)return 'data:image/png;base64,'+photo.toString('base64');
+    const file=await previewPhotoFile(row.participants,{...row,groupPhoto:usesGroupPhoto(html)});
+    if(file){
+      const path=join(posterPhotoDirectory,file);
+      if(slots===4)return {html,photo:'data:image/png;base64,'+(await readFile(path)).toString('base64')};
+      const photo=await previewWebp(path,await photoVersion(path));
+      return {html:frameQuizPortraits(html,template),photo:'data:image/webp;base64,'+photo.toString('base64')};
+    }
   }
   // A sample from the design is for the catalog only. Never cache or publish
   // it as an actual session's photo.
   if(slots===6&&normalizeName(template)==='большая жирная викторина'){
     const sample=await readFile(new URL('./bundled/bzhv-preview.webp',import.meta.url));
-    return 'data:image/webp;base64,'+sample.toString('base64');
+    return {html,photo:'data:image/webp;base64,'+sample.toString('base64')};
   }
-  return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+  return {html,photo:'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs='};
 }
 
 async function currentRow(input){
@@ -42,7 +48,7 @@ async function posterMarkup(row,input,exportPng){
   const resolvePhoto=exportPng?existingPhoto:previewPhotoFile;
   const slots=portraitSlots(html);
   const photo=slots&&participants.length!==slots?null:await resolvePhoto(participants,session);
-  if(photo)return {html,size,photo};
+  if(photo)return {html:frameQuizPortraits(html,template),size,photo};
   if(exportPng)throw Error('Для этой афиши требуется фото. Нажмите «Обновить фото» в карточке сеанса.');
   const placeholder=html.replaceAll('{{PHOTO}}','data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')
     +'<aside style="position:fixed;bottom:2%;left:2%;background:#181819;color:white;padding:.5em;font:16px sans-serif">Фото ещё не подготовлено</aside>';
@@ -57,9 +63,8 @@ export async function livePoster(input,exportPng=false){
 export async function posterForRow(row,input,exportPng,renderer){
   const {html,size,photo}=await posterMarkup(row,input,exportPng);
   if(!exportPng)return previewHtml(html,photo&&join(posterPhotoDirectory,photo));
-  const page=photo?html.replaceAll('{{PHOTO}}','data:image/png;base64,'+photo.toString('base64')):html;
   const browser=renderer??await launchRenderer();
-  try{return await capture(browser,page,size,(posterPixels[input.format]||size)[0]/size[0]);}finally{if(!renderer)await browser.close();}
+  try{return await capture(browser,html,size,(posterPixels[input.format]||size)[0]/size[0],{photo});}finally{if(!renderer)await browser.close();}
 }
 export function eventPosterInput(group){
   const first=group.records[0];

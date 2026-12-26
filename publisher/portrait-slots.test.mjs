@@ -16,7 +16,7 @@ const {importSchedule}=await import('./schedule-db.mjs');
 const {saveTemplate}=await import('./template-library.mjs');
 const {validateHtml}=await import('./html-posters.mjs');
 const {preparePosterJob}=await import('./render-posters.mjs');
-const {previewMarkup,livePoster,templatePortraitPhoto}=await import('./live-posters.mjs');
+const {previewMarkup,livePoster,templatePortraits}=await import('./live-posters.mjs');
 const {editPortraitSheet,rememberPhoto}=await import('./poster-photo.mjs');
 const names=['Алёна','Борис','Вера','Григорий','Дмитрий','Евгений'];
 const template='большая жирная викторина';
@@ -68,7 +68,10 @@ test('если шестой исходник недоступен, ни один
 });
 
 test('для БЖВ нужны шесть разных участников. Фотографии из каталога не попадают в экспорт',async()=>{
-  const html=layout(6);
+  const html=layout(6).replace(/slot="(\d)"><img/g,(_,slot)=>{
+    const i=Number(slot)-1;
+    return `slot="${slot}"><img style="width: 300%; height: 200%; left: ${-100*(i%3)}%; top: ${i<3?0:-100}%;"`;
+  });
   const save=(story,mode)=>saveTemplate({mode,type:template,variant:'Основной',engine:'html',files:{post:html,qtickets:html,story}});
   await save(html,'new');
   const headers=['Название','Дата','Начало','Схема','Первый ряд, ₽','Второй ряд, ₽','Бар, ₽','Место в зале, ₽',
@@ -87,7 +90,8 @@ test('для БЖВ нужны шесть разных участников. Ф�
   const job=await preparePosterJob(input(2),'id');
   assert.deepEqual(job.participants,names);
   assert.equal(job.groupPhoto,false);
-  const sample=await templatePortraitPhoto(template,html);
+  const {photo:sample,html:sampleHtml}=await templatePortraits(template,html);
+  assert.equal(sampleHtml,html);
   assert.match(sample,/^data:image\/webp;base64,/);
   const {width,height}=await sharp(Buffer.from(sample.split(',')[1],'base64')).metadata();
   assert.equal(width/height,3/2);
@@ -95,8 +99,15 @@ test('для БЖВ нужны шесть разных участников. Ф�
   await assert.rejects(livePoster(input(2),true),/требуется фото/);
   const photo=await sharp({create:{width:30,height:20,channels:3,background:'#345678'}}).png().toBuffer();
   await rememberPhoto(names,job,photo);
-  assert.equal(await templatePortraitPhoto(template,html),'data:image/png;base64,'+photo.toString('base64'));
-  assert.ok((await previewMarkup(input(2))).photo);
+  const catalog=await templatePortraits(template,html);
+  assert.match(catalog.photo,/^data:image\/webp;base64,/);
+  const preview=await previewMarkup(input(2));
+  assert.ok(preview.photo);
+  for(const rendered of [catalog.html,preview.html]){
+    assert.equal(rendered.match(/width:750%;height:500%/g)?.length,6);
+    assert.match(rendered,/left:-75%;top:-75%/);
+    assert.match(rendered,/left:-575%;top:-325%/);
+  }
   assert.equal((await previewMarkup(input(0))).photo,undefined);
   await save(layout(4),'replace');
   await assert.rejects(preparePosterJob(input(2),'id'),/разное число портретов/);

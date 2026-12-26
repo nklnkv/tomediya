@@ -13,12 +13,9 @@ let renderer,idle,queue=Promise.resolve();
 async function render(html,size,file,version){
   clearTimeout(idle);
   try{
-    if(file){
-      const photo=await previewWebp(file,version);
-      html=html.replaceAll('{{PHOTO}}','data:image/webp;base64,'+photo.toString('base64'));
-    }
+    const photo=file?await previewWebp(file,version):undefined;
     if(!renderer?.isConnected())renderer=await launchRenderer();
-    const png=await capture(renderer,html,size,Math.min(1,edge/Math.max(...size)));
+    const png=await capture(renderer,html,size,Math.min(1,edge/Math.max(...size)),{photo,photoType:'image/webp'});
     return await sharp(png).webp({quality:82}).toBuffer();
   }finally{
     idle=setTimeout(()=>{

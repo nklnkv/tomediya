@@ -27,8 +27,11 @@ test('перезапуск завершает только недостающу�
   await writeFile(join(stage,'story.html'),'<img src="photo.png">');
   let captures=0,uploads=0;
   options.finish=(j,p)=>finishPosterJob(j,p,{root:options.output,launch:async()=>({close:async()=>{}}),
-    render:async(_b,html,size)=>{
-      assert.deepEqual(size,[1080,1920]);assert.match(html,/data:image\/png;base64,/);captures++;return Buffer.from('story');
+    render:async(_b,html,size,_scale,{photo})=>{
+      assert.deepEqual(size,[1080,1920]);
+      assert.equal(html,'<img src="photo.png">');
+      assert.equal(photo.toString(),'photo.png');
+      captures++;return Buffer.from('story');
     }});
   options.upload=async()=>{if(++uploads===1)throw Error('timeout');return {driveUrl:'folder'};};
   const first=await openPosterQueue(options);

@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# Manually run on the production VPS as administrator. Never run from a release.
+set +x
+set -euo pipefail
+umask 077
+fail(){ echo "$1" >&2; exit 1; }
+[[ $EUID == 0 ]] || fail 'Откройте сеанс root на VPS Томедии.'
+source /etc/tomediya-release.conf
+cd "${APP_DIR:?}"
+[[ $APP_DIR == /srv/tomediya && ${COMPOSE_PROJECT_NAME:?} == tomediya && -s .env && ! -L .env ]] || fail 'Проверьте конфигурацию продакшена.'
+export COMPOSE_PROJECT_NAME COMPOSE_FILE
+: "${COMPOSE_FILE:?}"
+exec 9>"${SOURCE_REPO:?}/release.lock"
+flock -n 9 || fail 'Идёт выкладка. Повторите после её окончания.'
+dc=(docker compose --project-directory "$APP_DIR")
+panel=$("${dc[@]}" ps -q publisher)
+image=$(docker inspect -f '{{.Config.Image}}' "$panel")
+[[ $image =~ ^tomediya-publisher:[a-f0-9]{40}$ && $("${dc[@]}" config --images publisher) == "$image" ]] || fail 'Не подтверждён текущий образ панели.'
+
+# Prefer an existing production key. Never replace a different configured key.
+stage=/etc/tomediya-staging/publisher-integrations.env
+read_key(){
+  local value
+  value=$(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?AITUNNEL_API_KEY[[:space:]]*=[[:space:]]*(.*)$/\2/p' "$1" | tail -n 1 | sed 's/[[:space:]]*$//')
+  if [[ $value == \"*\" || $value == \'*\' ]]; then value=${value:1:-1}; fi
+  printf %s "$value"
+}
+key=$(read_key .env)
+if [[ -z $key && -f $stage && ! -L $stage ]]; then
+  key=$(read_key "$stage")
+  if [[ -n $key ]]; then echo 'Нашла ключ на стейдже. Проверяю доступ без генерации.'; fi
+fi
+if [[ -z $key ]]; then
+  IFS= read -rs -p 'Ключ на сервере не найден. Введите обычный ключ AITUNNEL (скрыто) или Enter для отмены: ' key </dev/tty
+  echo
+fi
+[[ $key =~ ^sk-aitunnel-[A-Za-z0-9._+/=-]+$ && $key != sk-aitunnel-mgmt-* ]] || fail 'Нужен обычный ключ AITUNNEL. Ничего не изменено.'
+state=$(printf %s "$key" | docker exec -i "$panel" node --input-type=module -e '
+  import {readFileSync} from "node:fs";
+  import {checkAitunnelKey,ProviderError} from "./publisher/image-providers.mjs";
+  const old=process.env.AITUNNEL_API_KEY?.trim();
+  const candidate=readFileSync(0,"utf8");
+  if(old && old!==candidate){console.error("Панель уже использует другой ключ. Замена отменена.");process.exit(1);}
+  process.env.AITUNNEL_API_KEY=candidate;
+  try { await checkAitunnelKey(); }
+  catch(e){ console.error(e instanceof ProviderError ? e.message : "Ошибка проверки AITUNNEL.");process.exit(1); }
+  console.log(old ? "loaded" : "reload");
+')
+[[ $state == loaded || $state == reload ]] || fail 'Ошибка проверки ключа.'
+if [[ $state == loaded && $(read_key .env) == "$key" ]]; then echo 'AITUNNEL OK — ключ уже подключён.'; exit 0; fi
+
+reload(){
+  "${dc[@]}" up -d --no-deps --no-build --pull never --force-recreate --wait --wait-timeout 120 publisher
+}
+work=$(mktemp -d ./.aitunnel.XXXXXXXX)
+changed=0
+cleanup(){
+  if (( changed )); then
+    echo 'Возвращаю прежние настройки панели.' >&2
+    mv -f "$work/previous" .env || return 1
+    reload || return 1
+  fi
+  rm -f "$work/new" "$work/previous"
+  rmdir "$work"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+cp -p .env "$work/previous"
+awk '!/^[[:space:]]*(export[[:space:]]+)?AITUNNEL_API_KEY[[:space:]]*=/' .env >"$work/new"
+printf 'AITUNNEL_API_KEY=%s\n' "$key" >>"$work/new"
+chown --reference=.env "$work/new"
+changed=1
+mv "$work/new" .env
+if [[ $state == reload ]]; then reload; fi
+panel=$("${dc[@]}" ps -q publisher)
+printf %s "$key" | docker exec -i "$panel" node --input-type=module -e '
+  import {readFileSync} from "node:fs";
+  import {get} from "node:http";
+  if(readFileSync(0,"utf8")!==process.env.AITUNNEL_API_KEY)process.exit(1);
+  const port=process.env.PUBLISHER_PORT||3010;
+  const origin=new URL(process.env.PUBLISHER_ORIGIN||"http://127.0.0.1:"+port);
+  for(let i=0;i<15;i++){
+    try {
+      const code=await new Promise((resolve,reject)=>get({
+        hostname:"127.0.0.1",port,path:origin.protocol==="https:"?"/account/login":"/",
+        headers:{host:origin.host},signal:AbortSignal.timeout(3000)
+      },r=>{r.resume(); resolve(r.statusCode);}).on("error",reject));
+      if(code===200)process.exit(0);
+    } catch {}
+    await new Promise(resolve=>setTimeout(resolve,1000));
+  }
+  process.exit(1);
+'
+changed=0
+echo 'AITUNNEL OK — ключ подключён на проде. Настройки стейджа и provod.ai сохранены.'

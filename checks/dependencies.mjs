@@ -903,7 +903,30 @@ test('panel writes → preview, export and public website read the same data acr
       await catalogPage.getByText('К списку комиков',{exact:true}).click();
       await thumb.evaluate(img=>img.decode());
       assert.equal(await transferred(),firstTransfer);
+      async function checkTemplateButtons(page,height){
+        await page.getByRole('tab',{name:'Шаблоны афиш'}).click();
+        const label=page.getByRole('button',{name:'Импорт ZIP',exact:true});
+        assert.deepEqual(await label.evaluate(button=>[
+          button.getBoundingClientRect().height,
+          getComputedStyle(button.querySelector('.g-button__text')).lineHeight
+        ]),[height,height+'px']);
+        const refresh=page.locator('.template-list .photo-refresh').first();
+        const {width,actualHeight,dx,dy}=await refresh.evaluate(button=>{
+          const box=button.getBoundingClientRect();
+          const icon=button.querySelector('svg').getBoundingClientRect();
+          return {width:box.width,actualHeight:box.height,
+            dx:icon.x+icon.width/2-(box.x+box.width/2),
+            dy:icon.y+icon.height/2-(box.y+box.height/2)};
+        });
+        assert.deepEqual([width,actualHeight],[height,height]);
+        assert.ok(Math.abs(dx)<1&&Math.abs(dy)<1,`Template icon offset: ${dx}, ${dy}`);
+      }
+      await checkTemplateButtons(catalogPage,28);
       await catalogPage.close();
+      const phone=await browser.newPage({viewport:{width:320,height:680},isMobile:true,hasTouch:true});
+      await phone.goto(panel+'/#comedians');
+      await checkTemplateButtons(phone,40);
+      await phone.close();
       const schedulePage=await browser.newPage();
       await schedulePage.goto(panel);
       const beforeCheck=edits;
@@ -1558,4 +1581,34 @@ test('новая дата в панели получает правила Qticke
     await close(upstream);
     await rm(root,{recursive:true,force:true});
   }
+});
+
+test('БЖВ: шесть масок с большим PNG не переполняют канал Chromium', {timeout:45000}, async()=>{
+  const {capture,documentHtml}=await import('../publisher/html-posters.mjs');
+  const colors=[[236,21,31],[15,193,44],[22,31,217],[230,218,34],[211,25,209],[12,192,237]];
+  const sheet=(cells,edge)=>sharp(Buffer.from(cells.flat()),{raw:{width:3,height:2,channels:3}})
+    .resize(edge*3,edge*2,{kernel:'nearest'}).png({compressionLevel:0}).toBuffer();
+  const photo=await sheet(colors,1024);
+  // Six inline base64 copies of this PNG would exceed Chromium's 100 MiB limit.
+  assert.ok(6*4*Math.ceil(photo.length/3)>100*1024*1024);
+  const size=[192,32];
+  const html=documentHtml(colors.map((_,i)=>
+    `<div data-portrait-slot="${i+1}" style="position:absolute;left:${32*i}px;top:0;width:32px;height:32px;clip-path:circle(15px)">`+
+    `<img src="{{PHOTO}}" style="position:absolute;width:96px;height:64px;left:-${32*(i%3)}px;top:-${32*Math.floor(i/3)}px"></div>`
+  ).join(''),...size);
+  const browser=await launchRenderer();
+  try{
+    async function check(bytes,expected){
+      const png=await capture(browser,html,size,1,{photo:bytes});
+      const {data,info}=await sharp(png).removeAlpha().raw().toBuffer({resolveWithObject:true});
+      assert.deepEqual([info.width,info.height],size);
+      for(const [i,color] of expected.entries()){
+        const offset=(16*info.width+32*i+16)*3;
+        assert.deepEqual([...data.subarray(offset,offset+3)],color,'Портрет '+(i+1));
+      }
+    }
+    await check(photo,colors);
+    const next=colors.toReversed();
+    await check(await sheet(next,32),next);
+  }finally{await browser.close();}
 });

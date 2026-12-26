@@ -106,11 +106,10 @@ export async function finishPosterJob(job,progress,{root=output,launch=launchRen
       const file=join(stage,format+'.png');
       if(!await access(file).then(()=>true,e=>{if(e.code==='ENOENT')return false;throw e;})){
         const html=await readFile(join(stage,format+'.html'),'utf8');
-        const full=photo?html.replaceAll('photo.png','data:image/png;base64,'+photo.toString('base64')):html;
         browser??=await launch();
         const layout=job.dimensions[format];
         const target=posterPixels[format]||layout;
-        const png=await render(browser,full,layout,target[0]/layout[0]);
+        const png=await render(browser,html,layout,target[0]/layout[0],{photo});
         await writeFile(file+'.tmp',png);
         await rename(file+'.tmp',file);
       }

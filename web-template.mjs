@@ -7,6 +7,21 @@ const bannerLayouts=new Map(Object.entries(banners).map(([key,html])=>[key,{html
 const previewLayouts=new Map(Object.entries(previews).map(([key,html])=>[key,{html,canvas:[1200,630],size:[1200,630],usesSchedule:false}]));
 export const bundledBanner=template=>lookup(bannerLayouts,template);
 export const bundledOpenGraph=template=>lookup(previewLayouts,template);
+
+// Each mask shows a different cell of the same 3×2 image. Enlarge the face
+// around that cell's centre without moving the mask or changing the saved PNG.
+export function frameQuizPortraits(html,template){
+  if(!html.includes('data-portrait-slot="6"')||!['большая жирная викторина','бжв'].includes(String(template||'').trim().replace(/\s+/g,' ').toLowerCase()))return html;
+  // The responsive site card imports only inline dimensions, not stylesheets.
+  return html.replace(/(data-portrait-slot="[1-6]"[^>]*>\s*<img\b[^>]*?\sstyle=")([^"]*)"/g,(_,prefix,style)=>{
+    const zoomed=style.replace(/(^|;)\s*(width|height|left|top)\s*:\s*(-?[\d.]+)%/g,(_,sep,prop,value)=>{
+      const centre=prop==='left'||prop==='top'?50:0;
+      return sep+prop+':'+(centre+(Number(value)-centre)*2.5)+'%';
+    });
+    return prefix+zoomed+'"';
+  });
+}
+
 function lookup(layouts,template){
   const key=String(template||'').trim().toLowerCase().replaceAll('ё','е');
   if(key==='шоу для женщин')return layouts.get('стендап для женщин');

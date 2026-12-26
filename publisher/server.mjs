@@ -29,7 +29,7 @@ import {backupBeforeProfiles,backupSchedule} from './schedule-backup.mjs';
 import {importantOrder,saveImportantOrder,displayParticipant,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {posterThumbnail} from './poster-thumbnail.mjs';
 import {photoVersion,previewFont,previewWebp} from './poster-preview.mjs';
-import {livePoster,eventPosterInput,templatePortraitPhoto} from './live-posters.mjs';
+import {livePoster,eventPosterInput,templatePortraits} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
 import {portraitSlots} from '../sheet-values.mjs';
 import {prepareSource} from './photo-source.mjs';
@@ -147,7 +147,11 @@ const server=http.createServer(async(req,res)=>{
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
       let photo='/event-cards/comedian.png';
-      if(portraitSlots(layout.html))photo=await templatePortraitPhoto(key,layout.html);
+      if(portraitSlots(layout.html)){
+        const framed=await templatePortraits(key,layout.html);
+        layout={...layout,html:framed.html};
+        photo=framed.photo;
+      }
       else if(format==='banner'&&layout.html.includes('{{PHOTO}}')){
         const source=await readFile(new URL('../public/event-cards/comedian.png',import.meta.url));
         const thumbnail=await sharp(source).resize({width:688}).webp().toBuffer();
@@ -160,16 +164,20 @@ const server=http.createServer(async(req,res)=>{
       const template=(await listTemplatesWithPhotoFormats()).find(t=>t.key===params.get('key'));
       if(template?.hasOpenGraph && params.get('format')==='opengraph'){
         const layout=(await customSet(template.key))?.web?.opengraph??bundledOpenGraph(template.key)??bundledOpenGraph(template.siteLayout);
-        let photo='/event-cards/comedian.png';
-        if(portraitSlots(layout.html))photo=await templatePortraitPhoto(template.key,layout.html);
-        return sendPosterHtml(previewDocument(layout.html.replaceAll('{{PHOTO}}',photo)));
+        let html=layout.html,photo='/event-cards/comedian.png';
+        if(portraitSlots(html))({html,photo}=await templatePortraits(template.key,html));
+        return sendPosterHtml(previewDocument(html.replaceAll('{{PHOTO}}',photo)));
       }
       const app=template?.applications.find(a=>a.key===params.get('format'));
       if(!app)throw Error('Вариант отсутствует.');
       let html=await renderVariant(template.key,app.key);
       if(html.includes('{{PHOTO}}')){
-        const names=await listComedians();
-        const photo=portraitSlots(html)?await templatePortraitPhoto(template.key,html):names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        let photo;
+        if(portraitSlots(html))({html,photo}=await templatePortraits(template.key,html));
+        else{
+          const names=await listComedians();
+          photo=names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        }
         html=html.replaceAll('{{PHOTO}}',photo);
       }
       return sendPosterHtml(html);
