@@ -77,8 +77,12 @@ export function participantsFromRow(row,columns){
 }
 export function usesGroupPhoto(html=''){return html.includes('data-photo-composition="group-four"');}
 export function usesFourPortraits(html=''){return usesGroupPhoto(html)||html.includes('data-portrait-slot="4"');}
-export function posterParticipants(names,template,four=false){
-  if(four)return names;
+export function portraitSlots(html=''){
+  if(html.includes('data-portrait-slot="6"'))return 6;
+  return usesFourPortraits(html)?4:undefined;
+}
+export function posterParticipants(names,template,slots){
+  if(slots)return names;
   const solo=isSoloTemplate(template);
   return !solo&&names.length===3?names:names.slice(0,1);
 }

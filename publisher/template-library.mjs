@@ -1,4 +1,4 @@
-import {usesGroupPhoto,usesFourPortraits} from '../sheet-values.mjs';
+import {usesGroupPhoto,portraitSlots} from '../sheet-values.mjs';
 import {siteArtwork,bundledBanner,bundledOpenGraph} from '../web-template.mjs';
 import {readBundle,planBundle} from './template-bundle.mjs';
 import {validateHtml} from './html-posters.mjs';
@@ -69,7 +69,7 @@ export async function listTemplatesWithPhotoFormats(){
     }
     const hasBanner=!!(custom?.web?.banner||bundledBanner(entry.key)||bundledBanner(entry.siteLayout));
     const hasOpenGraph=!!(custom?.web?.opengraph||bundledOpenGraph(entry.key)||bundledOpenGraph(entry.siteLayout));
-    return {...entry,applications,photoFormats,hasBanner,hasOpenGraph,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:usesFourPortraits(custom?.web?.site?.html)?4:undefined};
+    return {...entry,applications,photoFormats,hasBanner,hasOpenGraph,groupPhoto:usesGroupPhoto(custom?.web?.site?.html),portraitSlots:portraitSlots(custom?.web?.site?.html)};
   }));
 }
 export async function saveTemplate({type,variant,mode,files,textLayout,engine}){

@@ -2,13 +2,14 @@ import {posterPixels} from './poster-pixels.mjs';
 import {authorization} from './image-providers.mjs';
 
 import {customSet,fillCustom,sizes} from './template-library.mjs';
-import {posterParticipants,usesGroupPhoto,usesFourPortraits,sessionPosterRow,formatPosterTimes} from '../sheet-values.mjs';
+import {posterParticipants,usesGroupPhoto,portraitSlots,sessionPosterRow,formatPosterTimes} from '../sheet-values.mjs';
 import {readFile,mkdir,access,writeFile,rename,rm} from 'node:fs/promises';
 import {join,basename} from 'node:path';
 
 import {bindHtml,withoutSchedule,documentHtml,launchRenderer,capture,headline} from './html-posters.mjs';
 import catalog from '../assets/poster-templates/catalog.json' with {type:'json'};
 import {normalizeName,checkLineup} from './model.mjs';
+import {participantKey} from './schedule-db.mjs';
 import {loadSheet} from './sources.mjs';
 
 const assets=new URL('../assets/poster-templates/',import.meta.url);
@@ -57,7 +58,7 @@ export async function posterDocument(row,template,format){
   const extra=custom?.extra?.find(app=>app.key===format);
   if(!extra&&(!Object.hasOwn(sizes,format)||(custom&&!custom[format])))throw Error('Формат отсутствует в шаблоне.');
   const html=await renderVariant(template,format,row,custom);
-  return {html,size:extra?.size||sizes[format],participants:posterParticipants(row.participants,custom?.textLayout||template,usesFourPortraits(html))};
+  return {html,size:extra?.size||sizes[format],participants:posterParticipants(row.participants,custom?.textLayout||template,portraitSlots(html))};
 }
 export async function preparePosterJob(input,id){
   const {photoProvider='provod'}=input;
@@ -84,10 +85,13 @@ export async function preparePosterJob(input,id){
   if(refreshPhoto&&!needsPhoto)throw Error('В выбранном шаблоне нет сменной фотографии.');
   if(!input.photoOnly&&!input.exportOnly)throw Error('Выберите обновление фото или выгрузку на Диск.');
   if(input.photoOnly&&!refreshPhoto)throw Error('Подтвердите обновление фото.');
-  const four=variants.some(usesFourPortraits);
-  const participants=posterParticipants(row.participants,custom?.textLayout||template,four);
-  if(four && (participants.length!==4 || new Set(participants.map(normalizeName)).size!==4))
-    throw Error('Выберите четырёх разных комиков для четырёх слотов афиши.');
+  const counts=new Set(variants.map(portraitSlots).filter(Boolean));
+  if(counts.size>1||counts.has(6)&&variants.some(html=>html.includes('{{PHOTO}}')&&!portraitSlots(html)))
+    throw Error('У форматов афиши разное число портретов. Проверьте комплект шаблонов.');
+  const [slots]=counts;
+  const participants=posterParticipants(row.participants,custom?.textLayout||template,slots);
+  if(slots && (participants.length!==slots || new Set(participants.map(slots===6?participantKey:normalizeName)).size!==slots))
+    throw Error(slots===6?'Выберите шесть разных комиков для шести слотов афиши.':'Выберите четырёх разных комиков для четырёх слотов афиши.');
   return {id,groupPhoto:variants.some(usesGroupPhoto),streamExport:true,separateKey:row.separateKey,row,template,sessionId:row.row,name:row.name,date:row.date,time:row.time,photoTimes:row.photoTimes,photoSource:row.photoSource,
     scope:input.scope,formats,labels,photoProvider:input.photoOnly?photoProvider:undefined,photoOnly:input.photoOnly===true,exportOnly:input.exportOnly===true,needsPhoto,refreshPhoto,participants};
 }

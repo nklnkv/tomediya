@@ -6,7 +6,7 @@ import catalogHashes from './figma-portrait-hashes.json' with {type:'json'};
 import {listProfiles,readComedian} from './comedians.mjs';
 import {loadSheet} from './sources.mjs';
 import {customSet} from './template-library.mjs';
-import {usesGroupPhoto,usesFourPortraits,posterParticipants,sessionPosterRow} from '../sheet-values.mjs';
+import {usesGroupPhoto,portraitSlots,posterParticipants,sessionPosterRow} from '../sheet-values.mjs';
 
 // Group frame 4536:3396, in back-to-front order.
 const layouts={
@@ -37,16 +37,18 @@ async function clearCatalogCanvas(bytes){
   return sharp(data,{raw:{width,height,channels:4}}).png().toBuffer();
 }
 export async function contactSheet(names,source,cellSize){
+  // Match the Figma plugin's slot offsets: two rows, numbered left to right.
+  const columns=names.length===6?3:2;
   const cells=[];
   for(const [i,name] of names.entries()){
     const input=await sharp(await source(name)).resize(cellSize,cellSize,{fit:'cover'}).png().toBuffer();
-    cells.push({input,left:(i%2)*cellSize,top:Math.floor(i/2)*cellSize});
+    cells.push({input,left:(i%columns)*cellSize,top:Math.floor(i/columns)*cellSize});
   }
-  return sharp({create:{width:cellSize*2,height:cellSize*2,channels:3,background:'#181819'}}).composite(cells).png().toBuffer();
+  return sharp({create:{width:cellSize*columns,height:cellSize*2,channels:3,background:'#181819'}}).composite(cells).png().toBuffer();
 }
 export async function renderSource(participants,groupPhoto=false){
   const people=participants.filter(Boolean);
-  if(people.length===4&&!groupPhoto)return contactSheet(people,name=>renderSource([name]),1024);
+  if((people.length===4||people.length===6)&&!groupPhoto)return contactSheet(people,name=>renderSource([name]),1024);
   const slots=layouts[people.length];
   if(people.length!==1&&!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
   const library=listProfiles().map(p=>p.portrait);
@@ -80,9 +82,9 @@ export async function prepareSource(input){
   const row=rows.find(r=>r.row===input.row&&r.name===input.title&&r.date===input.date&&r.time===input.time);
   if(!row)throw Error('Сеанс изменился. Обновите панель.');
   const set=row.template && await customSet(row.template);
-  const four=usesFourPortraits(set?.web?.site?.html);
-  const participants=posterParticipants(sessionPosterRow(row,rows).participants,row.template,four);
-  if(four && participants.length!==4)throw Error('Выберите четырёх комиков для предпросмотра.');
+  const slots=portraitSlots(set?.web?.site?.html);
+  const participants=posterParticipants(sessionPosterRow(row,rows).participants,row.template,slots);
+  if(slots && participants.length!==slots)throw Error(slots===6?'Выберите шесть комиков для предпросмотра.':'Выберите четырёх комиков для предпросмотра.');
   const bytes=await renderSource(participants,usesGroupPhoto(set?.web?.site?.html));
   return {url:'data:image/png;base64,'+bytes.toString('base64'),participants};
 }

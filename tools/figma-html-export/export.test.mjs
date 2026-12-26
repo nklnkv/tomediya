@@ -114,6 +114,79 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   assert.equal(result.files[0].format,'opengraph');
   assert.match(result.files[0].flow.css.background,/^linear-gradient/);
   assert.equal(result.files[0].flow.children[0].role,'name');
+  og.fills=[{...smoke.fills[0],gradientTransform:[[-1,0,1],[0,-1,1]]}];
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  assert.match(result.files[0].flow.css.background,/^conic-gradient\(from -90deg at 50% 50%, rgba\(0,255,255,1\) 0deg,/);
+  for(const count of [4,6]){
+    const portraits=Array.from({length:count},(_,i)=>({
+      ...group('comedian '+(i+1),'NONE',[],100,100),type:'VECTOR',
+      vectorPaths:[{data:'M0 0 L100 0 L100 100 Z'}],fills:[{type:'IMAGE'}]
+    }));
+    const poster=group('Property 1=post','NONE',portraits,1080,1350);
+    poster.type='COMPONENT';poster.parent=important.parent;parents(poster);
+    figma.currentPage.selection=[poster];
+    await figma.ui.onmessage({type:'export'});
+    assert.equal(result.error,undefined);
+    const layers=result.files[0].flow.children;
+    assert.deepEqual(Array.from(layers,layer=>layer.slot),Array.from({length:count},(_,i)=>i+1));
+    for(let i=0;i<count;i++){
+      const {src,css}=layers[i].children[0];
+      assert.equal(src,'{{PHOTO}}');
+      assert.equal(css.width,(count/2*100)+'%');
+      assert.equal(css.height,'200%');
+      assert.equal(css.left,(-100*(i%(count/2)))+'%');
+      assert.equal(css.top,(-100*Math.floor(i/(count/2)))+'%');
+    }
+    if(count===6){
+      portraits.reverse();
+      await figma.ui.onmessage({type:'export'});
+      const sixth=result.files[0].flow.children[0];
+      assert.equal(sixth.slot,6);
+      assert.equal(sixth.children[0].css.left,'-200%');
+
+      const branch=group('illustration','NONE',portraits,300,120);
+      branch.absoluteBoundingBox.x=37.5;
+      portraits[0].absoluteBoundingBox={x:112.5,y:12,width:60,height:60};
+      const quiz=group('Property 1=site','NONE',[text('time','20:00',60),button,branch],375,210);
+      quiz.type='COMPONENT';quiz.parent={type:'COMPONENT_SET',name:'бжв'};parents(quiz);
+      figma.currentPage.selection=[quiz];
+      await figma.ui.onmessage({type:'export'});
+      assert.equal(result.error,undefined);
+      assert.equal(result.title,'большая жирная викторина');
+      quiz.parent.children=[quiz];
+      figma.currentPage.selection=[quiz.parent];
+      await figma.ui.onmessage({type:'export'});
+      assert.equal(result.title,'большая жирная викторина');
+      const tree=result.files[0].flow.children[2];
+      assert.equal(tree.css.width,'min(300px, 100% - 75px)');
+      assert.equal(tree.css['padding-bottom'],'min(120px, 40% - 30px)');
+      assert.equal(tree.children[0].css.left,'25%');
+      assert.equal(tree.children[0].css.top,'10%');
+      assert.equal(tree.children[0].css.width,'20%');
+      assert.equal(tree.children[0].css.height,'50%');
+      assert.equal(tree.children[0].slot,6);
+
+      const copy=group('copy','VERTICAL',[text('description','Подпись',780),text('name','Название',780)],780,78);
+      const row=group('info','HORIZONTAL',[copy],1000,78);
+      const story=group('Property 1=story','NONE',[row,branch],1080,1920);
+      story.type='COMPONENT';story.parent=quiz.parent;parents(story);
+      figma.currentPage.selection=[story];
+      await figma.ui.onmessage({type:'export'});
+      assert.equal(result.error,undefined);
+      const column=result.files[0].flow.children[0].children[0];
+      const caption=column.children[0];
+      assert.equal(caption.css['max-width'],'360px');
+      assert.equal(caption.css.top,undefined);
+      assert.equal(column.css.top,'18px');
+      assert.equal(result.files[0].flow.children[1].css.width,'300px');
+
+      figma.currentPage.selection=[poster];parents(poster);
+      portraits.pop();
+      await figma.ui.onmessage({type:'export'});
+      assert.match(result.error,/comedian 6/);
+    }
+  }
   figma.currentPage.selection=[important];
 
   const heart=group('heart','NONE',[],87,69);
@@ -121,6 +194,20 @@ test('installed Figma plugin keeps nested flow, dynamic title and ticket compone
   const heartSvg=await readFile(new URL('../../publisher/bundled/podkaty/heart.svg',import.meta.url),'utf8');
   const tileSvg=await readFile(new URL('../../publisher/bundled/podkaty/tile.svg',import.meta.url),'utf8');
   heart.exportAsync=async options=>{assert.equal(options.format,'SVG_STRING');return heartSvg;};
+  const illustration=group('illustration','NONE',[{...heart,rotation:30}],90,80);
+  illustration.exportAsync=async options=>{
+    assert.equal(options.useAbsoluteBounds,true);
+    return heartSvg;
+  };
+  inner.children=[illustration];parents(important);
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  const originalArt=result.files[0].flow.children[0].children[0];
+  assert.equal(originalArt.children[0].src,'data:image/svg+xml;base64,'+Buffer.from(heartSvg).toString('base64'));
+  illustration.children.push(text('name','Название',90));parents(important);
+  await figma.ui.onmessage({type:'export'});
+  assert.equal(result.error,undefined);
+  assert.equal(result.files[0].flow.children[0].children[0].children[1].role,'name');
   inner.fills=[{type:'PATTERN',sourceNodeId:'tile',tileType:'RECTANGULAR',spacing:{x:0,y:0},
     opacity:1,scalingFactor:0.25}];
   figma.getNodeByIdAsync=async id=>{assert.equal(id,'tile');return {type:'FRAME',width:400,height:400,

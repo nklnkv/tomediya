@@ -26,6 +26,31 @@ function linearBackground(n,paints) {
   const stops=top.gradientStops.map(stop=>color({color:stop.color,opacity:stop.color.a*top.opacity})+' '+((stop.position-start)*100/range)+'%');
   return 'linear-gradient('+angle+'deg,'+stops.join(',')+')';
 }
+// A transformed angular paint on the frame itself cannot be exported as a
+// bitmap: the frame also contains the editable title, button and portraits.
+// For solid sectors, project the rays through the inverse Figma transform.
+function angularBackground(n,paints) {
+  const paint=paints[paints.length-1];
+  if(paint?.type!=='GRADIENT_ANGULAR' || paint.opacity!==1 || paint.blendMode!=='NORMAL' ||
+      paint.gradientStops.some(s=>s.color.a!==1))return;
+  const [[a,b,c],[d,e,f]]=paint.gradientTransform, det=a*e-b*d;
+  if(!(det>0))return;
+  const cx=(e*(.5-c)-b*(.5-f))/det, cy=(a*(.5-f)-d*(.5-c))/det;
+  const angle=t=>{
+    const x=Math.cos(2*Math.PI*t), y=Math.sin(2*Math.PI*t);
+    return Math.atan2(n.width*(e*x-b*y),-n.height*(a*y-d*x))*180/Math.PI;
+  };
+  const start=angle(0), stops=[];
+  let previous;
+  for(const stop of paint.gradientStops){
+    const ink=color({color:stop.color});
+    if(previous && previous.ink!==ink && stop.position-previous.position>0.00011)return;
+    const at=stop.position===1?360:(angle(stop.position)-start+360)%360;
+    stops.push(ink+' '+at+'deg');
+    previous={ink,position:stop.position};
+  }
+  return 'conic-gradient(from '+start+'deg at '+100*cx+'% '+100*cy+'%, '+stops.join(',')+')';
+}
 function rect(node, frame) {
   const n = node.absoluteBoundingBox, f = frame.absoluteBoundingBox;
   return {x:n.x-f.x, y:n.y-f.y, w:n.width, h:n.height};
@@ -116,6 +141,26 @@ async function artworkSource(node, scale, photo=false, fullBounds=false) {
   const bytes=await node.exportAsync({format:'PNG',constraint:{type:'SCALE',value:scale}});
   return 'data:image/png;base64,'+figma.base64Encode(bytes);
 }
+// A card can be narrower than the Figma component. Scale the entire tree,
+// hooks and portraits together, retaining the gutters around the clock.
+function fitPortraitIllustration(frame,group,css,layers) {
+  const gutter=frame.width-group.width, ratio=group.height/group.width;
+  const parts=group.children.filter(c=>c.visible!==false);
+  if(gutter<0 || parts.length!==layers.length || layers.some(l=>l.css.position!=='absolute'))return;
+  // Percentage padding resolves against the card width. Unlike transforms,
+  // it also works in the site's restricted layout renderer.
+  Object.assign(css,{left:'0',right:'0',margin:'0 auto',
+    width:'min('+px(group.width)+', 100% - '+px(gutter)+')',height:'0',
+    'padding-bottom':'min('+px(group.height)+', '+100*ratio+'% - '+px(gutter*ratio)+')'});
+  layers.forEach((layer,i)=>{
+    const box=rect(parts[i],group);
+    const style=layer.css;
+    delete style.right;
+    delete style.bottom;
+    Object.assign(style,{left:100*box.x/group.width+'%',top:100*box.y/group.height+'%',
+      width:100*box.w/group.width+'%',height:100*box.h/group.height+'%'});
+  });
+}
 // The site card uses the same component at every viewport. Export its children
 // in layout order so that FILL, HUG and constraints survive a content change.
 async function exportFlow(frame,site,iconOnly=false) {
@@ -124,8 +169,20 @@ async function exportFlow(frame,site,iconOnly=false) {
   const name = n => n.name.trim().toLowerCase();
   const isButton = n => name(n).startsWith('button') || /^(кнопка)(?:$|[ _/-])/.test(name(n));
   const isField = n => n.type === 'TEXT' && dynamicNames.includes(name(n));
-  const slot = n => Number(/^comedian ([1-4])$/.exec(name(n))?.[1]||0);
+  const slot = n => Number(/^comedian ([1-6])$/.exec(name(n))?.[1]||0);
+  const slots=[];
+  function collectSlots(parent){
+    for(const child of visible(parent)){
+      if(slot(child))slots.push(slot(child));
+      else collectSlots(child);
+    }
+  }
+  collectSlots(frame);
+  const columns=slots.some(i=>i>4)?3:2;
+  if(columns===3 && slots.sort().join('')!=='123456')
+    throw Error('Для шести портретов нужны видимые слои comedian 1 — comedian 6 без повторов.');
   const templateSet=frame.type==='COMPONENT'?frame.parent:frame.parent?.parent;
+  const quiz=columns===3 && ['бжв','большая жирная викторина'].includes(templateSet?.name?.trim().toLowerCase());
   const groupPhoto = n => name(n)==='group photo'||(templateSet?.name==='битва'&&name(n)==='ellipse 209');
   const photoLayer = n => (groupPhoto(n) || ['photo','people','comedian','rectangle 30','inner'].includes(name(n))) && Array.isArray(n.fills) && n.fills.some(p=>p.type==='IMAGE');
   function dynamic(n) { return isButton(n) || isField(n) || slot(n) || photoLayer(n) || visible(n).some(dynamic); }
@@ -185,13 +242,15 @@ async function exportFlow(frame,site,iconOnly=false) {
       const i=slot(n)-1,side=Math.max(n.width,n.height);
       return {role:'group',slot:i+1,mask:{path:n.vectorPaths[0].data,w:n.width,h:n.height},
         css:{...css,overflow:'hidden'},children:[{role:'image',photo:true,
-          css:{position:'absolute',width:(200*side/n.width)+'%',height:(200*side/n.height)+'%',
-            left:(100*((n.width-side)/2-(i%2)*side)/n.width)+'%',
-            top:(100*((n.height-side)/2-Math.floor(i/2)*side)/n.height)+'%'},src:'{{PHOTO}}'}]};
+          css:{position:'absolute',width:(100*columns*side/n.width)+'%',height:(200*side/n.height)+'%',
+            left:(100*((n.width-side)/2-(i%columns)*side)/n.width)+'%',
+            top:(100*((n.height-side)/2-Math.floor(i/columns)*side)/n.height)+'%'},src:'{{PHOTO}}'}]};
     }
     if (n.type==='TEXT') {
       const text=textInfo(n,frame);
       Object.assign(css,text.css);
+      // Keep the story caption below the branch and to the left of the trunk.
+      if(quiz && purpose(frame)==='story' && role==='description')css['max-width']=px(frame.width/3);
       return {role:role==='group'?'text':role,css,text:n.characters,outline:text.outline};
     }
     const paints=Array.isArray(n.fills)?n.fills.filter(p=>p.visible!==false):[];
@@ -209,9 +268,12 @@ async function exportFlow(frame,site,iconOnly=false) {
     const supported=geometry && simplePaint && !(n.effects||[]).some(e=>e.visible!==false) &&
       (!strokes.length || solidStroke) && !n.isMask &&
       !visible(n).some(c=>c.isMask) && Math.abs(n.rotation||0)<0.001;
-    if (parent && (photoLayer(n) || (!dynamic(n) && !inButton && !supported))) {
+    // Keep an illustration's rotated paths in their shared SVG coordinate
+    // system. Fitting each tightly cropped path into its selection box distorts it.
+    const illustration=!flex && name(n)==='illustration' && 'children' in n;
+    if (parent && (photoLayer(n) || (!dynamic(n) && !inButton && (!supported || illustration)))) {
       const photo=photoLayer(n);
-      const src=await artworkSource(n,site?2:1,photo,openGraph && !n.rotation);
+      const src=await artworkSource(n,site?2:1,photo,(openGraph || illustration) && !n.rotation);
       // A replaced element with auto dimensions uses its intrinsic bitmap size.
       // Let a normal layout box resolve all four insets before sizing the image.
       const imageCss={position:'absolute',left:'0',top:'0',width:'100%',height:'100%'};
@@ -251,6 +313,7 @@ async function exportFlow(frame,site,iconOnly=false) {
         if(styles[key] && !/var\(|url\(/.test(styles[key]))css[key]=styles[key];
       }
       if(solidBase && simplePaint)css.background=color(solidBase);
+      if(!parent && !simplePaint)css.background=angularBackground(n,paints)||css.background;
       if(openGraph && !parent && !simplePaint && !css.background)css.background=linearBackground(n,paints);
       if(tiled) {
         const paint=pattern;
@@ -266,6 +329,11 @@ async function exportFlow(frame,site,iconOnly=false) {
       } else if(paints.length && !css.background)throw Error('Вынесите заливку «'+n.name+'» в отдельный декоративный слой.');
       if(n.clipsContent)css.overflow='hidden';
       const children=await Promise.all(visible(n).map(c=>visit(c,n,inButton||isButton(n))));
+      if(quiz && site && parent===frame && illustration && children.filter(c=>c.slot).length===6)
+        fitPortraitIllustration(frame,n,css,children);
+      // Move the story text together so descenders retain the original gap.
+      if(quiz && purpose(frame)==='story' && css.position==='relative' &&
+          children.some(c=>c.role==='description') && children.some(c=>c.role==='name')) css.top='18px';
       if(solidStroke){
         // Paint separately from the flex box: a Figma stroke does not add HTML padding.
         delete css.border;
@@ -370,6 +438,10 @@ figma.ui.onmessage=async msg=>{
     const selection=figma.currentPage.selection;
     const set=frames[0].parent;
     if(frames.some(f=>f.parent.type==='COMPONENT_SET'&&f.parent!==set))throw Error('Выберите варианты одного шаблона.');
-    figma.ui.postMessage({files,title:selection.length===1?selection[0].name:set.type==='COMPONENT_SET'?set.name:'Шаблоны афиш'});
+    // Keep the filename used by the panel on a second export of the abbreviated set.
+    const title=set.type==='COMPONENT_SET'&&set.name.trim().toLowerCase()==='бжв'
+      ? 'большая жирная викторина'
+      : selection.length===1?selection[0].name:set.type==='COMPONENT_SET'?set.name:'Шаблоны афиш';
+    figma.ui.postMessage({files,title});
   }catch(e){figma.ui.postMessage({error:String(e.message||e)});}
 };

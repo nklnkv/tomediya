@@ -12,6 +12,7 @@ export async function installBundledTemplates({restoreFourComedians=false}={}){
     await install('шоу для женщин','womens-show.zip','.installed-womens-show-v1');
     await install('съёмка сольника','solo-recording.zip','.installed-solo-recording-v1');
     await install('денежный стендап','money-standup.zip','.installed-money-standup-v1');
+    await install('большая жирная викторина','bzhv.zip','.installed-bzhv-v1');
     await updateFormats('съёмка сольника','solo-recording','.updated-solo-recording-site-v2',{site:'e3336a2eade78221e8bdd0b4bf26279496a59396d36bca84dcc991c150d2c181'});
     const icons=[
       ['съёмка сольника','solo-recording','19cb30b1fb253a2df3fda36a0cfd81c3e8bfc79aec2a94fbacb423cc6fe14695'],
@@ -60,7 +61,7 @@ async function updateFormats(key,bundle,markerName,originalHashes){
 async function install(name,filename,markerName){
   const directory=templateDirectory(),marker=join(directory,markerName);
   if(await access(marker).then(()=>true,error=>{if(error.code!=='ENOENT')throw error;return false;}))return;
-  if(!(await listTemplates()).some(entry=>entry.key.trim().toLowerCase()===name)){
+  if(!(await listTemplates()).some(entry=>entry.key.trim().replace(/\s+/g,' ').toLocaleLowerCase('ru')===name)){
     const archive=await readFile(new URL(filename,import.meta.url),'base64');
     await manageTemplate({name,action:'bundle',archive,apply:true,revision:'new'});
   }

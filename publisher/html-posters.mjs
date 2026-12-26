@@ -22,12 +22,22 @@ function embeddedVector(value){
 export function validateHtml(source,{requireName=true}={}){
   if(typeof source!=='string'||Buffer.byteLength(source)>2_000_000)throw Error('Нужен HTML до 2 МБ на формат.');
   const tree=parseFragment(source);
+  const slots=[],photos=[];
+  let groupPhoto=false;
   let title=false;
   walk(tree,node=>{
     if(!node.tagName)return;
     if(node.tagName==='meta'&&node.attrs.length===1&&attribute(node,'charset')?.toLowerCase()==='utf-8')return;
     if(!elements.has(node.tagName))throw Error('Неподдерживаемый элемент: '+node.tagName);
+    const slot=attribute(node,'data-portrait-slot');
+    if(slot!==undefined)slots.push(slot);
+    if(attribute(node,'data-photo-composition')==='group-four')groupPhoto=true;
     for(const attr of node.attrs){
+      if((attr.name==='src'||attr.name==='href')&&attr.value==='{{PHOTO}}'){
+        let parent=node;
+        while(parent&&attribute(parent,'data-portrait-slot')===undefined)parent=parent.parentNode;
+        photos.push(parent&&attribute(parent,'data-portrait-slot'));
+      }
       if(/^on/i.test(attr.name)||['srcset','base','is'].includes(attr.name))throw Error('Нужен статический HTML без обработчиков.');
       if(['href','src'].includes(attr.name)&&!(node.tagName==='img'&&attr.name==='src'&&embeddedVector(attr.value))&&!/^#[\w.-]+$|^\{\{PHOTO\}\}$|^data:image\/(png|jpeg|webp);base64,[\w+/=\s]+$/.test(attr.value))throw Error('Изображения встраиваются в HTML; фото участников обозначается {{PHOTO}}.');
     }
@@ -41,6 +51,9 @@ export function validateHtml(source,{requireName=true}={}){
     const localStyles=withoutVectorTiles.replace(/url\(\s*["']?data:image\/png;base64,[A-Za-z0-9+/=]+["']?\s*\)/gi,'');
     if(/@import|url\(\s*['"]?(?!#)[a-z]+:/i.test(localStyles))throw Error('Используйте локальные стили и встроенную графику.');
   });
+  if(slots.some(slot=>!/^[1-4]$/.test(slot))&&
+      (slots.sort().join(',')!=='1,2,3,4,5,6'||groupPhoto||photos.sort().join(',')!=='1,2,3,4,5,6'))
+    throw Error('Для шести портретов нужны слоты с 1 по 6 без повторов и по одному {{PHOTO}} на слот.');
   if(requireName&&!title)throw Error('Добавьте в заголовок data-field="name".');
 }
 // Drop wrappers that served only as the background or stroke of a schedule label.

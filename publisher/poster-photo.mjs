@@ -12,6 +12,16 @@ async function optionalFile(path){
   try{return await readFile(path);}catch(e){if(e.code!=='ENOENT')throw e;}
 }
 const cacheFile=key=>join(folder,createHash('sha256').update(key).digest('hex')+'.png');
+export async function editPortraitSheet(names,source,edit){
+  // Catch a missing sixth portrait before paying for the first five.
+  const ready=new Map();
+  if(names.length===6)for(const name of names)ready.set(name,await source(name));
+  return contactSheet(names,async name=>{
+    const input=ready.get(name)??await source(name);
+    ready.delete(name);
+    return edit(input);
+  },1024);
+}
 async function loadOrCreate(names,key,keys,refresh,hooks,session){
   const file=cacheFile(key);
   if(!refresh||session.photoSource){
@@ -20,8 +30,8 @@ async function loadOrCreate(names,key,keys,refresh,hooks,session){
       if(saved){await hooks.save(saved);return saved;}
     }
   }
-  const photo=names.length===4&&!session.groupPhoto
-    ? await contactSheet(names,async name=>editPortrait(await renderSource([name]),hooks.submitting,'сольный концерт',false,session.photoProvider),1024)
+  const photo=(names.length===4||names.length===6)&&!session.groupPhoto
+    ? await editPortraitSheet(names,name=>renderSource([name]),input=>editPortrait(input,hooks.submitting,'сольный концерт',false,session.photoProvider))
     : await editPortrait(await renderSource(names,session.groupPhoto),hooks.submitting,session.template,session.groupPhoto,session.photoProvider);
   await hooks.save(photo);
   await mkdir(folder,{recursive:true});

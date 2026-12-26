@@ -1,5 +1,6 @@
 import {posterDocument} from './render-posters.mjs';
 import {join} from 'node:path';
+import {readFile} from 'node:fs/promises';
 import {posterPhotoDirectory} from '../card-data-paths.mjs';
 import {previewHtml} from './poster-preview.mjs';
 import {existingPhoto,previewPhotoFile} from './poster-photo.mjs';
@@ -7,14 +8,21 @@ import {capture,launchRenderer} from './html-posters.mjs';
 import {posterPixels} from './poster-pixels.mjs';
 import {loadSheet} from './sources.mjs';
 import {normalizeName,checkLineup} from './model.mjs';
-import {usesGroupPhoto,usesFourPortraits,sessionPosterRow} from '../sheet-values.mjs';
+import {usesGroupPhoto,portraitSlots,sessionPosterRow} from '../sheet-values.mjs';
 
-export async function templateFourPhoto(template,html){
+export async function templatePortraitPhoto(template,html){
+  const slots=portraitSlots(html);
   const {rows}=await loadSheet();
   for(const row of rows){
-    if(row.template!==template||row.participants.length!==4)continue;
+    if(row.template!==template||row.participants.length!==slots)continue;
     const photo=await existingPhoto(row.participants,{...row,groupPhoto:usesGroupPhoto(html)});
     if(photo)return 'data:image/png;base64,'+photo.toString('base64');
+  }
+  // A sample from the design is for the catalog only. Never cache or publish
+  // it as an actual session's photo.
+  if(slots===6&&normalizeName(template)==='большая жирная викторина'){
+    const sample=await readFile(new URL('./bundled/bzhv-preview.webp',import.meta.url));
+    return 'data:image/webp;base64,'+sample.toString('base64');
   }
   return 'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
 }
@@ -32,7 +40,8 @@ async function posterMarkup(row,input,exportPng){
   if(!html.includes('{{PHOTO}}'))return {html,size};
   const session={...row,groupPhoto:usesGroupPhoto(html)};
   const resolvePhoto=exportPng?existingPhoto:previewPhotoFile;
-  const photo=usesFourPortraits(html)&&participants.length!==4?null:await resolvePhoto(participants,session);
+  const slots=portraitSlots(html);
+  const photo=slots&&participants.length!==slots?null:await resolvePhoto(participants,session);
   if(photo)return {html,size,photo};
   if(exportPng)throw Error('Для этой афиши требуется фото. Нажмите «Обновить фото» в карточке сеанса.');
   const placeholder=html.replaceAll('{{PHOTO}}','data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=')

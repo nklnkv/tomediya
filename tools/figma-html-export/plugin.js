@@ -6583,6 +6583,27 @@
     const stops = top.gradientStops.map((stop) => color({ color: stop.color, opacity: stop.color.a * top.opacity }) + " " + (stop.position - start) * 100 / range + "%");
     return "linear-gradient(" + angle + "deg," + stops.join(",") + ")";
   }
+  function angularBackground(n, paints) {
+    const paint2 = paints[paints.length - 1];
+    if ((paint2 == null ? void 0 : paint2.type) !== "GRADIENT_ANGULAR" || paint2.opacity !== 1 || paint2.blendMode !== "NORMAL" || paint2.gradientStops.some((s) => s.color.a !== 1)) return;
+    const [[a, b, c], [d, e, f]] = paint2.gradientTransform, det = a * e - b * d;
+    if (!(det > 0)) return;
+    const cx = (e * (0.5 - c) - b * (0.5 - f)) / det, cy = (a * (0.5 - f) - d * (0.5 - c)) / det;
+    const angle = (t) => {
+      const x = Math.cos(2 * Math.PI * t), y = Math.sin(2 * Math.PI * t);
+      return Math.atan2(n.width * (e * x - b * y), -n.height * (a * y - d * x)) * 180 / Math.PI;
+    };
+    const start = angle(0), stops = [];
+    let previous;
+    for (const stop of paint2.gradientStops) {
+      const ink = color({ color: stop.color });
+      if (previous && previous.ink !== ink && stop.position - previous.position > 11e-5) return;
+      const at = stop.position === 1 ? 360 : (angle(stop.position) - start + 360) % 360;
+      stops.push(ink + " " + at + "deg");
+      previous = { ink, position: stop.position };
+    }
+    return "conic-gradient(from " + start + "deg at " + 100 * cx + "% " + 100 * cy + "%, " + stops.join(",") + ")";
+  }
   function rect(node, frame) {
     const n = node.absoluteBoundingBox, f = frame.absoluteBoundingBox;
     return { x: n.x - f.x, y: n.y - f.y, w: n.width, h: n.height };
@@ -6695,8 +6716,33 @@
     const bytes = await node.exportAsync({ format: "PNG", constraint: { type: "SCALE", value: scale } });
     return "data:image/png;base64," + figma.base64Encode(bytes);
   }
+  function fitPortraitIllustration(frame, group, css, layers) {
+    const gutter = frame.width - group.width, ratio = group.height / group.width;
+    const parts = group.children.filter((c) => c.visible !== false);
+    if (gutter < 0 || parts.length !== layers.length || layers.some((l) => l.css.position !== "absolute")) return;
+    Object.assign(css, {
+      left: "0",
+      right: "0",
+      margin: "0 auto",
+      width: "min(" + px(group.width) + ", 100% - " + px(gutter) + ")",
+      height: "0",
+      "padding-bottom": "min(" + px(group.height) + ", " + 100 * ratio + "% - " + px(gutter * ratio) + ")"
+    });
+    layers.forEach((layer, i) => {
+      const box = rect(parts[i], group);
+      const style = layer.css;
+      delete style.right;
+      delete style.bottom;
+      Object.assign(style, {
+        left: 100 * box.x / group.width + "%",
+        top: 100 * box.y / group.height + "%",
+        width: 100 * box.w / group.width + "%",
+        height: 100 * box.h / group.height + "%"
+      });
+    });
+  }
   async function exportFlow(frame, site, iconOnly = false) {
-    var _a;
+    var _a, _b;
     const align = { MIN: "flex-start", MAX: "flex-end", CENTER: "center", SPACE_BETWEEN: "space-between", BASELINE: "baseline" };
     const visible = (n) => (n.children || []).filter((c) => c.visible !== false && !(iconOnly && n === frame && name(c) === "border"));
     const name = (n) => n.name.trim().toLowerCase();
@@ -6704,9 +6750,21 @@
     const isField = (n) => n.type === "TEXT" && dynamicNames.includes(name(n));
     const slot = (n) => {
       var _a2;
-      return Number(((_a2 = /^comedian ([1-4])$/.exec(name(n))) == null ? void 0 : _a2[1]) || 0);
+      return Number(((_a2 = /^comedian ([1-6])$/.exec(name(n))) == null ? void 0 : _a2[1]) || 0);
     };
+    const slots = [];
+    function collectSlots(parent) {
+      for (const child of visible(parent)) {
+        if (slot(child)) slots.push(slot(child));
+        else collectSlots(child);
+      }
+    }
+    collectSlots(frame);
+    const columns = slots.some((i) => i > 4) ? 3 : 2;
+    if (columns === 3 && slots.sort().join("") !== "123456")
+      throw Error("\u0414\u043B\u044F \u0448\u0435\u0441\u0442\u0438 \u043F\u043E\u0440\u0442\u0440\u0435\u0442\u043E\u0432 \u043D\u0443\u0436\u043D\u044B \u0432\u0438\u0434\u0438\u043C\u044B\u0435 \u0441\u043B\u043E\u0438 comedian 1 \u2014 comedian 6 \u0431\u0435\u0437 \u043F\u043E\u0432\u0442\u043E\u0440\u043E\u0432.");
     const templateSet = frame.type === "COMPONENT" ? frame.parent : (_a = frame.parent) == null ? void 0 : _a.parent;
+    const quiz = columns === 3 && ["\u0431\u0436\u0432", "\u0431\u043E\u043B\u044C\u0448\u0430\u044F \u0436\u0438\u0440\u043D\u0430\u044F \u0432\u0438\u043A\u0442\u043E\u0440\u0438\u043D\u0430"].includes((_b = templateSet == null ? void 0 : templateSet.name) == null ? void 0 : _b.trim().toLowerCase());
     const groupPhoto = (n) => name(n) === "group photo" || (templateSet == null ? void 0 : templateSet.name) === "\u0431\u0438\u0442\u0432\u0430" && name(n) === "ellipse 209";
     const photoLayer = (n) => (groupPhoto(n) || ["photo", "people", "comedian", "rectangle 30", "inner"].includes(name(n))) && Array.isArray(n.fills) && n.fills.some((p) => p.type === "IMAGE");
     function dynamic(n) {
@@ -6723,7 +6781,7 @@
     if (site) collectButtons(frame);
     if (site && (buttons.length !== 1 || !("children" in buttons[0]))) throw Error("\u0412 site \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0432\u0438\u0434\u0438\u043C\u044B\u0439 \u0444\u0440\u0435\u0439\u043C \u043A\u043D\u043E\u043F\u043A\u0438 \u0441 \u0438\u043C\u0435\u043D\u0435\u043C button.");
     async function visit(n, parent, inButton) {
-      var _a2, _b, _c, _d, _e, _f;
+      var _a2, _b2, _c, _d, _e, _f;
       const css = { "box-sizing": "border-box", "min-width": "0", "min-height": "0" };
       const role = site && buttons.includes(n) ? "button" : isField(n) ? name(n) : "group";
       const flex = ["HORIZONTAL", "VERTICAL"].includes(n.layoutMode);
@@ -6771,7 +6829,7 @@
         }
       }
       if (slot(n)) {
-        if (((_b = n.vectorPaths) == null ? void 0 : _b.length) !== 1) throw Error("\u0414\u043B\u044F \xAB" + n.name + "\xBB \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0437\u0430\u043C\u043A\u043D\u0443\u0442\u044B\u0439 \u0432\u0435\u043A\u0442\u043E\u0440\u043D\u044B\u0439 \u043A\u043E\u043D\u0442\u0443\u0440.");
+        if (((_b2 = n.vectorPaths) == null ? void 0 : _b2.length) !== 1) throw Error("\u0414\u043B\u044F \xAB" + n.name + "\xBB \u043D\u0443\u0436\u0435\u043D \u043E\u0434\u0438\u043D \u0437\u0430\u043C\u043A\u043D\u0443\u0442\u044B\u0439 \u0432\u0435\u043A\u0442\u043E\u0440\u043D\u044B\u0439 \u043A\u043E\u043D\u0442\u0443\u0440.");
         const i = slot(n) - 1, side = Math.max(n.width, n.height);
         return {
           role: "group",
@@ -6783,10 +6841,10 @@
             photo: true,
             css: {
               position: "absolute",
-              width: 200 * side / n.width + "%",
+              width: 100 * columns * side / n.width + "%",
               height: 200 * side / n.height + "%",
-              left: 100 * ((n.width - side) / 2 - i % 2 * side) / n.width + "%",
-              top: 100 * ((n.height - side) / 2 - Math.floor(i / 2) * side) / n.height + "%"
+              left: 100 * ((n.width - side) / 2 - i % columns * side) / n.width + "%",
+              top: 100 * ((n.height - side) / 2 - Math.floor(i / columns) * side) / n.height + "%"
             },
             src: "{{PHOTO}}"
           }]
@@ -6795,6 +6853,7 @@
       if (n.type === "TEXT") {
         const text = textInfo(n, frame);
         Object.assign(css, text.css);
+        if (quiz && purpose(frame) === "story" && role === "description") css["max-width"] = px(frame.width / 3);
         return { role: role === "group" ? "text" : role, css, text: n.characters, outline: text.outline };
       }
       const paints = Array.isArray(n.fills) ? n.fills.filter((p) => p.visible !== false) : [];
@@ -6807,9 +6866,10 @@
       const weight = n.strokeWeight;
       const solidStroke = geometry2 && strokes.length === 1 && strokes[0].type === "SOLID" && Number.isFinite(weight) && weight > 0 && !((_d = n.dashPattern) == null ? void 0 : _d.length) && ["strokeTopWeight", "strokeRightWeight", "strokeBottomWeight", "strokeLeftWeight"].every((key) => n[key] === void 0 || n[key] === weight);
       const supported = geometry2 && simplePaint && !(n.effects || []).some((e) => e.visible !== false) && (!strokes.length || solidStroke) && !n.isMask && !visible(n).some((c) => c.isMask) && Math.abs(n.rotation || 0) < 1e-3;
-      if (parent && (photoLayer(n) || !dynamic(n) && !inButton && !supported)) {
+      const illustration = !flex && name(n) === "illustration" && "children" in n;
+      if (parent && (photoLayer(n) || !dynamic(n) && !inButton && (!supported || illustration))) {
         const photo = photoLayer(n);
-        const src = await artworkSource(n, site ? 2 : 1, photo, openGraph && !n.rotation);
+        const src = await artworkSource(n, site ? 2 : 1, photo, (openGraph || illustration) && !n.rotation);
         const imageCss = { position: "absolute", left: "0", top: "0", width: "100%", height: "100%" };
         const layer = { role: "group", css, children: [{ role: "image", css: imageCss, src, photo }] };
         if (photo) {
@@ -6854,6 +6914,7 @@
           if (styles[key] && !/var\(|url\(/.test(styles[key])) css[key] = styles[key];
         }
         if (solidBase && simplePaint) css.background = color(solidBase);
+        if (!parent && !simplePaint) css.background = angularBackground(n, paints) || css.background;
         if (openGraph && !parent && !simplePaint && !css.background) css.background = linearBackground(n, paints);
         if (tiled) {
           const paint2 = pattern;
@@ -6869,6 +6930,9 @@
         } else if (paints.length && !css.background) throw Error("\u0412\u044B\u043D\u0435\u0441\u0438\u0442\u0435 \u0437\u0430\u043B\u0438\u0432\u043A\u0443 \xAB" + n.name + "\xBB \u0432 \u043E\u0442\u0434\u0435\u043B\u044C\u043D\u044B\u0439 \u0434\u0435\u043A\u043E\u0440\u0430\u0442\u0438\u0432\u043D\u044B\u0439 \u0441\u043B\u043E\u0439.");
         if (n.clipsContent) css.overflow = "hidden";
         const children = await Promise.all(visible(n).map((c) => visit(c, n, inButton || isButton(n))));
+        if (quiz && site && parent === frame && illustration && children.filter((c) => c.slot).length === 6)
+          fitPortraitIllustration(frame, n, css, children);
+        if (quiz && purpose(frame) === "story" && css.position === "relative" && children.some((c) => c.role === "description") && children.some((c) => c.role === "name")) css.top = "18px";
         if (solidStroke) {
           delete css.border;
           const outside = n.strokeAlign === "OUTSIDE" ? weight : n.strokeAlign === "CENTER" ? weight / 2 : 0;
@@ -6984,7 +7048,8 @@
       const selection = figma.currentPage.selection;
       const set = frames[0].parent;
       if (frames.some((f) => f.parent.type === "COMPONENT_SET" && f.parent !== set)) throw Error("\u0412\u044B\u0431\u0435\u0440\u0438\u0442\u0435 \u0432\u0430\u0440\u0438\u0430\u043D\u0442\u044B \u043E\u0434\u043D\u043E\u0433\u043E \u0448\u0430\u0431\u043B\u043E\u043D\u0430.");
-      figma.ui.postMessage({ files, title: selection.length === 1 ? selection[0].name : set.type === "COMPONENT_SET" ? set.name : "\u0428\u0430\u0431\u043B\u043E\u043D\u044B \u0430\u0444\u0438\u0448" });
+      const title = set.type === "COMPONENT_SET" && set.name.trim().toLowerCase() === "\u0431\u0436\u0432" ? "\u0431\u043E\u043B\u044C\u0448\u0430\u044F \u0436\u0438\u0440\u043D\u0430\u044F \u0432\u0438\u043A\u0442\u043E\u0440\u0438\u043D\u0430" : selection.length === 1 ? selection[0].name : set.type === "COMPONENT_SET" ? set.name : "\u0428\u0430\u0431\u043B\u043E\u043D\u044B \u0430\u0444\u0438\u0448";
+      figma.ui.postMessage({ files, title });
     } catch (e) {
       figma.ui.postMessage({ error: String(e.message || e) });
     }

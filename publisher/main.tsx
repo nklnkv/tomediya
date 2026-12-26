@@ -289,7 +289,7 @@ function App(){
       const uncertain=related.filter(j=>j.phase==='uncertain');
       if(uncertain.length){
         const reason=uncertain.map(j=>j.error).filter(Boolean).join('\n');
-        const action=slots===4&&!selectedTemplate?.groupPhoto?'Заново обработать все 4 портрета':'Обновить фото';
+        const action=slots===6?'Заново обработать все 6 портретов':slots===4&&!selectedTemplate?.groupPhoto?'Заново обработать все 4 портрета':'Обновить фото';
         if(!window.confirm((reason||'Предыдущий запрос мог быть оплачен.')+'\n\n'+action+' через '+photoService+' с возможным повторным списанием?'))return;
       }
       const label=g.title+' · '+r.date+' '+r.time;
@@ -302,11 +302,11 @@ function App(){
     }
     return <>
       {scope==='qtickets'&&publishButton&&<div className="tools">{publishButton}</div>}
-      {usesPhoto&&missingSlots&&<Text variant="caption-2">Выберите четырёх комиков в составе сеанса, затем обновите фото.</Text>}
+      {usesPhoto&&missingSlots&&<Text variant="caption-2">Выберите {slots===6?'шесть':'четырёх'} комиков в составе сеанса, затем обновите фото.</Text>}
       {usesPhoto&&job&&job.phase!=='done'&&job.phase!=='upload'&&<Text role="status" variant="caption-2">{jobLabel(job)}</Text>}
       {apps.length>0&&<div className="poster-actions-row">
         <PosterGallery apps={apps} row={r.row} template={template} title={g.title} version={[g.editRevision,selectedTemplate?.id,photoVersion].join('-')}/>
-        {usesPhoto&&<Tooltip content={(selectedTemplate?.groupPhoto?'Обновить общее фото · 1 запрос':slots===4?'Обновить 4 портрета · 4 запроса':'Обновить фото')+' · '+photoService}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
+        {usesPhoto&&<Tooltip content={(selectedTemplate?.groupPhoto?'Обновить общее фото · 1 запрос':slots===6?'Обновить 6 портретов · 6 запросов':slots===4?'Обновить 4 портрета · 4 запроса':'Обновить фото')+' · '+photoService}><Button className="photo-refresh" aria-label="Обновить фото" loading={preparing} disabled={busy||preparing||missingSlots}
           onClick={()=>void refreshPhoto()}><Icon data={ArrowRotateRight} size={16}/></Button></Tooltip>}
       </div>}
     </>;

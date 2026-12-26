@@ -29,9 +29,9 @@ import {backupBeforeProfiles,backupSchedule} from './schedule-backup.mjs';
 import {importantOrder,saveImportantOrder,displayParticipant,initializeSchedule,editSchedule,editorData,renameTemplate,isEventDraft,deleteEventDraft,deactivateSession,deleteUnpublishedSession} from './schedule-db.mjs';
 import {posterThumbnail} from './poster-thumbnail.mjs';
 import {photoVersion,previewFont,previewWebp} from './poster-preview.mjs';
-import {livePoster,eventPosterInput,templateFourPhoto} from './live-posters.mjs';
+import {livePoster,eventPosterInput,templatePortraitPhoto} from './live-posters.mjs';
 import {weekAssets} from './week-assets.mjs';
-import {usesFourPortraits} from '../sheet-values.mjs';
+import {portraitSlots} from '../sheet-values.mjs';
 import {prepareSource} from './photo-source.mjs';
 import {initializeComedians,listProfiles,saveProfile,listComedians,readComedian,addComedian,replacePortrait} from './comedians.mjs';
 
@@ -147,7 +147,7 @@ const server=http.createServer(async(req,res)=>{
       if(!layout)return json(404,{error:'Макет отсутствует.'});
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Content-Security-Policy':webPolicy,'Cache-Control':'no-store'});
       let photo='/event-cards/comedian.png';
-      if(usesFourPortraits(layout.html))photo=await templateFourPhoto(key,layout.html);
+      if(portraitSlots(layout.html))photo=await templatePortraitPhoto(key,layout.html);
       else if(format==='banner'&&layout.html.includes('{{PHOTO}}')){
         const source=await readFile(new URL('../public/event-cards/comedian.png',import.meta.url));
         const thumbnail=await sharp(source).resize({width:688}).webp().toBuffer();
@@ -161,7 +161,7 @@ const server=http.createServer(async(req,res)=>{
       if(template?.hasOpenGraph && params.get('format')==='opengraph'){
         const layout=(await customSet(template.key))?.web?.opengraph??bundledOpenGraph(template.key)??bundledOpenGraph(template.siteLayout);
         let photo='/event-cards/comedian.png';
-        if(usesFourPortraits(layout.html))photo=await templateFourPhoto(template.key,layout.html);
+        if(portraitSlots(layout.html))photo=await templatePortraitPhoto(template.key,layout.html);
         return sendPosterHtml(previewDocument(layout.html.replaceAll('{{PHOTO}}',photo)));
       }
       const app=template?.applications.find(a=>a.key===params.get('format'));
@@ -169,7 +169,7 @@ const server=http.createServer(async(req,res)=>{
       let html=await renderVariant(template.key,app.key);
       if(html.includes('{{PHOTO}}')){
         const names=await listComedians();
-        const photo=usesFourPortraits(html)?await templateFourPhoto(template.key,html):names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
+        const photo=portraitSlots(html)?await templatePortraitPhoto(template.key,html):names.length?'data:image/png;base64,'+(await readComedian(names[0])).toString('base64'):'data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=';
         html=html.replaceAll('{{PHOTO}}',photo);
       }
       return sendPosterHtml(html);
