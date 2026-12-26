@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Alert,Button,ClipboardButton,Dialog,Label,PasswordInput,Provider,Spin,Text,TextInput} from '@gravity-ui/uikit';
+import {Alert,Button,Checkbox,ClipboardButton,Dialog,Label,PasswordInput,Provider,Spin,Text,TextInput} from '@gravity-ui/uikit';
 import '@gravity-ui/uikit/styles/fonts.css';
 import '@gravity-ui/uikit/styles/styles.css';
 import './panel-base.css';
@@ -10,7 +10,10 @@ import logo from './admin-logo.svg';
 type Member={name:string;active:number};
 type Setup={seed:string;qr:string;name:string};
 type Reader={id:string;expiresAt:number;fingerprint?:string;renewable:boolean};
-type Screen={screen:'login'|'setup'|'team'|'reader';name?:string;members?:Member[];inviteUntil?:number;
+type Assistant={publicKey:string;scopes:string[];expiresAt:number};
+type AssistantEvent={at:number;action:string;target:string;result:string};
+type Screen={screen:'login'|'setup'|'team'|'reader'|'assistant';name?:string;members?:Member[];inviteUntil?:number;
+  canManageAssistant?:boolean;assistant?:Assistant|null;assistantRevision?:string;assistantHistory?:AssistantEvent[];
   canManageReader?:boolean;reader?:Reader|null;readerRevision?:string;freshUntil?:number};
 const initial:Screen=JSON.parse(document.getElementById('account-data')!.textContent!);
 const invitation=location.hash.slice(1);
@@ -18,15 +21,23 @@ const readerLink=/^[0-9a-f]{64}$/.test(invitation)?invitation:'';
 const readerLogin=initial.screen==='login'&&location.origin==='https://panel.tomediya.ru'&&
   new URLSearchParams(location.search).get('next')==='vk-reader';
 const readerPage='/account/vk-reader';
+const assistantPage='/account/assistant';
+const assistantLink=/^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(invitation)?invitation:'';
+const assistantLogin=initial.screen==='login'&&location.origin==='https://panel.tomediya.ru'&&
+  new URLSearchParams(location.search).get('next')==='assistant';
+const assistantHash=invitation?'#'+(assistantLink||'invalid'):'';
 if(invitation)history.replaceState(null,'',location.pathname);
+// A second pairing link opened in this tab changes only the fragment.
+if(initial.screen==='assistant')window.addEventListener('hashchange',()=>{if(location.hash)location.reload();});
 
 async function post(action:string,data:Record<string,string>={}){
   const response=await fetch('/account/'+action,{method:'POST',body:new URLSearchParams(data)});
   const result=await response.json().catch(()=>null);
   if(!result)throw Error('Панель временно недоступна. Повторите попытку позже.');
-  if((action==='invite'||action==='vk-reader')&&response.status===428)return {needsCode:true};
+  if((action==='invite'||action==='vk-reader'||action==='assistant')&&response.status===428)return {needsCode:true};
   if(!response.ok){
     if(response.status===401&&initial.screen==='reader')location.replace('/account/login?next=vk-reader'+(readerLink?'#'+readerLink:''));
+    if(response.status===401&&initial.screen==='assistant')location.replace('/account/login?next=assistant'+(data.publicKey?'#'+data.publicKey:''));
     if(response.status===401&&initial.screen==='team')location.replace('/account/login');
     throw Error(result.error||'Не удалось выполнить запрос.');
   }
@@ -96,6 +107,7 @@ function Login({setup}:{setup:boolean}){
   return <section className={'access-card auth-form'+(details?' enrollment':'')}>
     <Text as="h1" variant="header-2">{setup?'Настройка входа':'Вход в панель'}</Text>
     {readerLogin&&<Text color="secondary">Войдите, чтобы настроить доступ к VK Рекламе.</Text>}
+    {assistantLogin&&<Text color="secondary">Войдите, чтобы настроить доступ к панели из чата.</Text>}
     {loadError?<><Message error={loadError}/><Button href="/account/login">Ко входу</Button></>:setup&&!details?<Spin/>:
       <div className="auth-columns">
         {details&&<div className="auth-factor"><Text as="h2" variant="subheader-2">Добавьте аккаунт {details.name}</Text>
@@ -106,7 +118,7 @@ function Login({setup}:{setup:boolean}){
         <form className="auth-fields" onSubmit={e=>{e.preventDefault();const data=values(e.currentTarget);
           void action.run(async()=>{
             await post(setup?'enroll':'login',details?{...data,invite:invitation,seed:details.seed}:data);
-            location.replace(readerLogin?readerPage+(readerLink?'#'+readerLink:''):'/');
+            location.replace(assistantLogin?assistantPage+assistantHash:readerLogin?readerPage+(readerLink?'#'+readerLink:''):'/');
           });}}>
           {setup?<Text as="h2" variant="subheader-2">Задайте пароль и подтвердите вход</Text>:<LoginField/>}
           <Credentials fresh={setup} login={details?.name}/><Message error={action.error}/>
@@ -190,6 +202,127 @@ function ReaderAccess(){
     </Dialog>
   </section>;
 }
+const assistantScopes=[
+  ['read','Читать расписание, данные комиков и шаблоны, скачивать афиши'],
+  ['edit','Менять расписание, данные комиков, фото и шаблоны без удаления'],
+  ['publish','Публиковать в Qtickets и выгружать афиши на Google Диск'],
+  ['generate','Запускать платную обработку фото'],
+];
+const checkCode=(key:string)=>key.slice(0,8)+'…'+key.slice(-8);
+const assistantActions:Record<string,string>={
+  'assistant:grant':'Настройка доступа','assistant:revoke':'Отзыв доступа',
+  'GET /api/assistant-status':'Проверка доступа','GET /api/schedule':'Расписание',
+  'GET /api/schedule-record':'Карточка сеанса','GET /api/preview':'Предпросмотр публикации',
+  'GET /api/important-order':'Порядок важных событий','GET /api/templates':'Шаблоны',
+  'GET /api/comedian-profiles':'Профили комиков','GET /api/comedians':'Комики',
+  'GET /api/poster-jobs':'Статус обработки афиш','GET /api/poster-thumbnail':'Миниатюра афиши',
+  'GET /api/drive-status':'Проверка связи с Диском','POST /api/publish':'Публикация мероприятия',
+  'POST /api/publish-session':'Публикация сеанса','POST /api/publish-cover':'Публикация обложки',
+  'POST /api/update-event-field':'Правка в Qtickets','POST /api/export-poster':'Скачивание афиши',
+  'POST /api/important-order':'Изменение порядка важных событий','POST /api/import-event-description':'Импорт описания',
+  'POST /api/comedians':'Добавление комика','POST /api/comedian-profiles':'Изменение профиля',
+  'POST /api/schedule-save':'Изменение расписания','POST /api/template-manage':'Настройка шаблона',
+  'POST /api/render-posters':'Запрос на обработку или выгрузку',
+};
+function AssistantHistory({events}:{events:AssistantEvent[]}){
+  return <details className="assistant-history">
+    <summary>Последние действия</summary>
+    <Text color="secondary">Время по Томску</Text>
+    {events.map(({at,action,target,result},i)=>{
+      const status=result==='started'?'Начато':result==='denied'?'Отказано':
+        result==='ok'||/^2\d\d$/.test(result)?'Успешно':'Ошибка '+result;
+      return <div key={i}>
+        <Text>{assistantActions[action]||action}{target&&!action.startsWith('assistant:')?' · '+target:''}</Text>
+        <Text color="secondary"><time dateTime={new Date(at).toISOString()}>
+          {new Date(at).toLocaleString('ru-RU',{dateStyle:'short',timeStyle:'medium',timeZone:'Asia/Tomsk'})}
+        </time> · {status}</Text>
+      </div>;
+    })}
+  </details>;
+}
+function AssistantAccess(){
+  const [grant,setGrant]=useState(initial.assistant);
+  const [events,setEvents]=useState(initial.assistantHistory??[]);
+  const [revision,setRevision]=useState(initial.assistantRevision??'');
+  const [requested,setRequested]=useState(assistantLink);
+  const [editing,setEditing]=useState(!!requested&&requested!==grant?.publicKey);
+  const [scopes,setScopes]=useState<string[]>(['read','edit']);
+  const [checked,setChecked]=useState(false);
+  const [revoking,setRevoking]=useState(false);
+  const [needsCode,setNeedsCode]=useState(Date.now()>=(initial.freshUntil??0));
+  const [notice,setNotice]=useState('');
+  const action=useAction();
+  const pairing=requested!==grant?.publicKey;
+  const change=(operation:'grant'|'revoke',fields:Record<string,string>={})=>action.run(async()=>{
+    const data=await post('assistant',{action:operation,revision,...fields});
+    if(data.needsCode){setNeedsCode(true);return;}
+    setGrant(data.assistant);setRevision(data.assistantRevision);setEvents(data.assistantHistory??[]);
+    setRequested('');setEditing(false);setRevoking(false);setChecked(false);
+    setNotice(operation==='grant'?'Доступ сохранён. Можно вернуться в чат.':'Доступ отозван.');
+  });
+  return <section className="access-card auth-form assistant-card" aria-labelledby="assistant-title">
+    <div className="vk-heading">
+      <Text as="h1" variant="header-2" id="assistant-title">Доступ из чата</Text>
+      <Label theme={grant?'success':'normal'}>{grant?'Доступ открыт':'Нет доступа'}</Label>
+    </div>
+    {invitation&&!assistantLink&&<Alert theme="danger" message="Ссылка неполная. Откройте её заново из чата."/>}
+    {notice&&<Text role="status" color="secondary">{notice}</Text>}
+    {editing?<form className="auth-fields" onSubmit={e=>{
+      e.preventDefault();
+      if(pairing&&!checked)return;
+      void change('grant',{...values(e.currentTarget),publicKey:requested,scopes:scopes.join(',')});
+    }}>
+      {pairing&&<>
+        <Text>Сверьте код с сообщением в чате. Доступ получит облачная рабочая среда Codex, в которой хранится ключ. Другие задачи в этой же среде тоже смогут им пользоваться.</Text>
+        <code className="assistant-code">{checkCode(requested)}</code>
+        <Checkbox size="l" checked={checked} disabled={action.busy} onUpdate={setChecked}>Код совпадает</Checkbox>
+        {grant&&<Alert theme="warning" message={'После замены ключ '+checkCode(grant.publicKey)+' сразу потеряет доступ.'}/>}
+      </>}
+      <div className="assistant-scopes" role="group" aria-labelledby="assistant-scopes">
+        <Text as="h2" variant="subheader-2" id="assistant-scopes">Что сможет делать Codex</Text>
+        {assistantScopes.map(([scope,label])=><Checkbox key={scope} size="l" checked={scopes.includes(scope)}
+          disabled={scope==='read'||action.busy}
+          onUpdate={enabled=>setScopes(current=>enabled?[...current,scope]:current.filter(s=>s!==scope))}>{label}</Checkbox>)}
+      </div>
+      {scopes.includes('edit')&&<Text color="secondary">Часть правок сразу появится на сайте, например порядок важных событий.</Text>}
+      <Text color="secondary">Доступ действует 90 дней с момента подтверждения. Отозвать его можно в разделе «Команда».</Text>
+      {needsCode&&<CodeField confirm id="assistant-code"/>}
+      <Message error={action.error}/>
+      <Button type="submit" view="action" size="xl" loading={action.busy} disabled={pairing&&!checked}>
+        {pairing?(grant?'Заменить доступ':'Подключить на 90 дней'):'Сохранить на 90 дней'}
+      </Button>
+      {grant&&<Button view="flat-secondary" size="l" disabled={action.busy} onClick={()=>{
+        setEditing(false);setRequested('');setChecked(false);action.clear();
+      }}>Отмена</Button>}
+    </form>:grant?<div className="auth-fields">
+      <code className="assistant-code">{checkCode(grant.publicKey)}</code>
+      <Text>Доступ до <time dateTime={new Date(grant.expiresAt).toISOString()}>
+        {new Date(grant.expiresAt).toLocaleString('ru-RU',{dateStyle:'long',timeStyle:'short',timeZone:'Asia/Tomsk'})}
+      </time> по Томску</Text>
+      <div>
+        <Text as="h2" variant="subheader-2">Что может делать Codex</Text>
+        <ul>{assistantScopes.filter(([scope])=>grant.scopes.includes(scope)).map(([scope,label])=><li key={scope}>{label}</li>)}</ul>
+      </div>
+      <Button view="outlined" size="l" onClick={()=>{
+        setScopes(grant.scopes);setRequested(grant.publicKey);setEditing(true);setNotice('');
+        setNeedsCode(Date.now()>=(initial.freshUntil??0));action.clear();
+      }}>Изменить или продлить</Button>
+      <Button view="flat-danger" size="l" onClick={()=>{setRevoking(true);setNotice('');action.clear();}}>Отозвать доступ</Button>
+    </div>:<Text color="secondary">Для подключения откройте ссылку из чата с Codex.</Text>}
+    {events.length>0&&<AssistantHistory events={events}/>}
+    <Button view="flat-secondary" href="/account">К настройкам команды</Button>
+    <Dialog className="vk-dialog" maxWidth="s" open={revoking} onOpenChange={visible=>{if(!action.busy)setRevoking(visible);}} aria-labelledby="assistant-revoke">
+      <Dialog.Header id="assistant-revoke" caption="Отозвать доступ из чата?"/>
+      <Dialog.Body>
+        <Text>Codex потеряет доступ к панели. Уже внесённые изменения сохранятся.</Text>
+        <Message error={action.error}/>
+      </Dialog.Body>
+      <Dialog.Footer textButtonCancel="Отмена" onClickButtonCancel={()=>{if(!action.busy)setRevoking(false);}}
+        textButtonApply="Отозвать" loading={action.busy} propsButtonApply={{view:'outlined-danger'}}
+        onClickButtonApply={()=>void change('revoke')}/>
+    </Dialog>
+  </section>;
+}
 function Team(){
   const [members,setMembers]=useState(initial.members||[]),[dialog,setDialog]=useState<'invite'|'disable'|null>(null);
   const [target,setTarget]=useState(''),[link,setLink]=useState('');
@@ -216,6 +349,13 @@ function Team(){
       </div>)}
     </div>
     {!dialog&&<Message error={action.error}/>}
+    {initial.canManageAssistant&&<div className="access-card vk-inline vk-row">
+      <div className="vk-summary">
+        <Text as="h2" variant="subheader-2">Доступ из чата</Text>
+        <Text color="secondary">Права Codex в панели Томедии</Text>
+      </div>
+      <Button href={assistantPage} view="outlined" size="l">Настроить доступ</Button>
+    </div>}
     {initial.canManageReader&&(initial.reader===undefined?
       <div className="logout"><Button href={readerPage} view="outlined">Проверить доступ к VK Рекламе</Button></div>:<ReaderAccess/>)}
     <Button className="logout" view="flat-secondary" loading={action.busy&&!dialog} onClick={()=>void action.run(async()=>{await post('logout');location.replace('/account/login');})}>Выйти из аккаунта</Button>
@@ -245,6 +385,6 @@ function Team(){
 function Account(){
   return <main className="account-shell"><header><img className="admin-logo" src={logo} alt="Томедия Admin"/>
     {initial.screen==='team'&&<Button href="/" view="outlined">К расписанию</Button>}</header>
-    {initial.screen==='reader'?<ReaderAccess/>:initial.screen==='team'?<Team/>:<Login setup={initial.screen==='setup'}/>}</main>;
+    {initial.screen==='assistant'?<AssistantAccess/>:initial.screen==='reader'?<ReaderAccess/>:initial.screen==='team'?<Team/>:<Login setup={initial.screen==='setup'}/>}</main>;
 }
 createRoot(document.getElementById('root')!).render(<Provider theme="system" lang="ru"><Account/></Provider>);

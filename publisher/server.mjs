@@ -9,6 +9,7 @@ import http from 'node:http';
 import sharp from 'sharp';
 import {openAccess} from './access.mjs';
 import {accountGate} from './account-http.mjs';
+import {assistantPath,authorizeAssistant} from './assistant-api.mjs';
 import {checkProvodKey} from './provod.mjs';
 import {checkAitunnelKey} from './image-providers.mjs';
 import {customSet,listTemplates,listTemplatesWithPhotoFormats,manageTemplate,saveTemplate} from './template-library.mjs';
@@ -99,7 +100,7 @@ io.findCreated=async externalId=>{
 };
 const server=http.createServer(async(req,res)=>{
   const origin=req.headers.host===new URL(panelOrigin).host?panelOrigin:'http://'+req.headers.host;
-  const path=(req.url||'/').split('?')[0];
+  const endpoint=(req.url||'/').split('?')[0];
   function json(status,data){res.writeHead(status,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(JSON.stringify(data));}
   if(origin!==panelOrigin&&!origins.has(origin))return json(403,{error:'Недопустимый адрес.'});
   res.setHeader('X-Content-Type-Options','nosniff');
@@ -107,38 +108,56 @@ const server=http.createServer(async(req,res)=>{
   res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; font-src 'self' data:; frame-ancestors 'none'; base-uri 'none'");
   try{
     if((gate&&origin!==panelOrigin)||(!gate&&req.headers['x-forwarded-proto']==='https'))return json(403,{error:'Проверьте HTTPS-адрес панели.'});
-    if(checkVkAds&&path==='/api/vk-ads/check')return await checkVkAds(req,res);
-    if(manageVkAds&&path===commandPath)return await manageVkAds(req,res);
-    const member=gate?await gate(req,res,path):null;
+    if(checkVkAds&&endpoint==='/api/vk-ads/check')return await checkVkAds(req,res);
+    if(manageVkAds&&endpoint===commandPath)return await manageVkAds(req,res);
+    // Machine requests have one signed entry point. No session cookie is issued
+    // or accepted there. Reuse the same validators, locks and jobs as the UI.
+    const assistant=endpoint===assistantPath?await authorizeAssistant(req,res,access,origin,json):null;
+    if(endpoint===assistantPath&&!assistant)return;
+    const path=assistant?.path??endpoint;
+    const {method,url}=assistant??req;
+    const member=assistant?{name:assistant.actor}:gate?await gate(req,res,path):null;
     if(gate&&!member)return;
-    if(req.method==='GET'&&path==='/figma-template-plugin.zip'){
+    if(assistant&&path==='/api/assistant-status'){
+      const {scopes,expiresAt}=assistant.grant;
+      return json(200,{ok:true,scopes,expiresAt});
+    }
+    if(assistant&&path==='/api/schedule'){
+      const {rows,at}=await loadSheet();
+      const displayName=displayParticipant();
+      return json(200,{at,rows:rows.map(r=>({
+        id:r.row,key:groupKey(r),name:r.name,date:r.date,time:r.time,template:r.template,
+        important:r.important,participants:r.participants.map(displayName),eventId:r.eventId,showId:r.showId
+      }))});
+    }
+    if(method==='GET'&&path==='/figma-template-plugin.zip'){
       const bytes=await readFile(new URL('../tools/figma-html-export.zip',import.meta.url));
       res.writeHead(200,{'Content-Type':'application/zip','Content-Disposition':'attachment; filename="tomediya-figma-plugin.zip"'});
       return res.end(bytes);
     }
     function sendPreviewAsset(type,{bytes,version}){
-      const current=new URL(req.url,origin).searchParams.get('v')===version;
+      const current=new URL(url,origin).searchParams.get('v')===version;
       const cache=current?'private, max-age=86400, immutable':'private, no-store';
       res.writeHead(200,{'Content-Type':type,'Cache-Control':cache,Vary:'Cookie','Content-Length':bytes.length});
       res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/MartianGrotesk.ttf')return sendPreviewAsset('font/ttf',previewFont);
-    if(req.method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path))){
+    if(method==='GET'&&path==='/MartianGrotesk.ttf')return sendPreviewAsset('font/ttf',previewFont);
+    if(method==='GET'&&(path==='/event-cards/'||/^\/event-cards\/[a-z0-9-]+\.(?:png|svg|css|js)$/.test(path))){
       const file='../public'+(path==='/event-cards/'?path+'index.html':path);
       const bytes=await readFile(new URL(file,import.meta.url));
       if(path==='/event-cards/')res.setHeader('Content-Security-Policy',"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; frame-ancestors 'self'; base-uri 'none'");
       res.writeHead(200,{'Content-Type':types[extname(file)]||'image/png'});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/api/schedule-record'){
-      const data=editorData(Number(new URL(req.url,origin).searchParams.get('id')));
+    if(method==='GET'&&path==='/api/schedule-record'){
+      const data=editorData(Number(new URL(url,origin).searchParams.get('id')));
       data.record.participants=data.record.participants.map(displayParticipant());
       return json(200,data);
     }
-    if(req.method==='GET'&&path==='/api/templates')return json(200,await listTemplatesWithPhotoFormats());
-    if(req.method==='GET'&&path==='/api/poster-jobs')return json(200,posterQueue.statuses());
-    if(req.method==='GET'&&path==='/api/web-template'){
-      const params=new URL(req.url,origin).searchParams;
+    if(method==='GET'&&path==='/api/templates')return json(200,await listTemplatesWithPhotoFormats());
+    if(method==='GET'&&path==='/api/poster-jobs')return json(200,posterQueue.statuses());
+    if(method==='GET'&&path==='/api/web-template'){
+      const params=new URL(url,origin).searchParams;
       const key=params.get('key'),format=params.get('format');
       let layout=['site','important','banner'].includes(format)&&(await customSet(key))?.web?.[format];
       if(!layout&&format==='banner'){
@@ -159,8 +178,8 @@ const server=http.createServer(async(req,res)=>{
       }
       return res.end(webDocument(format==='site'?siteArtwork(layout):layout,null,photo,format));
     }
-    if(req.method==='GET'&&path==='/api/template-preview'){
-      const params=new URL(req.url,origin).searchParams;
+    if(method==='GET'&&path==='/api/template-preview'){
+      const params=new URL(url,origin).searchParams;
       const template=(await listTemplatesWithPhotoFormats()).find(t=>t.key===params.get('key'));
       if(template?.hasOpenGraph && params.get('format')==='opengraph'){
         const layout=(await customSet(template.key))?.web?.opengraph??bundledOpenGraph(template.key)??bundledOpenGraph(template.siteLayout);
@@ -187,41 +206,41 @@ const server=http.createServer(async(req,res)=>{
       res.writeHead(200,{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"sandbox allow-same-origin; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; font-src "+fonts+"; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"});
       res.end(html);
     }
-    if(req.method==='GET'&&path==='/api/poster-thumbnail'){
-      const input=Object.fromEntries(new URL(req.url,origin).searchParams);
+    if(method==='GET'&&path==='/api/poster-thumbnail'){
+      const input=Object.fromEntries(new URL(url,origin).searchParams);
       const {etag,bytes}=await posterThumbnail(input,req.headers['if-none-match']);
       res.writeHead(bytes?200:304,{'Content-Type':'image/webp','Cache-Control':'private, no-cache',ETag:etag});
       return res.end(bytes);
     }
-    if(req.method==='GET'&&path==='/api/live-poster'){
-      const input=Object.fromEntries(new URL(req.url,origin).searchParams);
+    if(method==='GET'&&path==='/api/live-poster'){
+      const input=Object.fromEntries(new URL(url,origin).searchParams);
       return sendPosterHtml(await livePoster(input));
     }
-    if(req.method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.webp$/.test(path)){
+    if(method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.webp$/.test(path)){
       const file=join(posterPhotoDirectory,basename(path,'.webp')+'.png');
       const version=await photoVersion(file);
       return sendPreviewAsset('image/webp',{version,bytes:await previewWebp(file,version)});
     }
-    if(req.method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.png$/.test(path)){
+    if(method==='GET'&&/^\/preview-photo\/[a-f0-9]{64}\.png$/.test(path)){
       const bytes=await readFile(join(posterPhotoDirectory,basename(path)));
       res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'private, no-cache'});return res.end(bytes);
     }
     const owner=member?.name??'local';
-    if(req.method==='GET'&&path==='/api/calendar-status')return json(200,await calendarStatus(owner));
-    if(req.method==='GET'&&path==='/api/drive-status')return json(200,{connected:await connected()});
-    if(req.method==='GET'&&path==='/oauth/drive/callback'){
-      await callback(new URL(req.url,panelOrigin).searchParams,req.headers.cookie||'');
+    if(method==='GET'&&path==='/api/calendar-status')return json(200,await calendarStatus(owner));
+    if(method==='GET'&&path==='/api/drive-status')return json(200,{connected:await connected()});
+    if(method==='GET'&&path==='/oauth/drive/callback'){
+      await callback(new URL(url,panelOrigin).searchParams,req.headers.cookie||'');
       res.writeHead(303,{Location:'/', 'Cache-Control':'no-store'});return res.end();
     }
     const posterMatch=/^\/rendered\/([a-f0-9-]{36})\/((?:[a-z]+|extra-[a-f0-9-]{36})\.(?:png|svg|html))$/.exec(path);
-    if(req.method==='GET'&&posterMatch){
+    if(method==='GET'&&posterMatch){
       const file=await readFile(posterFile(posterMatch[1],posterMatch[2]));
       if(posterMatch[2].endsWith('.html'))res.setHeader('Content-Security-Policy',"sandbox; default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src 'self' data:; base-uri 'none'; form-action 'none'");
       res.writeHead(200,{'Content-Type':types[extname(posterMatch[2])]||'image/png'});return res.end(file);
     }
-    if(req.method==='GET'&&path==='/api/comedian-profiles')return json(200,await Promise.all(listProfiles().map(withPhotoVersion)));
-    if(req.method==='GET'&&path==='/api/comedians')return json(200,await listComedians());
-    if(req.method==='GET'&&path.startsWith('/portraits/')){
+    if(method==='GET'&&path==='/api/comedian-profiles')return json(200,await Promise.all(listProfiles().map(withPhotoVersion)));
+    if(method==='GET'&&path==='/api/comedians')return json(200,await listComedians());
+    if(method==='GET'&&path.startsWith('/portraits/')){
       const preview=/^\/portraits\/([\da-f-]{36})\/([\da-f]{24})\/(320|800)\.webp$/.exec(path);
       if(preview){
         const result=await portraitPreview(preview[1],Number(preview[3]));
@@ -238,15 +257,16 @@ const server=http.createServer(async(req,res)=>{
       res.setHeader('Access-Control-Allow-Headers','Authorization, Content-Type');
       res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Private-Network','true');
-      if(req.method==='OPTIONS'){res.writeHead(204);return res.end();}
-      if(req.method!=='POST'||!/^Bearer [\w-]{24}$/.test(req.headers.authorization||''))return json(403,{error:'Введите код из панели.'});
+      if(method==='OPTIONS'){res.writeHead(204);return res.end();}
+      if(method!=='POST'||!/^Bearer [\w-]{24}$/.test(req.headers.authorization||''))return json(403,{error:'Введите код из панели.'});
       return json(200,await pluginRequest(path.slice(8),req.headers.authorization.slice(7),await jsonBody(req,90*1024*1024)));
     }
-    if(req.method==='GET'&&path==='/api/important-order')return json(200,importantOrder());
-    if(req.method==='GET'&&path==='/api/preview'){
+    if(method==='GET'&&path==='/api/important-order')return json(200,importantOrder());
+    if(method==='GET'&&path==='/api/preview'){
       const [remote,history]=await Promise.all([current().then(events=>({events})).catch(e=>({events:[],error:e.message})),io.history()]);
       const events=remote.events;
-      const skipped=events.length?importQticketsShows(events):[];
+      // Reading from chat must never import new sessions as a side effect.
+      const skipped=!assistant&&events.length?importQticketsShows(events):[];
       const [sheet,covers]=await Promise.all([loadSheet(),savedCovers()]);
       const now=Date.now();
       const groups=preview(sheet.rows,events,now).map(g=>{
@@ -275,11 +295,11 @@ const server=http.createServer(async(req,res)=>{
       const conflicts=bindingCandidates(sheet.rows,events).filter(c=>skipped.some(s=>s.startsWith(c.name+' (Qtickets '+c.id+',')));
       return json(200,{source:sheet.source,at:sheet.at,groups,conflicts,skipped,qticketsError:remote.error,unpublished:remote.error?[]:unpublishedSessions(sheet.rows,events,now)});
     }
-    if(req.method==='POST'&&path.startsWith('/api/')){
-      if(req.headers.origin!==origin||req.headers['content-type']!=='application/json')return json(403,{error:'Откройте приложение на этом компьютере.'});
+    if(method==='POST'&&path.startsWith('/api/')){
+      if(!assistant&&(req.headers.origin!==origin||req.headers['content-type']!=='application/json'))return json(403,{error:'Откройте приложение на этом компьютере.'});
       const render=path==='/api/render-posters';
-      const input=await jsonBody(req,(render||path==='/api/template-manage')?32*1024*1024:limit);
-      if(access){
+      const input=assistant?.input??await jsonBody(req,(render||path==='/api/template-manage')?32*1024*1024:limit);
+      if(access&&!assistant){
         const key=(req.headers.cookie||'').match(/(?:^|;\s*)__Host-publisher=([^;]+)/)?.[1];
         if(!access.identity(key))return json(401,{error:'Сеанс завершён.'});
         const target=String(input.row??input.id??input.key??'').slice(0,100);
@@ -411,7 +431,7 @@ const server=http.createServer(async(req,res)=>{
         return json(404,{error:'Неизвестная операция.'});
       }finally{if(render)rendering.delete(sessionKey);else busy=false;}
     }
-    if(req.method==='GET'&&(path==='/'||/^\/[\w.-]+$/.test(path))){
+    if(method==='GET'&&(path==='/'||/^\/[\w.-]+$/.test(path))){
       const name=path==='/'?'index.html':basename(path);
       if(!types[extname(name)])return json(404,{error:'Файл не найден.'});
       if(!name.endsWith('.html'))return await sendPanelAsset(req,res,'./dist/'+name,types[extname(name)]);

@@ -6,7 +6,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
-import {createHash} from 'node:crypto';
+import {createHash,generateKeyPairSync} from 'node:crypto';
 import http from 'node:http';
 import {setTimeout as delay} from 'node:timers/promises';
 import {mkdtemp,mkdir,readdir,readFile,writeFile,rm} from 'node:fs/promises';
@@ -15,6 +15,8 @@ import {join,resolve} from 'node:path';
 import sharp from 'sharp';
 import {DatabaseSync} from 'node:sqlite';
 import {importSchedule} from '../publisher/schedule-db.mjs';
+import {openAccess,newSeed,otp} from '../publisher/access.mjs';
+import {signedRequest} from '../deploy/assistant/client.mjs';
 
 const project=resolve(import.meta.dirname,'..');
 const headers=['Название','Дата','Начало','Схема','Первый ряд, ₽','Второй ряд, ₽','Бар, ₽','Место в зале, ₽','Описание','Афиша — ссылка','Площадка','Адрес','Страница продаж','Уточнения','Город','Возраст','Валюта','Получатель платежей','Передача по шлюзу','Количество билетов','Сервисный сбор','Шаблон афиши','Короткий текст для афиши','Ссылка Qtickets','ID мероприятия Qtickets','ID сеанса Qtickets',...Array.from({length:8},(_,i)=>'Участник '+(i+1))];
@@ -33,7 +35,7 @@ async function startService(script,cwd,env){
   await close(reservation);
   const port=new URL(origin).port;
   const child=spawn(process.execPath,['--import',new URL('./offline-services.mjs',import.meta.url).href,join(project,script)],{
-    cwd,windowsHide:true,env:{...env,PORT:port,PUBLISHER_PORT:port,PUBLISHER_ORIGIN:origin},stdio:['ignore','pipe','pipe']
+    cwd,windowsHide:true,env:{...env,PORT:port,PUBLISHER_PORT:port,PUBLISHER_ORIGIN:env.PUBLISHER_ORIGIN??origin},stdio:['ignore','pipe','pipe']
   });
   let log='';
   child.stderr.on('data',chunk=>{log+=chunk;});
@@ -612,6 +614,77 @@ async function checkCalendarMask(browser,site){
     assert.deepEqual(await featuredStyle(),filled);
   }finally{await page.close();}
 }
+
+test('чат: владелец разрешает правки, клиент меняет только выбранную запись, отзыв останавливает запросы',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'tomediya-chat-'));
+  const state=join(dir,'.publisher'),portraits=join(dir,'portraits');
+  const backend='https://panel.tomediya.ru';
+  const sessions=['02.01.2099','03.01.2099'].map(date=>{
+    const values={'Название':name,'Дата':date,'Начало':'18:00','Шаблон афиши':solo,'Участник 1':name};
+    return headers.map(k=>values[k]||'');
+  });
+  importSchedule([headers,...sessions],join(state,'schedule.sqlite'));
+  const store=openAccess(join(state,'access.sqlite'));
+  let server;
+  t.after(async()=>{await server?.stop();store.close();await rm(dir,{recursive:true,force:true});});
+  const seed=newSeed();
+  await store.enroll(store.invite(null,'owner'),'local-test-secret',seed,otp(seed,Math.floor(Date.now()/30000)));
+  const session=store.session('owner',seed);
+  const {privateKey,publicKey}=generateKeyPairSync('ed25519');
+  await mkdir(portraits);
+  server=await startService('publisher/server.mjs',dir,{PATH:process.env.PATH,TOMEDIYA_DATA_DIR:dir,
+    COMEDIANS_DIR:portraits,PUBLISHER_ORIGIN:backend,TEST_SERVICE_ORIGIN:'http://127.0.0.1:1'});
+  // All traffic stays on the loopback fixture. The Host and Origin are those of
+  // the trusted TLS proxy so the real production account gate is exercised.
+  function send({headers,body},path='/api/assistant'){
+    return new Promise((resolve,reject)=>{
+      const req=http.request(server.origin+path,{method:'POST',headers:{Host:new URL(backend).host,...headers}},res=>{
+        const parts=[];
+        res.on('data',part=>parts.push(part));
+        res.on('end',()=>resolve({status:res.statusCode,body:Buffer.concat(parts).toString()}));
+      });
+      req.on('error',reject);req.end(body);
+    });
+  }
+  const manage=fields=>send({body:new URLSearchParams(fields).toString(),headers:{
+    Cookie:'__Host-publisher='+session,Origin:backend,'Content-Type':'application/x-www-form-urlencoded'
+  }},'/account/assistant');
+  const sign=(path,input)=>signedRequest(privateKey,input?'POST':'GET','/api/'+path,input);
+  const get=async path=>{
+    const response=await send(sign(path));
+    assert.equal(response.status,200,response.body.slice(0,160));
+    return JSON.parse(response.body);
+  };
+  assert.equal((await send(sign('assistant-status'))).status,403);
+  const grant=await manage({action:'grant',revision:'none',publicKey:publicKey.export({format:'jwk'}).x,scopes:'read,edit'});
+  assert.equal(grant.status,200,grant.body);
+  assert.deepEqual((await get('assistant-status')).scopes,['read','edit']);
+  const {rows}=await get('schedule');
+  assert.equal(rows.length,2);
+  const chosen=rows.filter(s=>s.date==='03.01.2099'&&s.name===name);
+  assert.equal(chosen.length,1);
+  const id=chosen[0].id;
+  const {revision}=await get('schedule-record?id='+id);
+  const input={mode:'session',id,revision,changes:{time:'19:30'}};
+  const edit=sign('schedule-save',input);
+  const saved=await send(edit);
+  assert.equal(saved.status,200,saved.body);
+  assert.equal((await send(edit)).status,409);
+  assert.equal((await send(sign('schedule-save',input))).status,400);
+  assert.deepEqual((await get('schedule')).rows.map(r=>r.time),['18:00','19:30']);
+  assert.equal((await get('schedule-record?id='+id)).record.time,'19:30');
+  const bytes=(await sharp({create:{width:8,height:8,channels:3,background:'black'}}).png().toBuffer()).toString('base64');
+  assert.equal((await send(sign('comedians',{name,bytes}))).status,201);
+  assert.ok((await get('comedians')).includes(name));
+  assert.ok((await get('templates')).some(v=>v.key==='большая жирная викторина'));
+  for(const path of ['delete-session','drive-connect','publish','render-posters'])
+    assert.equal((await send(sign(path,{photoOnly:true,refreshPhoto:true}))).status,403);
+  const revoke=await manage({action:'revoke',revision:JSON.parse(grant.body).assistantRevision});
+  assert.equal(revoke.status,200);
+  assert.ok(JSON.parse(revoke.body).assistantHistory.some(x=>x.action==='POST /api/schedule-save'&&x.result==='200'));
+  assert.ok(!revoke.body.includes(bytes));
+  assert.equal((await send(sign('schedule'))).status,403);
+});
 
 test('первый запуск панели проверяет копию старой базы и портретов до изменения схемы',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'tomediya-migration-'));

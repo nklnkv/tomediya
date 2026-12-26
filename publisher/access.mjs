@@ -3,6 +3,7 @@ import {publisherStateDirectory} from '../card-data-paths.mjs';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash,createHmac,randomBytes,scrypt,createCipheriv,createDecipheriv} from 'node:crypto';
 import {promisify} from 'node:util';
+import {assistantAccess} from './assistant-grant.mjs';
 
 const derive=promisify(scrypt);
 let deriving=0;
@@ -138,7 +139,7 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     const user=get('SELECT m.name, COALESCE(s.confirmed,s.created)+? AS inviteUntil, s.factor IS NOT NULL AS canConfirm FROM sessions s JOIN members m ON m.name=s.name WHERE s.hash=? AND m.active=1 AND s.seen>? AND s.created>?',inviteWindow,digest(key),Date.now()-idle,Date.now()-lifetime);
     return user;
   }
-  // Only the original CLI enrollment can delegate access to financial reports.
+  // Only the original CLI enrollment can delegate access to external clients.
   // An invitation, a chosen login or seniority among remaining users cannot confer it.
   function isBootstrapAdmin(name){
     if(!name)return false;
@@ -172,6 +173,7 @@ export function openAccess(file=join(publisherStateDirectory,'access.sqlite')){
     });
   }
   return {invite,lookup,enroll,verify,session,identity,disable,limit,log,isBootstrapAdmin,readerAdmin,
+    ...assistantAccess({db,atomic,run,get,all,log,readerAdmin,isBootstrapAdmin,confirmFactor}),
     vkOwned:(account,kind,id)=>Boolean(get('SELECT 1 FROM vk_managed WHERE account=? AND kind=? AND object_id=?',
       String(account),kind,id)),
     vkResult:(account,id)=>get('SELECT at,operation,state,receipt FROM vk_commands WHERE account=? AND id=?',

@@ -14,7 +14,7 @@ const publicAssets=new Map([
 ]);
 function page(screen,data){
   const payload=JSON.stringify({screen,...data}).replaceAll('<','\\u003c');
-  const title={team:'Команда',login:'Вход в панель',setup:'Настройка входа',reader:'VK Реклама'}[screen];
+  const title={team:'Команда',login:'Вход в панель',setup:'Настройка входа',reader:'VK Реклама',assistant:'Доступ из чата'}[screen];
   return '<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>'+title+' · Томедия</title><link rel="stylesheet" href="/account/ui.css"><div id="root"></div><script type="application/json" id="account-data">'+payload+'</script><script defer src="/account/ui.js"></script><script defer src="/account/session.js"></script></html>';
 }
 async function fields(req){
@@ -42,18 +42,21 @@ export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
     const json=(status,data)=>{res.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});res.end(JSON.stringify(data));};
     const reject=(status,error)=>json(status,{error});
     const setSession=(value,seconds)=>res.setHeader('Set-Cookie',cookie+'='+value+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age='+seconds);
-    if(path===readerPath){
+    if(path===readerPath||path==='/account/assistant'){
+      const assistant=path==='/account/assistant';
       res.setHeader('Referrer-Policy','no-referrer');
       const {headers}=req;
-      if(origin!==readerOrigin||req.url!==path||headers.authorization!==undefined||headers['x-tomediya-reader']!==undefined||
+      if(!readerOrigin||origin!==readerOrigin||req.url!==path||headers.authorization!==undefined||headers['x-tomediya-reader']!==undefined||
+        Object.keys(headers).some(h=>h.startsWith('x-tomediya-assistant'))||
         ['cookie','origin','sec-fetch-site','content-type'].some(k=>req.headersDistinct?.[k]?.length>1)||
         (headers.cookie||'').split(';').filter(v=>v.trim().startsWith(cookie+'=')).length>1)
         return reject(403,'Доступ запрещён.');
-      if(!who)return req.method==='GET'?redirect('/account/login?next=vk-reader'):reject(401,'Войдите в панель.');
+      if(!who)return req.method==='GET'?redirect('/account/login?next='+(assistant?'assistant':'vk-reader')):reject(401,'Войдите в панель.');
       const admin=store.readerAdmin(key);
       if(!admin)return reject(403,'Доступ может настроить только первый администратор панели.');
       if(req.method==='GET'){
         try{
+          if(assistant)return html('assistant',{...store.assistantSummary(),freshUntil:admin.freshUntil});
           const reader=readerSummary(stateDir,store);
           return html('reader',{reader,readerRevision:readerRevision(reader,store),freshUntil:admin.freshUntil});
         }
@@ -65,7 +68,7 @@ export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
       let form;
       try{form=await fields(req);}catch{return reject(400,'Проверьте форму.');}
       try{
-        const {status,data}=changeReader({store,key,fields:form,dir:stateDir});
+        const {status,data}=assistant?store.changeAssistant(key,form):changeReader({store,key,fields:form,dir:stateDir});
         return json(status,data);
       }catch{return reject(503,'Не удалось изменить доступ. Обновите страницу для проверки.');}
     }
@@ -84,7 +87,7 @@ export function accountGate(store,origin,{stateDir=publisherStateDirectory}={}){
         if(!who)return redirect('/account/login');
         if(path==='/account'){
           const admin=origin===readerOrigin&&store.readerAdmin(key);
-          const team={name:actor,members:store.members(),inviteUntil:who.inviteUntil,canManageReader:!!admin};
+          const team={name:actor,members:store.members(),inviteUntil:who.inviteUntil,canManageReader:!!admin,canManageAssistant:!!admin};
           if(admin){
             team.freshUntil=admin.freshUntil;
             try{
