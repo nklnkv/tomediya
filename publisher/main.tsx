@@ -206,6 +206,13 @@ function App(){
   async function reload(){
     const next:Preview=await api('preview');setData(next);setConfirm(false);
   }
+  async function saveSession(g:Group,r:Row,changes:{date:string;time:string}|{participants:string[]},matchEventId?:number){
+    setBusy(true);
+    try{
+      await api('schedule-save',{mode:'session',id:r.row,revision:g.editRevision,changes,matchEventId});
+      await reload();
+    }finally{setBusy(false);}
+  }
   async function task(fn:()=>Promise<void>){
     setBusy(true);setError('');setMessage('');
     try{await fn();}catch(e){setError(e instanceof Error?e.message:'Ошибка соединения');}finally{setBusy(false);}
@@ -441,10 +448,13 @@ function App(){
           {[...group.records].sort((a,b)=>(a.date.split('.').reverse().join('')+a.time.padStart(5,'0')).localeCompare(b.date.split('.').reverse().join('')+b.time.padStart(5,'0'))).map(r=>{
           const published = group.existing.find(show=>show.row===r.row);
           const move=group.differences.find(d=>d.row===r.row);
+          // A lineup autosave refreshes the group while the start is still a local draft.
+          // Only rebase the draft if this session's original start and binding are intact.
+          const startRevision=JSON.stringify([group.key,r.row,group.eventId,r.showId,published?.id,r.date,r.time]);
           return <section key={r.row} id={'session-'+r.row} tabIndex={-1} className={published ? 'session session--published' : 'session'}>
-            <SessionStartEditor date={r.date} time={r.time} revision={group.editRevision} disabled={busy} save={async(changes,revision)=>{
-              await api('schedule-save',{mode:'session',id:r.row,revision,changes,matchEventId:published&&!r.showId?group.eventId:undefined});
-              await reload();
+            <SessionStartEditor date={r.date} time={r.time} revision={startRevision} disabled={busy} save={async(changes,revision)=>{
+              if(revision!==startRevision)throw Error('Сеанс изменился. Нажмите «Отмена» и проверьте новые данные.');
+              await saveSession(group,r,changes,published&&!r.showId?group.eventId:undefined);
             }} status={<>
               {r.date&&r.time&&<Tooltip content="Удалить сеанс">
                 <Button view="flat" size="s" className="delete-session-icon" aria-label="Удалить сеанс"
@@ -462,10 +472,8 @@ function App(){
             <Button disabled={busy||offline||group.pending||group.idsPending} onClick={()=>syncChange(group,move.token)}>Обновить сеанс в Qtickets</Button>
           </div>}
 
-          <SessionParticipants names={r.participants||[]} required={r.requiresLineup} catalog={comedians} disabled={busy} save={async participants=>{
-            await api('schedule-save',{mode:'session',id:r.row,revision:group.editRevision,changes:{participants}});
-            await reload();
-          }}/>
+          <SessionParticipants names={r.participants||[]} required={r.requiresLineup} catalog={comedians} disabled={busy}
+            save={participants=>saveSession(group,r,{participants})}/>
           {posterControls(group,r,'session')}
           {data.unpublished.some(s=>s.row===r.row)&&<Button disabled={busy||offline||group.pending||group.idsPending} onClick={()=>{
             const session=data.unpublished.find(s=>s.row===r.row);

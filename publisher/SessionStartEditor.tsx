@@ -36,12 +36,14 @@ export function SessionStartEditor({date,time,revision,disabled,save,onCancel,st
   const [draft,setDraft]=useState<(Start&{revision:string})|null>(null);
   const [pending,setPending]=useState(false),[error,setError]=useState('');
   const start=draft??{date,time:time.replace(/^(\d):/,'0$1:').slice(0,5)};
+  const parsed=start.date?dateTime({input:start.date,format:'DD.MM.YYYY',timeZone:'Asia/Tomsk'}):null;
+  const validDate=parsed?.isValid()&&parsed.year()>=1000?parsed:null;
   function change(field:keyof Start,value:string){
     setError('');
     setDraft({...start,revision:draft?.revision??revision,[field]:value});
   }
   async function commit(){
-    if(!draft||pending)return;
+    if(!draft||pending||disabled||!validDate)return;
     setPending(true);
     try{await save({date:draft.date,time:draft.time},draft.revision);setDraft(null);setError('');}
     catch(e){setError(e instanceof Error?e.message:'Не удалось сохранить начало сеанса.');}
@@ -49,14 +51,14 @@ export function SessionStartEditor({date,time,revision,disabled,save,onCancel,st
   }
   return <><div className="session-heading"><div className="session-start-editor">
     <DatePicker className="session-date" aria-label="Дата сеанса" autoFocus={Boolean(onCancel)} format="DD.MM.YYYY" timeZone="Asia/Tomsk"
-      value={start.date?dateTime({input:start.date,format:'DD.MM.YYYY',timeZone:'Asia/Tomsk'}):null}
-      disabled={disabled||pending} onUpdate={value=>change('date',value?.format('DD.MM.YYYY')??'')}/>
+      value={validDate}
+      disabled={disabled||pending} onUpdate={value=>change('date',value?.timeZone('Asia/Tomsk').format('DD.MM.YYYY')??'')}/>
     <SessionTimePicker value={start.time} disabled={disabled||pending} onChange={next=>change('time',next)}/>
     </div><div className="session-meta">{status}</div></div>
     {children}
     {error&&<Text role="alert" color="danger">{error}</Text>}
     {(draft||onCancel)&&<div className="session-edit-actions">
-      <Button size="s" disabled={disabled||pending||!start.date||!/^([01]?\d|2[0-3]):[0-5]\d$/.test(start.time)} loading={pending} onClick={()=>void commit()}>Сохранить</Button>
+      <Button size="s" disabled={disabled||pending||!validDate||!/^([01]?\d|2[0-3]):[0-5]\d$/.test(start.time)} loading={pending} onClick={()=>void commit()}>Сохранить</Button>
       <Button size="s" view="flat" disabled={pending} onClick={()=>{setDraft(null);setError('');onCancel?.();}}>Отмена</Button>
     </div>}
   </>;

@@ -1574,6 +1574,67 @@ test('calendar review reads iCal and provod.ai, edits a draft, adds a session an
   }
 });
 
+test('первый сеанс: автосохранение состава не мешает сохранить дату и время', {timeout:30000}, async()=>{
+  const root=await mkdtemp(join(tmpdir(),'tomediya-session-'));
+  const upstream=http.createServer((req,res)=>{
+    res.setHeader('content-type','application/json');
+    res.end(JSON.stringify({data:[],paging:{total:0}}));
+  });
+  let browser,service;
+  try{
+    const fixture=await listen(upstream);
+    importSchedule([headers,headers.map(k=>k==='Название'?'Другое шоу':'')],join(root,'.publisher','schedule.sqlite'));
+    service=await startService('publisher/server.mjs',root,{PATH:process.env.PATH,HOME:root,
+      TOMEDIYA_DATA_DIR:root,TEST_SERVICE_ORIGIN:fixture,QTICKETS_TOKEN:'fixture'});
+    const {origin}=service;
+    browser=await launchRenderer();
+    const page=await browser.newPage({viewport:{width:390,height:844},timezoneId:'Europe/Moscow'});
+    page.setDefaultTimeout(5000);
+    await page.goto(origin);
+    await page.getByRole('button',{name:'Добавить мероприятие',exact:true}).click();
+    const session=page.locator('#session-3');
+    const date=session.locator('.session-date input:not([type=hidden])');
+    const time=session.getByLabel('Время начала по Томску');
+    const save=session.getByRole('button',{name:'Сохранить',exact:true});
+    await date.focus();
+    await date.pressSequentially('15012099');
+    await time.fill('22:00');
+    const comic=session.getByRole('combobox',{name:'Добавить комика'});
+    await comic.fill('Артём');
+    await comic.press('Enter');
+    await session.locator('.participant-chip').filter({hasText:'Артём'}).waitFor();
+    const result=page.waitForResponse(r=>r.url().endsWith('/api/schedule-save'));
+    await save.click();
+    const response=await result;
+    assert.equal(response.status(),200,await response.text());
+    const {record}=await json(origin,'/api/schedule-record?id=3');
+    assert.deepEqual([record.date,record.time,record.participants],['15.01.2099','22:00',['Артём']]);
+    await save.waitFor({state:'hidden'});
+
+    // A second editor moves the session between lineup autosave and the following preview.
+    await time.fill('22:15');
+    await page.route('**/api/preview',async route=>{
+      const {revision}=await json(origin,'/api/schedule-record?id=3');
+      await json(origin,'/api/schedule-save',{id:3,mode:'session',revision,changes:{time:'22:30'}});
+      await route.continue();
+    },{times:1});
+    await comic.fill('Алина');
+    await comic.press('Enter');
+    await session.locator('.participant-chip').filter({hasText:'Алина'}).waitFor();
+    await save.click();
+    await session.getByText('Сеанс изменился.',{exact:false}).waitFor();
+    await session.getByRole('button',{name:'Отмена',exact:true}).click();
+    assert.equal(await time.inputValue(),'22:30');
+    const final=await json(origin,'/api/schedule-record?id=3');
+    assert.deepEqual([final.record.time,final.record.participants],['22:30',['Артём','Алина']]);
+  }finally{
+    await browser?.close();
+    await service?.stop();
+    await close(upstream);
+    await rm(root,{recursive:true,force:true});
+  }
+});
+
 test('новая дата в панели получает правила Qtickets, изменения подтверждаются до отправки',{timeout:45000},async()=>{
   const root=await mkdtemp(join(tmpdir(),'tomediya-price-check-'));
   const services=[],writes=[];
