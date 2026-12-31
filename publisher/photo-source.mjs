@@ -10,6 +10,8 @@ import {usesGroupPhoto,portraitSlots,posterParticipants,sessionPosterRow} from '
 
 // Group frame 4536:3396, in back-to-front order.
 const layouts={
+  // Keep the trio's eye line inside the wide site crop, with both faces centred as a pair.
+  2:[[-290,668,2084,2030],[254,668,2084,2030]],
   3:[[-412,668,2084,2030],[-18,668,2084,2030],[376,668,2084,2030]],
   // Figma 4699:3013, pool at y=668, children in paint order.
   4:[[-609,668,2084,2030],[-215,668,2084,2030],[179,668,2084,2030],[573,668,2084,2030]]
@@ -50,7 +52,7 @@ export async function renderSource(participants,groupPhoto=false){
   const people=participants.filter(Boolean);
   if((people.length===4||people.length===6)&&!groupPhoto)return contactSheet(people,name=>renderSource([name]),1024);
   const slots=layouts[people.length];
-  if(people.length!==1&&!slots)throw Error('Для исходного фото укажите одного или трёх участников.');
+  if(people.length!==1&&!slots)throw Error('Для исходного фото укажите одного, двух или трёх участников.');
   const library=listProfiles().map(p=>p.portrait);
   const layers=[];
   for(const [index,person] of people.entries()){

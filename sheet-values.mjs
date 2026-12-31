@@ -20,6 +20,7 @@ export function sessionPhotoKey({name,date,time,separateKey},lineupKey){
   return JSON.stringify([separateKey||name.trim().normalize('NFC').replace(/\s+/g,' ').toLocaleLowerCase('ru'),date.trim(),time.trim(),lineupKey]);
 }
 const normalizeTitle=value=>String(value??'').trim().normalize('NFC').replace(/\s+/g,' ').toLocaleLowerCase('ru');
+const isBestTemplate=value=>['лучший','лучший стендап'].includes(normalizeTitle(value));
 export function isSoloTemplate(template){
   return ['сольный концерт','сольный стендап','съёмка сольника'].includes(normalizeTitle(template));
 }
@@ -55,7 +56,12 @@ export function previousLineupSession(row,rows){
 }
 export function sessionPosterRow(row,rows){
   const source=previousLineupSession(row,rows);
-  if(source)return {...row,participants:source.participants,photoSource:{name:source.name,separateKey:source.separateKey,date:source.date,time:source.time}};
+  if(source)row={...row,participants:source.participants,photoSource:{name:source.name,separateKey:source.separateKey,date:source.date,time:source.time}};
+
+  // The caption is shared by the event. Adapt only its standard first line for a duo.
+  if(isBestTemplate(row.template)&&row.participants?.length===2&&row.caption)
+    return {...row,caption:row.caption.replace(/^Три опытных комика(?=\r?\n|$)/,'Два опытных комика')};
+  if(source)return row;
 
   if(!isSoloTemplate(row.template)||!row.date)return row;
   const clock=r=>/^([01]?\d|2[0-3]):[0-5]\d(?::00)?$/.test(r.time)?r.time.replace(/^(\d):/,'0$1:').slice(0,5):'';
@@ -82,7 +88,7 @@ export function portraitSlots(html=''){
   return usesFourPortraits(html)?4:undefined;
 }
 export function posterParticipants(names,template,slots){
-  if(slots)return names;
+  if(slots||(names.length===2&&isBestTemplate(template)))return names;
   const solo=isSoloTemplate(template);
   return !solo&&names.length===3?names:names.slice(0,1);
 }

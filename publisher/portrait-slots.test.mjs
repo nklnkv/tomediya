@@ -50,6 +50,10 @@ test('порядок портретов соответствует сетке п
   assert.deepEqual(posterParticipants(names.slice(0,3),'стендап'),names.slice(0,3));
   assert.deepEqual(posterParticipants(names.slice(0,3),'сольный концерт'),[names[0]]);
   assert.deepEqual(posterParticipants(names,'стендап'),[names[0]]);
+  for(const key of ['лучший','Лучший стендап'])
+    assert.deepEqual(posterParticipants(names.slice(0,2),key),names.slice(0,2));
+  assert.deepEqual(posterParticipants(names.slice(0,2),'сольный концерт'),[names[0]]);
+  assert.deepEqual(posterParticipants(names.slice(0,2),'другое шоу'),[names[0]]);
 });
 
 test('если шестой исходник недоступен, ни один портрет не отправляется на платную обработку',async()=>{

@@ -27,7 +27,7 @@ export async function beginPoster(input){
   for(const [k,j] of jobs)if(Date.now()>j.expires)jobs.delete(k);
   const code=randomBytes(18).toString('base64url');
   const poster=sessionPosterRow(row,sheet.rows);
-  const event={name:row.name,date:row.date,time:formatPosterTimes(poster.posterTimes)||row.time,template:row.template,caption:row.caption,participants:poster.participants};
+  const event={name:row.name,date:row.date,time:formatPosterTimes(poster.posterTimes)||row.time,template:row.template,caption:poster.caption,participants:poster.participants};
   jobs.set(code,{event,id:randomUUID(),expires:Date.now()+2*3600000});
   return {code};
 }

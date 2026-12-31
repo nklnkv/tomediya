@@ -56,6 +56,34 @@ test('в макете Qtickets из ZIP удаляются поля распис
   }
 });
 
+test('парный Лучший стендап использует обеих участниц для всех афиш и не берёт портрет первой',async()=>{
+  const {createHash}=await import('node:crypto');
+  const {applyCardLibrary}=await import('../site-card-library.mjs');
+  const {posterDocument}=await import('./render-posters.mjs');
+  const pair={name:'Лучший стендап',template:'лучший',date:'23.01.2099',time:'22:00',participants:['Алина','Катя'],
+    caption:'Три опытных комика\nЛучшие шутки'};
+  const row=sessionPosterRow(pair,[pair]);
+  assert.equal(row.caption,'Два опытных комика\nЛучшие шутки');
+  assert.equal(sessionPosterRow({...pair,caption:'Своя подпись'},[]).caption,'Своя подпись');
+  assert.equal(sessionPosterRow({...pair,participants:[...pair.participants,'Юра']},[]).caption,pair.caption);
+  for(const format of ['qtickets','post','story']){
+    const doc=await posterDocument(row,'лучший стендап',format);
+    assert.deepEqual(doc.participants,pair.participants);
+    assert.match(doc.html,/Два опытных комика/);
+  }
+  const image=key=>createHash('sha256').update(sessionPhotoKey(pair,key)).digest('hex')+'.png';
+  const library={templates:new Map([['лучший','лучший стендап']]),portraits:['Алина.png'],photos:[image('алина')],
+    values:[['ID мероприятия Qtickets','ID сеанса Qtickets','Название','Дата','Начало','Шаблон афиши','Короткий текст для афиши','Участник 1','Участник 2'],
+      ['1','2',pair.name,pair.date,pair.time,pair.template,pair.caption,...pair.participants]]};
+  const card=()=>applyCardLibrary([{id:'1-2',title:pair.name}],library).cards[0];
+  assert.equal(card().photo,null);
+  assert.equal(card().caption,row.caption);
+  library.photos.push(image('алина|катя'));
+  assert.ok(card().photo);
+  library.values[1][8]='Маша';
+  assert.equal(card().photo,null);
+});
+
 test('Лучший стендап заимствует только фото ближайшего предыдущего сеанса своей группы',()=>{
   const base={name:'Лучший стендап',template:'Лучший стендап',eventId:'1',date:'31.12.2026',time:'22:00',participants:['А','Б','В']};
   const empty={...base,date:'01.01.2027',time:'10:00',participants:[]};
